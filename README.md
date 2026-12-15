@@ -1,6 +1,6 @@
 # 🪬 Applications aMi
 
-Les applications du Protocole de ConScience aMi, trop lourdes pour un bloc Webnode (limite de 4 Mo). Elles s'ouvrent ici, et les pages d'agdistys.fr les affichent dans un cadre, comme Mon Cycle.
+Les applications du Protocole de ConScience aMi. Elles s'ouvrent ici, et les pages d'agdistys.fr peuvent les afficher dans un cadre, comme Mon Cycle : c'est indispensable pour les plus lourdes, qui dépassent la limite de 4 Mo d'un bloc Webnode.
 
 | Application | Adresse | Ce qu'elle fait |
 |---|---|---|
@@ -8,6 +8,10 @@ Les applications du Protocole de ConScience aMi, trop lourdes pour un bloc Webno
 | 🃏 La Rencontre Sacrée | [rencontre-sacree/](rencontre-sacree/) | La Relation Extatique des Plaisirs Mystiques : 🤝 le Pacte, ⚕️ le Totem du Désir Mystique, ✨ le Conte Initiatique, ⚖️ Les Paires |
 | 🃏 La Rencontre Sacrée · présentation | [rencontre-sacree/presentation.html](rencontre-sacree/presentation.html) | La présentation, avec la démonstration |
 | 🪬 eXpression Pocket · présentation | [expression-pocket/presentation.html](expression-pocket/presentation.html) | La présentation, avec la démonstration intégrée |
+| 🔥 Agora | [agora/](agora/) | Toutes les causes, une seule voix : trouver, lire, relier et ouvrir des pétitions dispersées entre plusieurs plateformes, sans jamais remplacer le geste personnel de signature |
+| 🔥 Agora · présentation | [agora/presentation.html](agora/presentation.html) | La présentation, avec l'application en vitrine |
+| 🌱 Confluence | [confluence/](confluence/) | Relations · Mémoire · Choix : Mon Carnet de repères personnels, non publiés (démo autonome V0.6.4) |
+| 🌱 Confluence · présentation | [confluence/presentation.html](confluence/presentation.html) | La présentation V18 : code source et contribution |
 
 Tout fonctionne dans le navigateur, sans compte et sans serveur : rien de ce que tu écris ne quitte ton appareil, sauf si tu le copies toi-même.
 

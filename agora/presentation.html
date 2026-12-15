@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agora · Présentation · aMi</title><style>html,body{margin:0;padding:0;background:#09090e}</style></head><body>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,600;0,700;1,300;1,400&family=Jost:wght@300;400;500;600;700&family=Space+Mono:wght@400&display=swap" rel="stylesheet"/>
+
+<style>
+#agora-pres-v1{
+  all:initial;display:block;position:relative;width:100%;max-width:100%;overflow:hidden;isolation:isolate;
+  --onyx:#09090e;--encre:#111118;--voile:#181826;--surface-2:#1f1f2d;
+  --nacre:#f5f1e8;--gris:#9595a2;--gris-cl:#b0b0bd;--gris-froid-cl:#cdcde0;
+  --accent:#ff7800;--accent-gras:#dc6701;--accent-ct:#ff964f;--accent-rgb:255,120,0;
+  --or:#ffc545;--or-pale:#ffd06a;--or-rgb:255,197,69;
+  --safe:#32b15e;--safe-rgb:50,177,94;
+  --saphir:#7697ee;--rubis:#fe6969;
+  --hairline:rgba(var(--accent-rgb),.18);--hairline-or:rgba(var(--or-rgb),.16);
+  --veil-accent:rgba(var(--accent-rgb),.055);--veil-accent-2:rgba(var(--accent-rgb),.095);
+  --veil-safe:rgba(var(--safe-rgb),.055);--veil-white:rgba(255,255,255,.018);
+  --r:4px;
+  --font-display:"Cormorant Garamond",Georgia,serif;
+  --font-body:"Jost",-apple-system,"Segoe UI",sans-serif;
+  --font-mono:"Space Mono","SF Mono",Consolas,monospace;
+  background:var(--onyx);color:var(--gris-cl);font-family:var(--font-body);font-size:17px;font-weight:300;line-height:1.72;
+  -webkit-font-smoothing:antialiased;color-scheme:dark;
+}
+#agora-pres-v1 *,#agora-pres-v1 *::before,#agora-pres-v1 *::after{box-sizing:border-box}
+#agora-pres-v1 h1,#agora-pres-v1 h2,#agora-pres-v1 h3,#agora-pres-v1 p,#agora-pres-v1 ul,#agora-pres-v1 figure,#agora-pres-v1 blockquote{margin:0;padding:0}
+#agora-pres-v1 a{color:inherit}
+#agora-pres-v1 .wrap{max-width:1080px;margin:0 auto;padding:0 1.5rem}
+#agora-pres-v1 .measure{max-width:80ch}
+#agora-pres-v1 .center{margin-left:auto;margin-right:auto;text-align:center}
+#agora-pres-v1 .e{font-family:"Apple Color Emoji","Noto Color Emoji",sans-serif;font-style:normal}
+#agora-pres-v1 .mono{font-family:var(--font-mono)}
+#agora-pres-v1 .kicker{display:block;font-family:var(--font-body);font-size:.68rem;font-weight:600;letter-spacing:.23em;text-transform:uppercase;color:var(--accent-ct);margin-bottom:.85rem}
+#agora-pres-v1 .hero{position:relative;text-align:center;padding:5.2rem 0 3.8rem;overflow:hidden}
+#agora-pres-v1 .hero::before{content:"";position:absolute;inset:-28% -15%;pointer-events:none;background:radial-gradient(circle at 50% 40%,rgba(var(--accent-rgb),.15),transparent 40%)}
+#agora-pres-v1 .hero>*{position:relative;z-index:1}
+#agora-pres-v1 .hero h1{font-family:var(--font-display);font-weight:300;font-size:clamp(3.2rem,9vw,5.6rem);line-height:.95;color:var(--accent-ct);text-wrap:balance}
+#agora-pres-v1 .hero .overline{font-family:var(--font-body);font-size:.73rem;font-weight:600;letter-spacing:.18em;text-transform:uppercase;color:var(--accent);margin-bottom:.65rem}
+#agora-pres-v1 .hero .tagline{font-family:var(--font-display);font-style:italic;font-size:clamp(1.35rem,3.5vw,1.9rem);line-height:1.45;color:var(--nacre);max-width:34ch;margin:1rem auto 1.2rem}
+#agora-pres-v1 .hero .lede{font-size:1.02rem;color:var(--gris-froid-cl);max-width:62ch;margin:0 auto}
+#agora-pres-v1 .hero .lede strong{color:var(--nacre);font-weight:500}
+#agora-pres-v1 .axiom{max-width:62ch;margin:1.8rem auto 0;padding:1rem 1.1rem;border:1px solid var(--hairline);border-radius:var(--r);background:var(--veil-accent);font-family:var(--font-display);font-style:italic;font-size:1.1rem;color:var(--accent-ct)}
+#agora-pres-v1 .hero-actions{display:flex;justify-content:center;gap:.7rem;flex-wrap:wrap;margin-top:1.7rem}
+#agora-pres-v1 .btn{display:inline-flex;align-items:center;gap:.45rem;border:1px solid rgba(var(--accent-rgb),.5);border-radius:var(--r);background:transparent;color:var(--accent-ct);padding:.52rem .78rem;font-family:var(--font-body);font-size:.8rem;font-weight:600;text-decoration:none}
+#agora-pres-v1 .btn:hover{background:var(--veil-accent-2)}
+#agora-pres-v1 .btn.alt{border-color:rgba(var(--or-rgb),.38);color:var(--or-pale)}
+#agora-pres-v1 .status-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:.7rem;max-width:800px;margin:2.2rem auto 0}
+#agora-pres-v1 .status{border:1px solid var(--hairline);border-radius:var(--r);padding:.8rem .9rem;background:var(--veil-white);text-align:left}
+#agora-pres-v1 .status span{display:block;font-family:var(--font-mono);font-size:.59rem;text-transform:uppercase;letter-spacing:.06em;color:var(--accent)}
+#agora-pres-v1 .status b{display:block;color:var(--nacre);font-size:.84rem;font-weight:500;margin-top:.16rem}
+#agora-pres-v1 .section{padding:3.5rem 0;border-top:1px solid var(--hairline)}
+#agora-pres-v1 .divider{display:flex;align-items:center;gap:.8rem;margin-bottom:1.5rem}
+#agora-pres-v1 .divider .kicker{margin:0;white-space:nowrap}
+#agora-pres-v1 .divider::after{content:"";height:1px;flex:1;background:linear-gradient(90deg,var(--hairline),transparent)}
+#agora-pres-v1 h2{font-family:var(--font-display);font-size:clamp(2rem,5vw,3rem);font-weight:600;line-height:1.1;color:var(--accent-ct);text-wrap:balance;margin-bottom:1.35rem}
+#agora-pres-v1 h3{font-family:var(--font-display);font-size:1.25rem;font-weight:600;line-height:1.28;color:var(--nacre);margin-bottom:.4rem}
+#agora-pres-v1 p{max-width:80ch;color:var(--gris-cl);margin-bottom:1.35rem}
+#agora-pres-v1 strong{color:var(--nacre);font-weight:500}
+#agora-pres-v1 .lead{font-family:var(--font-display);font-size:1.25rem;line-height:1.62;color:var(--gris-froid-cl)}
+#agora-pres-v1 .tri,#agora-pres-v1 .duo{display:grid;gap:.8rem;margin:1.4rem 0}
+#agora-pres-v1 .tri{grid-template-columns:repeat(3,1fr)}
+#agora-pres-v1 .duo{grid-template-columns:1fr 1fr}
+#agora-pres-v1 .card{border:1px solid var(--hairline);border-radius:var(--r);padding:1.05rem 1.1rem;background:var(--veil-white)}
+#agora-pres-v1 .card .chip{display:inline-block;font-family:var(--font-mono);font-size:.6rem;letter-spacing:.04em;color:var(--accent-ct);border:1px solid rgba(var(--accent-rgb),.35);border-radius:999px;padding:.2rem .45rem;margin-bottom:.6rem}
+#agora-pres-v1 .card p{font-size:.87rem;line-height:1.58;color:var(--gris);margin:0}
+#agora-pres-v1 .guard{border-left:3px solid var(--safe);border-radius:0 var(--r) var(--r) 0;padding:1.1rem 1.2rem;margin:1.4rem 0;background:var(--veil-safe)}
+#agora-pres-v1 .guard h3{color:var(--safe)}
+#agora-pres-v1 .guard p{margin:0;color:var(--gris-cl)}
+#agora-pres-v1 .flow{display:grid;grid-template-columns:repeat(5,1fr);gap:.6rem;margin:1.5rem 0}
+#agora-pres-v1 .flow-step{position:relative;border:1px solid var(--hairline);border-radius:var(--r);padding:.9rem;background:var(--veil-white);min-height:124px}
+#agora-pres-v1 .flow-step:not(:last-child)::after{content:"→";position:absolute;right:-.7rem;top:45%;z-index:2;color:var(--accent);font-weight:700}
+#agora-pres-v1 .flow-step small{font-family:var(--font-mono);font-size:.58rem;color:var(--accent);text-transform:uppercase;letter-spacing:.04em}
+#agora-pres-v1 .flow-step b{display:block;color:var(--nacre);font-size:.85rem;margin:.4rem 0}
+#agora-pres-v1 .flow-step span{display:block;color:var(--gris);font-size:.75rem;line-height:1.45}
+#agora-pres-v1 .phare{border:1px solid rgba(var(--or-rgb),.28);border-radius:var(--r);padding:1.2rem 1.25rem;background:rgba(var(--or-rgb),.045);margin:1.4rem 0}
+#agora-pres-v1 .phare h3{color:var(--or-pale)}
+#agora-pres-v1 .criteria{display:grid;grid-template-columns:repeat(5,1fr);gap:.55rem;margin-top:1rem}
+#agora-pres-v1 .criterion{border-top:2px solid var(--accent);padding:.7rem .55rem .2rem}
+#agora-pres-v1 .criterion b{display:block;font-size:.75rem;color:var(--nacre);margin-bottom:.2rem}
+#agora-pres-v1 .criterion span{font-size:.69rem;line-height:1.45;color:var(--gris)}
+#agora-pres-v1 .epistemic{font-size:.78rem!important;color:var(--gris)!important;border-left:2px solid var(--or);padding-left:.8rem;margin-top:1.1rem!important}
+#agora-pres-v1 .demo-shell{border:1px solid var(--hairline);border-radius:var(--r);overflow:hidden;background:var(--encre);box-shadow:0 18px 55px -26px rgba(0,0,0,.75);margin:1.5rem auto .7rem;max-width:1000px}
+#agora-pres-v1 .demo-head{display:flex;align-items:center;justify-content:space-between;gap:.7rem;padding:.65rem .8rem;border-bottom:1px solid var(--hairline);background:var(--voile)}
+#agora-pres-v1 .demo-head span{font-family:var(--font-mono);font-size:.62rem;color:var(--accent-ct)}
+#agora-pres-v1 .demo-head a{font-size:.72rem;color:var(--accent-ct);text-underline-offset:.18em}
+#agora-pres-v1 .demo-frame{width:100%;height:640px;border:0;background:var(--onyx);display:block}
+#agora-pres-v1 .position{overflow-x:auto;margin:1.5rem 0;border:1px solid var(--hairline);border-radius:var(--r)}
+#agora-pres-v1 .tw{width:100%;min-width:820px;border-collapse:collapse;background:var(--encre)}
+#agora-pres-v1 .tw th,#agora-pres-v1 .tw td{padding:.68rem .7rem;border-bottom:1px solid var(--hairline-or);vertical-align:top;text-align:center}
+#agora-pres-v1 .tw th{font-family:var(--font-body);font-size:.61rem;text-transform:uppercase;letter-spacing:.07em;color:var(--gris);font-weight:500}
+#agora-pres-v1 .tw td{font-size:.76rem;line-height:1.45;color:var(--gris-cl)}
+#agora-pres-v1 .tw th:first-child,#agora-pres-v1 .tw td:first-child{text-align:left;color:var(--nacre);font-weight:500;white-space:nowrap}
+#agora-pres-v1 .tw .us{background:var(--veil-accent);color:var(--accent-ct)}
+#agora-pres-v1 .yes{color:var(--safe);font-weight:600}
+#agora-pres-v1 .part{color:var(--or-pale);font-weight:500}
+#agora-pres-v1 .note{font-size:.77rem;color:var(--gris);border-left:2px solid var(--accent);padding-left:.8rem}
+#agora-pres-v1 .roadmap{position:relative;margin-top:1rem}
+#agora-pres-v1 .roadmap::before{content:"";position:absolute;left:1.05rem;top:.7rem;bottom:.7rem;width:1px;background:linear-gradient(var(--accent),var(--or),var(--gris))}
+#agora-pres-v1 .mile{display:grid;grid-template-columns:2.2rem 7rem 1fr;gap:.85rem;position:relative;padding:.75rem 0}
+#agora-pres-v1 .m-dot{width:.72rem;height:.72rem;border-radius:50%;margin:.3rem 0 0 .7rem;background:var(--gris);box-shadow:0 0 0 3px var(--onyx),0 0 0 4px var(--gris)}
+#agora-pres-v1 .mile.done .m-dot{background:var(--accent);box-shadow:0 0 0 3px var(--onyx),0 0 0 4px var(--accent)}
+#agora-pres-v1 .mile.now .m-dot{background:var(--or);box-shadow:0 0 0 3px var(--onyx),0 0 0 4px var(--or)}
+#agora-pres-v1 .phase{font-family:var(--font-mono);font-size:.61rem;color:var(--accent-ct);padding-top:.12rem}
+#agora-pres-v1 .mile.now .phase{color:var(--or-pale)}
+#agora-pres-v1 .mile h3{font-size:1.04rem;margin-bottom:.18rem}
+#agora-pres-v1 .mile p{font-size:.81rem;line-height:1.52;color:var(--gris);margin:0;max-width:72ch}
+#agora-pres-v1 .measure-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:.7rem;margin:1.4rem 0}
+#agora-pres-v1 .measure-card{border:1px solid var(--hairline);border-radius:var(--r);padding:1rem;text-align:center;background:var(--veil-white)}
+#agora-pres-v1 .measure-card .num{font-family:var(--font-display);font-size:2.25rem;line-height:1;color:var(--accent-ct);font-weight:600}
+#agora-pres-v1 .measure-card b{display:block;color:var(--nacre);font-size:.76rem;margin:.35rem 0}
+#agora-pres-v1 .measure-card p{font-size:.71rem;color:var(--gris);line-height:1.45;margin:0}
+#agora-pres-v1 .invite{border:1px dashed rgba(var(--accent-rgb),.36);border-radius:var(--r);padding:1.45rem 1.5rem;text-align:center;background:var(--veil-accent);margin-top:1.4rem}
+#agora-pres-v1 .invite p{margin-left:auto;margin-right:auto}
+#agora-pres-v1 .sources{display:grid;gap:.5rem}
+#agora-pres-v1 .sources a{display:block;border:1px solid var(--hairline);border-radius:var(--r);padding:.62rem .72rem;text-decoration:none;color:var(--gris-cl);font-size:.77rem}
+#agora-pres-v1 .sources a:hover{background:var(--veil-accent);color:var(--accent-ct)}
+#agora-pres-v1 footer{padding:2.7rem 0 3.7rem;text-align:center;border-top:1px solid var(--hairline)}
+#agora-pres-v1 footer .sig{font-family:var(--font-display);font-size:1.06rem;color:var(--accent-ct);margin-bottom:.35rem}
+#agora-pres-v1 footer .lic{font-size:.69rem;color:var(--gris)}
+@media(max-width:820px){
+  #agora-pres-v1 .tri,#agora-pres-v1 .duo{grid-template-columns:1fr}
+  #agora-pres-v1 .flow{grid-template-columns:1fr}
+  #agora-pres-v1 .flow-step:not(:last-child)::after{content:"↓";right:auto;left:50%;top:auto;bottom:-.8rem}
+  #agora-pres-v1 .criteria{grid-template-columns:1fr 1fr}
+  #agora-pres-v1 .status-grid,#agora-pres-v1 .measure-grid{grid-template-columns:1fr 1fr}
+  #agora-pres-v1 .mile{grid-template-columns:2.2rem 1fr}
+  #agora-pres-v1 .phase{grid-column:2}
+  #agora-pres-v1 .mile>div:last-child{grid-column:2}
+  #agora-pres-v1 .demo-frame{height:560px}
+}
+@media(max-width:500px){
+  #agora-pres-v1 .wrap{padding:0 1rem}
+  #agora-pres-v1 .hero{padding:4rem 0 3rem}
+  #agora-pres-v1 .status-grid,#agora-pres-v1 .measure-grid,#agora-pres-v1 .criteria{grid-template-columns:1fr}
+  #agora-pres-v1 .demo-frame{height:500px}
+}
+@media(prefers-reduced-motion:reduce){
+  #agora-pres-v1,#agora-pres-v1 *{scroll-behavior:auto!important;animation:none!important;transition:none!important}
+}
+</style>
+
+<div id="agora-pres-v1">
+  <header class="hero">
+    <div class="wrap">
+      <div class="overline">Application · Démocratie · Pétitions</div>
+      <h1><span class="e">🔥</span> AGORA</h1>
+      <p class="tagline">Toutes les Causes. Une Seule Voix&nbsp;: La Nôtre.</p>
+      <p class="lede">Une passerelle pour <strong>trouver, lire, relier et ouvrir</strong> des pétitions dispersées entre plusieurs plateformes — sans jamais remplacer le geste personnel de signature.</p>
+      <div class="axiom">«&nbsp;La Qualité de Nos Décisions dépend de Notre Capacité à Voir Juste.&nbsp;»</div>
+      <div class="hero-actions">
+        <a class="btn" href="https://agdistys.github.io/applications/agora/" target="_blank" rel="noopener"><span class="e">🔥</span> Ouvrir la Vitrine</a>
+        <a class="btn alt" href="https://github.com/Agdistys/Atlas-Conscience/blob/main/APP_Agora-Petitions_aMi.html" target="_blank" rel="noopener"><span class="e">↗</span> Voir le Code</a>
+      </div>
+      <div class="status-grid">
+        <div class="status"><span>Prototype</span><b>53 pétitions référencées</b></div>
+        <div class="status"><span>Sources</span><b>5 plateformes agrégées</b></div>
+        <div class="status"><span>Geste final</span><b>Toujours humain</b></div>
+        <div class="status"><span>Accent</span><b>Cornaline sur Onyx</b></div>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="section">
+      <div class="wrap">
+        <div class="divider"><span class="kicker">01 · Lettre ouverte aux Faiseurs de Ponts</span></div>
+        <h2>La voix citoyenne existe. Elle est simplement dispersée.</h2>
+        <p class="lead measure">Les pétitions vivent sur des plateformes institutionnelles, associatives et privées qui ne se voient pas toujours entre elles. Agora ne remplace aucune d’elles&nbsp;: il construit <strong>la couche de lecture et de passage</strong> qui manque entre elles.</p>
+        <div class="tri">
+          <article class="card"><span class="chip">TROUVER</span><h3><span class="e">🔎</span> Une seule porte d’entrée</h3><p>Recherche, catégories et regroupements pour éviter d’ouvrir six plateformes avant même de savoir ce qui existe.</p></article>
+          <article class="card"><span class="chip">LIRE</span><h3><span class="e">🧭</span> Une fiche commune</h3><p>Chaque cause est replacée dans un format comparable&nbsp;: titre, plateforme, thème, progression et lecture éditoriale.</p></article>
+          <article class="card"><span class="chip">RELIER</span><h3><span class="e">🌉</span> Des ponts, pas des murs</h3><p>Agora renvoie vers la plateforme d’origine&nbsp;: l’agrégateur rend visible, la source officielle garde son rôle.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="wrap">
+        <div class="divider"><span class="kicker">02 · Ce qu’Agora fait</span></div>
+        <h2>Transformer la dispersion en file d’action.</h2>
+        <p class="measure">Le prototype permet de chercher et filtrer les pétitions, d’en sélectionner plusieurs, puis de les parcourir <strong>une par une</strong>. La pétition s’ouvre sur son site d’origine&nbsp;; Agora attend ensuite le retour de l’utilisateur avant de passer à la suivante.</p>
+        <div class="flow">
+          <div class="flow-step"><small>1</small><b>Explorer</b><span>Rechercher une cause et filtrer les pétitions.</span></div>
+          <div class="flow-step"><small>2</small><b>Sélectionner</b><span>Composer sa propre file, sans ordre imposé.</span></div>
+          <div class="flow-step"><small>3</small><b>Ouvrir</b><span>Aller sur la plateforme officielle ou associative.</span></div>
+          <div class="flow-step"><small>4</small><b>Décider</b><span>Lire le texte complet et choisir soi-même de signer ou non.</span></div>
+          <div class="flow-step"><small>5</small><b>Continuer</b><span>Revenir à Agora et passer à la pétition suivante.</span></div>
+        </div>
+
+        <div class="guard">
+          <h3><span class="e">🛑</span> Ce qu’Agora ne fera jamais</h3>
+          <p><strong>Signer à votre place.</strong> Une signature est un acte personnel. Le prototype ouvre la bonne porte et mémorise l’avancement localement&nbsp;; le clic décisif reste sur la plateforme d’origine. Aucun mot de passe de pétition n’a vocation à être stocké par Agora.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="wrap">
+        <div class="divider"><span class="kicker">03 · Le Phare</span></div>
+        <h2>Lire la construction d’un texte sans choisir un camp à la place du lecteur.</h2>
+        <div class="phare">
+          <h3><span class="e">🌟</span> La Cohérence Vivant — registre heuristique</h3>
+          <p>La vitrine associe à chaque pétition une <strong>lecture éditoriale structurée</strong> issue du Protocole de ConScience aMi. Son objet déclaré est la construction du texte — pas l’identité de son camp politique. La fiche affiche aussi les raisons de la lecture et les points qui pourraient être mieux étayés.</p>
+          <div class="criteria">
+            <div class="criterion"><b><span class="e">🔍</span> Faits &amp; Traces</b><span>Sources, vérifiabilité, distinction fait / interprétation.</span></div>
+            <div class="criterion"><b><span class="e">⚖️</span> Juste Mesure</b><span>Précision, proportion, portée de la demande.</span></div>
+            <div class="criterion"><b><span class="e">🫂</span> Mécanisme</b><span>Le texte vise-t-il une règle ou réduit-il un groupe à un problème&nbsp;?</span></div>
+            <div class="criterion"><b><span class="e">🌱</span> Durabilité</b><span>Effets immédiats et effets de long terme.</span></div>
+            <div class="criterion"><b><span class="e">🌈</span> Impact Global</b><span>Prise en compte des différents groupes concernés.</span></div>
+          </div>
+          <p class="epistemic"><strong>Statut épistémique&nbsp;:</strong> lecture éditoriale heuristique, signée, contestable et révisable. Elle ne constitue ni une consigne de vote, ni une consigne de signature&nbsp;: la décision reste celle du lecteur.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="wrap">
+        <div class="divider"><span class="kicker">04 · La Vitrine</span></div>
+        <h2>Le concept existe déjà sous une forme manipulable.</h2>
+        <p class="measure">Le prototype actuel réunit <strong>53 pétitions réelles</strong> issues de cinq sources dans son relevé du 2 juillet 2026, avec recherche, catégories, sélection, file de signature et méthode de lecture intégrée.</p>
+        <div class="demo-shell">
+          <div class="demo-head">
+            <span>LIVE · APP_Agora-Petitions_aMi.html</span>
+            <a href="https://agdistys.github.io/applications/agora/" target="_blank" rel="noopener">ouvrir en grand ↗</a>
+          </div>
+          <iframe class="demo-frame" title="Prototype Agora" loading="lazy" src="https://agdistys.github.io/applications/agora/"></iframe>
+        </div>
+        <p class="note">Si l’aperçu intégré est bloqué par le navigateur ou l’hébergeur, le bouton «&nbsp;ouvrir en grand&nbsp;» mène directement à la vitrine GitHub Pages.</p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="wrap">
+        <div class="divider"><span class="kicker">05 · Positionnement</span></div>
+        <h2>Agora n’est pas une nouvelle plateforme de pétitions.</h2>
+        <p class="measure">Son rôle est différent&nbsp;: devenir une <strong>couche d’orientation</strong> entre plusieurs lieux où les signatures existent déjà. Cette séparation est importante&nbsp;: Agora peut agréger sans prétendre remplacer la procédure officielle de chaque plateforme.</p>
+        <div class="position">
+          <table class="tw">
+            <thead>
+              <tr><th>Fonction</th><th>Plateforme officielle</th><th>Plateforme associative / privée</th><th class="us">Agora</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Héberger une pétition</td><td><span class="yes">Oui</span></td><td><span class="yes">Oui</span></td><td class="us"><span class="part">Non&nbsp;: renvoie vers la source</span></td></tr>
+              <tr><td>Authentifier / enregistrer la signature</td><td><span class="yes">Oui</span></td><td><span class="yes">Oui</span></td><td class="us"><span class="part">Non&nbsp;: geste final externe</span></td></tr>
+              <tr><td>Agréger plusieurs plateformes</td><td>Pas son objet</td><td>Pas nécessairement</td><td class="us"><span class="yes">Oui&nbsp;: objet central</span></td></tr>
+              <tr><td>File multi-pétitions</td><td>Pas son objet</td><td>Pas son objet principal</td><td class="us"><span class="yes">Oui</span></td></tr>
+              <tr><td>Lecture éditoriale commune</td><td>Pas son objet</td><td>Variable</td><td class="us"><span class="yes">Oui, affichée comme heuristique</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">Exemple de contrainte officielle&nbsp;: la plateforme de l’Assemblée nationale demande une identification via FranceConnect pour signer et indique ne conserver aucune donnée personnelle issue de la signature. Agora peut donc préparer la navigation, mais l’authentification et l’acte restent du ressort de la plateforme officielle.</p>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="wrap">
+        <div class="divider"><span class="kicker">06 · Le Plan</span></div>
+        <h2>De la vitrine statique aux données vivantes.</h2>
+        <div class="roadmap">
+          <div class="mile done"><div class="m-dot"></div><div class="phase">Phase 1 · Vitrine</div><div><h3>Le concept manipulable</h3><p>53 pétitions, 5 plateformes, filtres, sélection, file et lecture éditoriale. Objectif&nbsp;: montrer l’usage avant d’ajouter de l’infrastructure.</p></div></div>
+          <div class="mile now"><div class="m-dot"></div><div class="phase">Phase 2 · Données</div><div><h3>Les compteurs vivants</h3><p>Brancher les sources publiques ou partenaires disponibles, dater les mises à jour et distinguer clairement donnée fraîche, donnée ancienne et donnée inconnue.</p></div></div>
+          <div class="mile"><div class="m-dot"></div><div class="phase">Phase 3 · Cadre</div><div><h3>Existence juridique &amp; RGPD</h3><p>Étudier le cadre associatif, documenter la minimisation des données et formaliser une politique de confidentialité cohérente avec le principe «&nbsp;le moins de données possible&nbsp;».</p></div></div>
+          <div class="mile"><div class="m-dot"></div><div class="phase">Phase 4 · Ponts</div><div><h3>Partenariats officiels</h3><p>Proposer aux plateformes volontaires un flux propre de données publiques et des liens de signature stables, sans détourner leurs procédures.</p></div></div>
+          <div class="mile"><div class="m-dot"></div><div class="phase">Phase 5 · Mobile</div><div><h3>PWA puis application si l’usage le justifie</h3><p>Conserver le même principe&nbsp;: l’app facilite l’accès, mais n’automatise pas la décision politique de l’utilisateur.</p></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="wrap">
+        <div class="divider"><span class="kicker">07 · Mesurer avant d’agrandir</span></div>
+        <h2>Un pont utile doit prouver qu’il fait gagner autre chose que des clics.</h2>
+        <div class="measure-grid">
+          <div class="measure-card"><div class="num">0</div><b>signature automatisée</b><p>Le prototype ne doit jamais transformer une sélection en signature silencieuse.</p></div>
+          <div class="measure-card"><div class="num">5</div><b>sources actuelles</b><p>Assemblée nationale, Sénat, initiative citoyenne européenne, Amnesty, Avaaz dans le relevé actuel.</p></div>
+          <div class="measure-card"><div class="num">53</div><b>entrées de vitrine</b><p>Un échantillon réel, daté, destiné à tester l’usage avant le rafraîchissement automatique.</p></div>
+          <div class="measure-card"><div class="num">100%</div><b>provenance visible</b><p>Chaque pétition doit conserver un lien identifiable vers sa plateforme d’origine.</p></div>
+        </div>
+
+        <div class="duo">
+          <article class="card"><h3>Fraîcheur</h3><p>Combien de compteurs sont encore exacts 1&nbsp;h, 24&nbsp;h et 7&nbsp;j après le rafraîchissement&nbsp;?</p></article>
+          <article class="card"><h3>Temps gagné</h3><p>Combien de minutes entre «&nbsp;je veux voir ce qui existe&nbsp;» et «&nbsp;j’ai ouvert les textes que je veux lire&nbsp;»&nbsp;?</p></article>
+          <article class="card"><h3>Diversité des sources</h3><p>Agora doit éviter de devenir le miroir d’une seule plateforme ou d’un seul type de cause.</p></article>
+          <article class="card"><h3>Contestabilité</h3><p>Les dimensions du Phare, leurs justifications et leurs révisions doivent rester visibles et discutables.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="wrap">
+        <div class="divider"><span class="kicker">08 · L’Invitation</span></div>
+        <h2>Construire la place publique en reliant ses portes.</h2>
+        <div class="invite">
+          <p>Vous représentez une plateforme de pétitions, une association, une institution, ou vous développez des outils civiques&nbsp;? <strong>Agora cherche des ponts</strong>&nbsp;: flux publics, formats stables, retours d’usage, audit de méthode et contributions techniques.</p>
+          <p>Le désaccord argumenté fait partie du projet&nbsp;: une grille qui ne peut pas être contestée n’est plus un phare, c’est un panneau.</p>
+          <div class="hero-actions">
+            <a class="btn" href="mailto:agdistys@mailo.com"><span class="e">✉️</span> agdistys@mailo.com</a>
+            <a class="btn alt" href="https://agdistys.fr" target="_blank" rel="noopener"><span class="e">🌐</span> agdistys.fr</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="wrap">
+        <div class="divider"><span class="kicker">09 · Références de fonctionnement</span></div>
+        <div class="sources">
+          <a href="https://petitions.assemblee-nationale.fr/pages/aide_signataire" target="_blank" rel="noopener"><strong>Assemblée nationale</strong> — identification FranceConnect et règles de signature.</a>
+          <a href="https://commission.europa.eu/get-involved/engage-eu-policymaking/european-citizens-initiative_en" target="_blank" rel="noopener"><strong>Commission européenne</strong> — fonctionnement des initiatives citoyennes européennes.</a>
+          <a href="https://agdistys.github.io/applications/agora/" target="_blank" rel="noopener"><strong>Agora</strong> — vitrine fonctionnelle, relevé initial du 02/07/2026.</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <div class="sig"><span class="e">🔥</span> AGORA · Lettre Ouverte aux Faiseurs de Ponts</div>
+      <div class="lic">Fond Onyx · accent Cornaline · Cormorant Garamond · Jost · Space Mono · CC BY-SA 4.0</div>
+    </div>
+  </footer>
+</div>
+
+</body></html>
