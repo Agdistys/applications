@@ -92,6 +92,12 @@ test('écran de secours IGN • repères accessibles et aucune distance sans GPS
  await expect(page.locator('#guidanceTripStats')).toBeHidden();
  await target(page).locator('summary').click();
  await checkOverflow(page);await checkAccessibility(page,info,'station-sans-carte');
+ // The inaccurate sample broke continuity. Reacquire the station before
+ // starting the separate arrival check at t=10.
+ await fix(page,station,{seconds:8});
+ await expect(page.locator('#guidanceInstruction')).toHaveText('Position à confirmer');
+ await expect(page.locator('#guidanceTripStats')).toBeHidden();
+ await expect(page.locator('#guidanceContinue')).toBeHidden();
  await stop(page);await page.locator('#guidanceContinue').click();
  await expect(markers(page)).toHaveCount(1);
  await expect(page.locator('#guidanceFallback svg')).not.toHaveAttribute('aria-label',/Station publique/);
@@ -103,7 +109,14 @@ test('station conservée avant le plein, retirée après une reprise même si le
  await expect(page.locator('#guidanceSummary')).toContainText('recalculé');
  await expect(target(page)).toContainText('Station publique');
  expect(h.calls.at(-1)).toContain(';5.002,45.002;');
- await fix(page,station,{seconds:85});await fix(page,station,{seconds:88});
+ // Long GPS silence after the recalculation. The first fix must not
+ // advance the station clock or issue a premature arrival instruction.
+ await fix(page,station,{seconds:85});
+ await expect(page.locator('#guidanceInstruction')).toHaveText('Position à confirmer');
+ await expect(page.locator('#guidanceContinue')).toBeHidden();
+ await fix(page,station,{seconds:86});
+ await expect(page.locator('#guidanceContinue')).toBeHidden();
+ await fix(page,station,{seconds:88});
  await page.locator('#guidanceContinue').click();
  await fix(page,station,{seconds:89});
  h.control.reply=r=>r.fulfill({status:503,json:{}});
