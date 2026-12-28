@@ -8840,6 +8840,12 @@ function guidanceFuelScore(s,via,baseline,options){
 function guidanceFuelNeedsPosition(originAt,selected=false,now=Date.now()){
  return !Number.isFinite(originAt)||!Number.isFinite(now)||now<originAt||now-originAt>(selected?15000:300000);
 }
+function guidanceConfirmationTime(originAt,fixAt,previous,now,elapsed){
+ if(guidanceFuelNeedsPosition(originAt,false,now))return 'comparison';
+ if(![fixAt,previous,elapsed].every(Number.isFinite)||now<previous||fixAt>now||elapsed<0)return 'clock';
+ if(guidanceFuelNeedsPosition(fixAt,true,now)||elapsed>15000)return 'position';
+ return null;
+}
 function guidanceFuelFilter(rows,options,originAt,now=Date.now()){
  const expired=!Number.isFinite(originAt)||now<originAt||now-originAt>300000,excluded={price:0,detour:0,services:0,range:0,opening:0},useful=options.range===null?null:Math.max(0,options.range-options.reserve);
  const visible=expired?[]:rows.filter(s=>{
@@ -9506,7 +9512,7 @@ function guidanceFuelFieldsChanged(){
  const mode=$('guidanceFuelMode').value;for(const [key,visible] of [['Near',mode==='near'],['Target',mode==='around'],['Tolerance',mode==='around']]){$('guidanceFuel'+key+'Field').hidden=!visible;$('guidanceFuel'+key).disabled=!visible}
  $('guidanceFuelRange').setCustomValidity($('guidanceFuelOnlyRange').checked&&$('guidanceFuelRange').value===''?'Renseigner une autonomie actuelle pour limiter la portée.':'');
  guidanceFuelSummaries();
- const f=guidance?.fuel;if(f&&f.key&&f.key!==guidanceFuelOptionsKey()){f.controller?.abort();f.busy=false;f.key=null;f.selected=null;f.rows=[];f.queue=[];f.previous=null;f.problem='';guidanceFuelRender(guidance,f);$('guidanceFuelStatus').textContent='Critères modifiés. Lancer une nouvelle recherche depuis la position actuelle.';}
+ const f=guidance?.fuel;if(f&&f.key&&f.key!==guidanceFuelOptionsKey()){f.controller?.abort();f.busy=false;f.key=null;f.selected=null;f.review=null;f.rows=[];f.queue=[];f.previous=null;f.problem='';guidanceFuelRender(guidance,f);$('guidanceFuelStatus').textContent='Critères modifiés. Lancer une nouvelle recherche depuis la position actuelle.';}
 }
 function guidanceFuelPosition(signal){
  return new Promise((resolve,reject)=>{let done=false,timer;const finish=(error,value)=>{if(done)return;done=true;clearTimeout(timer);signal.removeEventListener('abort',abort);error?reject(error):resolve(value)},abort=()=>finish(new DOMException('Recherche interrompue.','AbortError'));signal.addEventListener('abort',abort,{once:true});timer=setTimeout(()=>finish(Error('Position GPS non reçue à temps. Réessayer à l’arrêt.')),12000);
@@ -9619,7 +9625,7 @@ function bindFuelGroups(){
 function guidanceFuelBack(){
  const f=guidance?.fuel;if(!f||f.busy)return;
  const id=f.selected?.id,fromMap=f.fromMap;
- f.selected=null;f.fromMap=false;guidanceFuelRender(guidance,f);
+ f.selected=null;f.fromMap=false;f.review=null;guidanceFuelRender(guidance,f);
  if(fromMap&&f.pinGroups?.has(id)){openFuelPoint(f,id,true);return}
  const row=[...$('guidanceFuelCards').querySelectorAll('button[data-guidance-station]')].find(el=>el.dataset.guidanceStation===id);
  (row||$('guidanceFuelSearch')).focus();
@@ -9701,7 +9707,9 @@ function guidanceFuelRender(g,f){
  $('guidanceFuelCoverage').textContent=f.found?f.found.stations.length+' stations reçues · '+f.cursor+' candidates examinées · '+filtered.rows.length+' affichées · '+f.rejected+' accès non comparables. '+(f.found.partial||f.found.limited||f.found.plan.capped?'Collecte partielle. ':'')+'Recherche non exhaustive. '+Object.entries(filtered.excluded).filter(([,n])=>n).map(([k,n])=>n+' exclue(s) : '+({price:'prix ancien/inconnu',detour:'détour',services:'services',range:'portée',opening:'horaires'}[k])).join(' · '):'';
  guidanceFuelContent('guidanceFuelCards',filtered.rows.map(s=>'<article class="guidance-fuel-card"><p class="badges">'+s.badges.map(b=>'<span class="badge">'+b+'</span>').join(' ')+'</p>'+guidanceFuelDescribe(s,f)+'<button type="button" class="ghost" data-guidance-station="'+escapeHtml(s.id)+'" '+(f.busy?'disabled':'')+'>Examiner cet arrêt</button></article>').join(''));
  const outside=!!f.selected&&f.options?.range!==null&&f.selected.distanceFromStart>Math.max(0,f.options.range-f.options.reserve);$('guidanceFuelRangeWarning').hidden=!outside;
- $('guidanceFuelChoice').hidden=!f.selected;$('guidanceFuelApply').disabled=f.busy||!current||filtered.expired||!filtered.rows.some(s=>s.id===f.selected?.id);if(outside&&!$('guidanceFuelRangeConsent').checked)$('guidanceFuelApply').disabled=true;if(f.selected)guidanceFuelContent('guidanceFuelChoiceBody',guidanceFuelDescribe(f.selected,f));
+ $('guidanceFuelChoice').hidden=!f.selected;
+ guidanceReviewRender(f,filtered);
+ if(f.selected)guidanceFuelContent('guidanceFuelChoiceBody',guidanceFuelDescribe(f.selected,f));
  if(filtered.expired&&!f.problem)$('guidanceFuelStatus').textContent='Position relevée il y a plus de cinq minutes ou horloge incohérente. Actualiser la recherche depuis la position actuelle.';
  guidanceFuelMap(g,f,filtered.rows);
 }
@@ -9709,7 +9717,7 @@ async function guidanceFuelSearch(more=false){
  const g=guidance,f=g?.fuel;if(!f||f.busy||!guidanceFuelCurrent(g,f)||!$('guidanceFuelForm').reportValidity())return;let options;try{options=guidanceFuelRead()}catch(e){$('guidanceFuelStatus').textContent=e.message;stationFeedback('guidanceFuelStatus');return}
  if(more&&(!f.key||f.key!==JSON.stringify(options)||!f.origin||guidanceFuelRenew(g,f))){guidanceFuelRender(g,f);$('guidanceFuelStatus').textContent='Position à actualiser pour continuer. Utiliser « Actualiser ma position et les stations ».';stationFeedback('guidanceFuelStatus');return}
  const previous=!more&&f.origin&&f.rows.length&&f.options&&f.nodes?structuredClone({rows:f.rows,options:f.options,nodes:f.nodes,origin:f.origin}):null;
- const controller=new AbortController(),current=()=>guidanceFuelCurrent(g,f)&&f.controller===controller&&!controller.signal.aborted&&f.key===guidanceFuelOptionsKey();f.controller=controller;f.busy=true;f.problem='';f.selected=null;f.options=options;f.key=JSON.stringify(options);guidanceFuelRender(g,f);
+ const controller=new AbortController(),current=()=>guidanceFuelCurrent(g,f)&&f.controller===controller&&!controller.signal.aborted&&f.key===guidanceFuelOptionsKey();f.controller=controller;f.busy=true;f.problem='';f.selected=null;f.review=null;f.options=options;f.key=JSON.stringify(options);guidanceFuelRender(g,f);
  try{
   if(!more){if(previous){f.previous=previous;$('guidanceFuelPrevious').open=false;}f.rows=[];f.queue=[];f.cursor=0;f.rejected=0;f.found=null;f.baseline=null;f.origin=null;f.expiryShown=false;guidanceFuelRender(g,f);$('guidanceFuelOrigin').textContent='Nouvelle position non encore confirmée. Guidage en pause ; '+f.remaining.length+' étape(s) conservée(s).';$('guidanceFuelStatus').textContent='Recherche de la position GPS…';const origin=await guidanceFuelPosition(controller.signal);if(!current())return;if(g.owner.toll)selectedTollFix(g,origin);
    const nodes=[{kind:'start',name:'Position relevée',point:[origin.point[1],origin.point[0]]},...structuredClone(f.remaining)];if(nodes.length>=12)throw Error('Le parcours comporte déjà le maximum d’étapes. Atteindre une étape avant d’ajouter une station.');
@@ -9735,27 +9743,126 @@ function guidanceFuelSelect(id,fromMap=false){
  if(!f||f.busy||!f.origin||!guidanceFuelCurrent(g,f)||f.key!==guidanceFuelOptionsKey())return;
  const s=guidanceFuelFilter(f.rows,f.options,f.origin.at).rows.find(s=>s.id===id);
  if(!s){guidanceFuelRender(g,f);$('guidanceFuelSearch').focus();return}
- f.selected=s;f.fromMap=fromMap;
+ f.selected=s;f.fromMap=fromMap;f.review=null;
  $('guidanceFuelRangeConsent').checked=false;guidanceFuelRender(g,f);
  $('guidanceFuelChoiceTitle').focus();$('guidanceFuelChoice').scrollIntoView({block:'start'});
 }
-async function guidanceFuelApply(){
- const g=guidance,f=g?.fuel;if(!f||f.busy||!f.selected||!guidanceFuelCurrent(g,f)||f.key!==guidanceFuelOptionsKey())return;
- if(f.options.range!==null&&f.selected.distanceFromStart>Math.max(0,f.options.range-f.options.reserve)&&!$('guidanceFuelRangeConsent').checked)return;
- if(!guidanceFuelFilter([f.selected],f.options,f.origin.at).rows.length){guidanceFuelRender(g,f);return}
- const controller=new AbortController();f.controller=controller;f.busy=true;const current=()=>guidanceFuelCurrent(g,f)&&f.controller===controller&&!controller.signal.aborted&&f.key===guidanceFuelOptionsKey();guidanceFuelRender(g,f);
- try{$('guidanceFuelStatus').textContent='Vérification de la position et de l’arrêt avant reprise…';const fix=await guidanceFuelPosition(controller.signal);if(!current())return;if(g.owner.toll)selectedTollFix(g,fix);
-  if(guidanceMeters(fix.point,f.origin.point)>100)throw Error('La position a changé de plus de 100 m. Actualiser la recherche avant de confirmer cet arrêt.');
-  const nodes=structuredClone(f.nodes);nodes[0]={kind:'start',name:'Position actuelle',point:[fix.point[1],fix.point[0]]};const baseline=await guidanceFetch(g,nodes,null,controller.signal,fix);if(!current())return;const window=stationWindow(f.options,baseline.route.distance/1000),located=window.valid&&guidanceFuelCandidates([f.selected],baseline.model,nodes,window).rows[0];if(!located||located.insertion!==f.selected.insertion)throw Error('La station ne correspond plus à la portion choisie. Actualiser la recherche.');const added=guidanceFuelNodes(nodes,f.selected),data=await guidanceFetch(g,added,null,controller.signal,fix);if(!current())return;
-  const score=guidanceFuelScore(f.selected,data.route,baseline.route,f.options);if(!score||!guidanceFuelFilter([score],f.options,fix.at).rows.length)throw Error('L’accès ou les critères ne sont plus confirmés. Actualiser la recherche.');
-  const changed=Math.abs(score.distanceFromStart-f.selected.distanceFromStart)>.1||Math.abs(score.extraKm-f.selected.extraKm)>.1||Math.abs(score.extraMin-f.selected.extraMin)>1||Math.round(score.real*100)!==Math.round(f.selected.real*100);
-  if(changed||f.options.range!==null&&score.distanceFromStart>Math.max(0,f.options.range-f.options.reserve)&&!$('guidanceFuelRangeConsent').checked){f.rows=[score];f.queue=[score];f.cursor=1;f.rejected=0;f.selected=score;f.origin=fix;f.nodes=nodes;f.baseline=baseline;$('guidanceFuelRangeConsent').checked=false;$('guidanceFuelStatus').textContent='L’estimation a changé. Les autres comparaisons sont retirées. Relire cet arrêt et confirmer de nouveau, ou actualiser toute la recherche.';return}
-  selectedTollAdoptGuidance(g,data,fix);guidanceRangeInvalidate(g,'Station ajoutée ; guidage à réactualiser après le plein.');g.rangeRevision=(g.rangeRevision||0)+1;Object.assign(g,data,{nodes:added,state:null,spoken:null,recalculateFailed:false,lastRaw:null});guidanceStepsRender(g);$('guidanceSummary').textContent=g.owner.label+' · station ajoutée : '+score.address+'. Étapes restantes conservées. Préparation, prix et budgets antérieurs non actualisés.';guidanceFuelClose(false);guidanceMapDraw(g,true);guidanceWatch(g);$('guidanceInstruction').setAttribute('tabindex','-1');$('guidanceInstruction').focus();
- }catch(e){if(current())$('guidanceFuelStatus').textContent=e.message+' Aucun arrêt ajouté ; le guidage précédent reste en pause.';else if(guidanceFuelCurrent(g,f)&&controller.signal.aborted)$('guidanceFuelStatus').textContent='Vérification interrompue. Aucun arrêt ajouté.';}
- finally{if(guidanceFuelCurrent(g,f)&&f.controller===controller){f.busy=false;f.controller=null;guidanceFuelRender(g,f)}}
+function guidanceReviewRender(f,filtered){
+ const apply=$('guidanceFuelApply'),notice=$('fuelReviewStatus'),refresh=$('fuelReviewRefresh'),cancel=$('fuelReviewCancel');
+ const available=!!f.selected&&filtered.rows.some(s=>s.id===f.selected.id);
+ const invalid=!!f.selected&&!available;
+ const review=f.review;
+ const state=invalid?'refresh':review?.state;
+ const message=invalid?(filtered.expired?'La comparaison a expiré. Actualiser les stations avant de reprendre.':
+  'Cet arrêt ne répond plus aux critères. Actualiser les stations.'):review?.message||'';
+ notice.hidden=!message;
+ if(notice.textContent!==message)notice.textContent=message;
+ notice.dataset.state=state||'';
+ refresh.hidden=state!=='refresh'||f.busy;
+ cancel.hidden=!f.busy||!f.selected;
+ apply.hidden=state==='refresh'||!cancel.hidden;
+ apply.disabled=apply.hidden||!available||(!$('guidanceFuelRangeWarning').hidden&&!$('guidanceFuelRangeConsent').checked);
+ apply.textContent=state==='retry'?'Revérifier et reprendre le guidage':state==='changed'?'Confirmer le nouvel arrêt et reprendre':'Ajouter cette station puis reprendre le guidage';
+ $('guidanceFuelRangeConsent').disabled=f.busy||invalid;
+ $('guidanceFuelBack').disabled=f.busy;
 }
+function guidanceReviewMessage(f,state,message){
+ f.review={state,message};
+ $('guidanceFuelStatus').textContent=message;
+}
+function guidanceReviewRefresh(message){
+ return Object.assign(Error(message),{refreshStations:true});
+}
+async function guidanceFuelApply(){
+ const g=guidance,f=g?.fuel;
+ if(!f||f.busy||!f.selected||!f.origin||!guidanceFuelCurrent(g,f)||f.key!==guidanceFuelOptionsKey()||f.review?.state==='refresh')return;
+ const station=f.selected,origin=f.origin;
+ const outOfRange=s=>f.options.range!==null&&s.distanceFromStart>Math.max(0,f.options.range-f.options.reserve);
+ if(outOfRange(station)&&!$('guidanceFuelRangeConsent').checked)return;
+ if(!guidanceFuelFilter([station],f.options,origin.at).rows.length){guidanceFuelRender(g,f);return}
+ const controller=new AbortController();
+ const current=()=>guidanceFuelCurrent(g,f)&&f.controller===controller&&!controller.signal.aborted&&
+  f.key===guidanceFuelOptionsKey()&&f.selected===station&&f.origin===origin;
+ let checkedAt=Date.now(),receivedAt;
+ // The comparison and the new GPS fix have independent expiry times.
+ // A slow response must not extend either, even when the clock changes.
+ function validate(fix){
+  const now=Date.now();
+  const issue=guidanceConfirmationTime(origin.at,fix.at,checkedAt,now,performance.now()-receivedAt);
+  if(issue==='comparison')throw guidanceReviewRefresh('La comparaison a expiré. Actualiser les stations.');
+  if(issue==='clock')throw Error('Horloge incohérente. Vérifier l’heure avant de réessayer.');
+  if(issue==='position')throw Error('La position GPS a plus de 15 secondes. Revérifier la position à l’arrêt.');
+  if(!guidanceFuelFilter([station],f.options,origin.at,now).rows.length)throw guidanceReviewRefresh('Le prix ou les critères ont changé. Actualiser les stations.');
+  checkedAt=now;
+ }
+ f.controller=controller;f.busy=true;
+ guidanceReviewMessage(f,'checking','Vérification de la position et de l’arrêt…');
+ guidanceFuelRender(g,f);
+ try{
+  const fix=await guidanceFuelPosition(controller.signal);
+  if(!current())return;
+  receivedAt=performance.now();
+  validate(fix);
+  if(guidanceMeters(fix.point,origin.point)>100)throw guidanceReviewRefresh('La position a changé de plus de 100 m. Actualiser la recherche avant de confirmer cet arrêt.');
+  if(g.owner.toll)selectedTollFix(g,fix);
+  const nodes=structuredClone(f.nodes);
+  nodes[0]={kind:'start',name:'Position actuelle',point:[fix.point[1],fix.point[0]]};
+  const baseline=await guidanceFetch(g,nodes,null,controller.signal,fix);
+  if(!current())return;
+  validate(fix);
+  const window=stationWindow(f.options,baseline.route.distance/1000);
+  const located=window.valid&&guidanceFuelCandidates([station],baseline.model,nodes,window).rows[0];
+  if(!located||located.insertion!==station.insertion)throw guidanceReviewRefresh('La station ne correspond plus à la portion choisie. Actualiser la recherche.');
+  const added=guidanceFuelNodes(nodes,station);
+  const data=await guidanceFetch(g,added,null,controller.signal,fix);
+  if(!current())return;
+  validate(fix);
+  const score=guidanceFuelScore(station,data.route,baseline.route,f.options);
+  if(!score||!guidanceFuelFilter([score],f.options,fix.at).rows.length)throw guidanceReviewRefresh('L’accès ou les critères ne sont plus confirmés. Actualiser la recherche.');
+  const changed=Math.abs(score.distanceFromStart-station.distanceFromStart)>.1||Math.abs(score.extraKm-station.extraKm)>.1||
+   Math.abs(score.extraMin-station.extraMin)>1||Math.round(score.real*100)!==Math.round(station.real*100);
+  if(!current())return;
+  validate(fix);
+  if(changed||outOfRange(score)&&!$('guidanceFuelRangeConsent').checked){
+   Object.assign(f,{rows:[score],queue:[score],cursor:1,rejected:0,selected:score,origin:fix,nodes,baseline,window});
+   $('guidanceFuelOrigin').textContent='Estimation révisée depuis la position du '+new Date(fix.at).toLocaleString('fr-FR')+' · précision ±'+Math.ceil(fix.accuracy)+' m. Prix non actualisé.';
+   $('guidanceFuelRangeConsent').checked=false;
+   guidanceReviewMessage(f,'changed','L’estimation a changé. Relire cet arrêt avant de confirmer. Les autres comparaisons ont été retirées.');
+   return;
+  }
+  selectedTollAdoptGuidance(g,data,fix);
+  guidanceRangeInvalidate(g,'Station ajoutée ; guidage à réactualiser après le plein.');
+  g.rangeRevision=(g.rangeRevision||0)+1;
+  Object.assign(g,data,{nodes:added,state:null,spoken:null,recalculateFailed:false,lastRaw:null});
+  guidanceStepsRender(g);
+  $('guidanceSummary').textContent=g.owner.label+' · station ajoutée : '+score.address+'. Étapes restantes conservées. Préparation, prix et budgets antérieurs non actualisés.';
+  guidanceFuelClose(false);guidanceMapDraw(g,true);guidanceWatch(g);
+  $('guidanceInstruction').setAttribute('tabindex','-1');$('guidanceInstruction').focus();
+ }catch(e){
+  if(current())guidanceReviewMessage(f,e.refreshStations?'refresh':'retry',e.message+' Aucun arrêt ajouté. Guidage en pause.');
+  else if(guidanceFuelCurrent(g,f)&&f.controller===controller&&controller.signal.aborted)
+   guidanceReviewMessage(f,'retry','Vérification interrompue. Aucun arrêt ajouté. Guidage en pause.');
+ }finally{
+  if(guidanceFuelCurrent(g,f)&&f.controller===controller){
+   f.busy=false;f.controller=null;
+   if(controller.signal.aborted&&f.review?.state==='checking')guidanceReviewMessage(f,'retry','Vérification interrompue. Aucun arrêt ajouté. Guidage en pause.');
+   guidanceFuelRender(g,f);
+   if(f.selected){
+    const status=$('fuelReviewStatus');
+    status.focus({preventScroll:true});status.scrollIntoView({block:'center',behavior:'instant'});
+   }
+  }
+ }
+}
+
 function bindGuidanceFuel(){
  bindFuelGroups();
+ $('fuelReviewCancel').addEventListener('click',()=>guidance?.fuel?.controller?.abort());
+ $('fuelReviewRefresh').addEventListener('click',()=>{
+  if(!guidance?.fuel||guidance.fuel.busy)return;
+  $('guidanceFuelStatus').scrollIntoView({block:'center',behavior:'instant'});
+  guidanceFuelSearch();
+ });
  $('guidanceFuelForm').addEventListener('invalid',guidanceFuelInvalid,true);
  $('guidanceFuelResultsLink').addEventListener('click',guidanceFuelResults);
  $('guidanceFuelEdit').addEventListener('click',()=>{const summary=$('guidanceFuelSettings').querySelector('summary');summary.focus();summary.scrollIntoView({block:'start'});});
