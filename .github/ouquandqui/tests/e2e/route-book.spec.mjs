@@ -114,7 +114,7 @@ test('adresses en pause • retour à la même étape puis consultation à l’a
  await row(page,'École').click();await expect(page.locator('#routeBookLoss')).toContainText('étapes');
  await back(page);await unchanged(page,h);await expect(page.locator('#guidanceTargetName')).toContainText('Aire du Nord');
  await page.locator('#guidanceStart').click();await fix(page,start,{seconds:3});
- await fix(page,[5.002,45.002],{seconds:9});await fix(page,[5.002,45.002],{seconds:12});
+ await fix(page,[5.002,45.002],{speed:0,seconds:9});await fix(page,[5.002,45.002],{speed:0,seconds:12});
  await expect(page.locator('#guidanceContinue')).toBeVisible();const before=await snapshot(page);
  await show(page);await row(page,'Rue du Sud').click();await page.locator('#routeBookClose').click();
  expect(await snapshot(page)).toEqual(before);await expect(page.locator('#guidanceContinue')).toBeVisible();

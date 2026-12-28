@@ -20,11 +20,11 @@ test('destination • nommée une seule fois sans annoncer une arrivée anticip�
  const h=await fixture(page);await begin(page);await page.locator('#guidanceVoice').check();
  await fix(page,[end[0],end[1]-.0008]);
  expect(await phrases(page)).toEqual(['Destination dans 90 mètres.']);
- await fix(page,end,{seconds:10});
+ await fix(page,end,{speed:0,seconds:10});
  expect(await phrases(page)).toEqual(['Destination dans 90 mètres.','Destination à proximité.']);
  await expect(page.locator('#guidanceDistance')).toBeEmpty();
  await expect(page.locator('#guidanceInstruction')).toHaveText('Destination à proximité');
- await fix(page,end,{seconds:13});
+ await fix(page,end,{speed:0,seconds:13});
  await expect(page.locator('#guidanceInstruction')).toHaveText('Arrivée');
  expect(await phrases(page)).toHaveLength(2);expect(h.errors).toEqual([]);
 });

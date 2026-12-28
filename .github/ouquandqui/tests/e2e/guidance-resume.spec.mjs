@@ -75,9 +75,9 @@ test('reprise • aucun passage en station sur le premier relevé, confirmation 
  await expect(page.locator('#guidanceTargetName')).toHaveText('Station publique');
  await expect(page.locator('#guidanceTargetDistance')).toBeEmpty();
  await shot(page,info,'saut-station');
- await fix(page,station,{seconds:22});await expect(line(page)).toHaveText('Accès à la station');
+ await fix(page,station,{speed:0,seconds:22});await expect(line(page)).toHaveText('Accès à la station');
  await expect(page.locator('#guidanceContinue')).toBeHidden();
- await fix(page,station,{seconds:24});await expect(page.locator('#guidanceContinue')).toBeVisible();
+ await fix(page,station,{speed:0,seconds:24});await expect(page.locator('#guidanceContinue')).toBeVisible();
  await page.locator('#guidanceContinue').click();await fix(page,station,{seconds:25});
  await expect(page.locator('#guidanceTargetTitle')).toContainText('Destination');
  await expect(stats(page)).toBeVisible();await stable(page,h);

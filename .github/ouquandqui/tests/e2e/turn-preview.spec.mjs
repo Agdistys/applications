@@ -121,9 +121,9 @@ test('aucune prévision au-delà de la station ni à la reprise de l’étape',a
  await page.evaluate(({route,station})=>navTest.station(route,station),{route,station});
  await begin(page);await fix(page,start);
  await clear(page);await expect(line(page)).toContainText('Tourner à gauche');
- await fix(page,station,{seconds:10});await clear(page);
+ await fix(page,station,{speed:0,seconds:10});await clear(page);
  await expect(line(page)).toHaveText('Accès à la station');
- await fix(page,station,{seconds:13});await clear(page);
+ await fix(page,station,{speed:0,seconds:13});await clear(page);
  await page.locator('#guidanceContinue').click();await clear(page);
  await fix(page,station,{seconds:15});await clear(page);
  expect(h.errors).toEqual([]);

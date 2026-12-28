@@ -19,7 +19,7 @@ async function prepared(page,{ign=false,multi=false}={}){
  },{points,route:road(points,ign?'ign':'osrm'),multi});
  await begin(page);await fix(page,start);
  if(multi){
-  await fix(page,first,{seconds:6});await fix(page,first,{seconds:9});
+  await fix(page,first,{speed:0,seconds:6});await fix(page,first,{speed:0,seconds:9});
   await expect(page.locator('#guidanceContinue')).toBeVisible();
   await expect(page.locator('#guidanceSkip')).toBeHidden();
   await page.locator('#guidanceContinue').click();await fix(page,first,{seconds:11});

@@ -149,7 +149,7 @@ test('station en pause • identifiant manquant, aucun envoi de l’adresse',asy
 test('station en pause • position proche de la pompe, fiche consultable sans relancer le GPS',async({page})=>{
  const h=await setup(page);
  await page.locator('#guidanceStart').click();await fix(page,start,{seconds:3});
- await fix(page,point,{seconds:11});await fix(page,point,{seconds:14});
+ await fix(page,point,{speed:0,seconds:11});await fix(page,point,{speed:0,seconds:14});
  await expect(page.locator('#guidanceContinue')).toBeVisible();const before=await h.snapshot();
  await show(page);await expect(page.locator('#stopSheetChange')).toBeHidden();
  await expect(sheet(page)).toContainText('Aire 101');await back(page);
@@ -261,7 +261,7 @@ test('carnet en pause • remplacer 101 par 202 sans transférer l’étoile ou 
 });
 test('carnet en pause • enregistrer à la pompe avant de poursuivre',async({page})=>{
  const h=await setup(page);await page.locator('#guidanceStart').click();await fix(page,start,{seconds:3});
- await fix(page,point,{seconds:11});await fix(page,point,{seconds:14});
+ await fix(page,point,{speed:0,seconds:11});await fix(page,point,{speed:0,seconds:14});
  await expect(page.locator('#guidanceContinue')).toBeVisible();const before=await h.snapshot();
  await show(page);await book(page).click();await title(page).fill('Au retour');await save(page);
  await star(page).click();await back(page);await onlyProfileChanged(page,h,before);

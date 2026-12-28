@@ -208,14 +208,14 @@ test('écran • étape déjà atteinte et arrivée finale, libération sans rep
  const h=await device(page),at=[5.002,45.002];
  await page.evaluate(({via,at})=>navTest.station(via,at),{via:road([start,at,end]),at});
  await drive(page);
- await fix(page,at,{seconds:10});await fix(page,at,{seconds:13});
+ await fix(page,at,{speed:0,seconds:10});await fix(page,at,{speed:0,seconds:13});
  const next=page.locator('#guidanceContinue');
  await expect(next).toBeVisible();await visibility(page,true);await visibility(page,false);
  await expect(next).toBeVisible();await expect(run(page)).toBeHidden();
  expect(await state(page)).toMatchObject({requests:['screen'],releases:[0],watches:1,cleared:[0]});
  await clock(page,15);await next.click();await fix(page,at,{seconds:16});
  await expect(stats(page)).toBeVisible();
- await fix(page,end,{seconds:28});await fix(page,end,{seconds:31});
+ await fix(page,end,{speed:0,seconds:28});await fix(page,end,{speed:0,seconds:31});
  await expect(page.locator('#guidanceInstruction')).toHaveText('Arrivée');
  await visibility(page,true);await visibility(page,false);
  await expect(page.locator('#guidanceInstruction')).toHaveText('Arrivée');

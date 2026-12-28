@@ -283,3 +283,88 @@ test('accès • un changement de sens impose la révision même si le montant r
  const revised=approach=>accessModel.guidanceFuelRevision(row,{...row,approach},{},{});
  assert.equal(revised(''),'');assert.match(revised('reverse'),/Sens d’accès/);
 });
+
+// Proximity is confirmed independently of the monotone route progress.
+function arrivalTick(model,previous,t,{east=0,north=0,speed=null,accuracy=4,age=0}={}){
+ const [x,y]=model.ends[previous?.leg??0].point;
+ const coords={longitude:x+east/78627,latitude:y+north/111195,speed,accuracy};
+ return engine.guidanceTrack(model,previous,{timestamp:now+t,coords},now+t+age);
+}
+for(const provider of ['ign','osrm']){
+ test(provider+' • un passage rapide sur l’accès ne termine ni la station ni la destination',()=>{
+  const model=plan(provider);
+  for(const leg of [0,2]){
+   let s={leg,progress:leg?model.ends[leg-1].at:0};
+   for(const [t,north] of [[0,-11],[1000,0],[2100,10]]){
+    s=arrivalTick(model,s,t,{north,speed:10});
+    assert.equal(s.status,'active');assert.equal(s.nearSince,null);
+   }
+   s=arrivalTick(model,s,3000,{speed:0});assert.equal(s.nearSince,now+3000);
+   s=arrivalTick(model,s,4999,{east:2,speed:0});assert.equal(s.status,'active');
+   s=arrivalTick(model,s,5000,{north:2,speed:0});
+   assert.equal(s.status,leg?'arrived':'stop');assert.equal(s.next,null);
+  }
+ });
+ test(provider+' • une vitesse élevée contredit deux coordonnées identiques',()=>{
+  const model=plan(provider);
+  let s=arrivalTick(model,null,0);
+  s=arrivalTick(model,s,2100,{speed:12});
+  assert.equal(s.status,'active');assert.equal(s.nearSince,null);
+  s=arrivalTick(model,s,3000,{speed:0});
+  assert.equal(s.status,'active');
+  assert.equal(arrivalTick(model,s,5000,{speed:0}).status,'stop');
+ });
+ test(provider+' • sans vitesse, comparer au point initial et non au seul relevé précédent',()=>{
+  const model=plan(provider);
+  let s=arrivalTick(model,null,0,{north:-10});
+  for(let i=1;i<=5;i++){
+   s=arrivalTick(model,s,500*i,{north:-10+4*i});
+   assert.equal(s.status,'active');
+  }
+  assert.equal(s.nearSince,now+2000);
+  assert.equal(arrivalTick(model,s,4000,{north:7}).status,'stop');
+ });
+}
+test('aucune confirmation si les deux positions sont décalées, anciennes ou trop imprécises',()=>{
+ const model=plan();
+ for(const problem of [{east:19,accuracy:19},{accuracy:21},{age:2001},{age:-2001},{north:16,accuracy:20}]){
+  let s=arrivalTick(model,null,0,problem);
+  s=arrivalTick(model,s,2500,problem);assert.equal(s.status,'active');assert.equal(s.nearSince,null);
+  s=arrivalTick(model,s,5200);assert.equal(s.status,'active');assert.equal(s.nearSince,now+5200);
+  assert.equal(arrivalTick(model,s,7200).status,'stop');
+ }
+});
+test('un écart ou une coupure invalide la série, un doublon ne la complète jamais',()=>{
+ const model=plan();
+ for(const issue of [{accuracy:80},{north:120},{speed:8},{east:30},{age:4000}]){
+  let s=arrivalTick(model,null,0);
+  s=arrivalTick(model,s,1200,issue);assert.equal(s.nearSince,null);
+  s=arrivalTick(model,s,5500);assert.equal(s.status,'active');
+  assert.equal(arrivalTick(model,s,5500).ignored,true);
+  assert.equal(arrivalTick(model,s,5400).ignored,true);
+  assert.equal(arrivalTick(model,s,7500).status,'stop');
+ }
+ let s=arrivalTick(model,null,0);
+ assert.equal(arrivalTick(model,s,15000).status,'stop');
+ s=arrivalTick(model,s,15001);assert.equal(s.status,'active');
+ assert.equal(arrivalTick(model,s,17001).status,'stop');
+});
+test('la stabilité se mesure sur la position et sur le tracé, indépendamment de la progression mémorisée',()=>{
+ const model=plan(),end=model.ends[0],s=arrivalTick(model,null,0);
+ for(const offset of [7,21]){
+  const check=engine.guidanceArrivalEvidence(s,{...s.last,at:now+2500},end,end.at-offset,now+2500);
+  assert.equal(check.reached,false);
+  assert.equal(check.nearSince,offset>20?null:now+2500);
+ }
+});
+test('ni une ancienne arrivée ni un changement d’étape ne confirment la suivante',()=>{
+ const m=plan(),s=arrivalTick(m,arrivalTick(m,null,0),2000);
+ const next=engine.guidanceNextLeg(m,s);
+ assert.equal(next.leg,1);assert.equal(next.nearSince,null);assert.equal(next.arrivalAnchor,null);
+ // A jump over 120 m after resuming needs a separate branch check.
+ const jump=arrivalTick(m,next,10000);
+ assert.equal(jump.status,'uncertain');assert.equal(jump.nearSince,null);
+ const confirmed=arrivalTick(m,jump,12000);
+ assert.equal(confirmed.status,'active');assert.equal(confirmed.nearSince,now+12000);
+ assert.equal(arrivalTick(m,confirmed,14000).status,'stop');
+});

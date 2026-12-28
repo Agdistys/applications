@@ -292,6 +292,7 @@ html{scroll-padding-bottom:calc(var(--bottom-nav-height) + 12px)}
 #guidanceDialog .dialog-heading button{min-width:44px;min-height:44px}
 .guidance-instruction{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px 14px;margin:0 0 8px;padding:12px}
 .guidance-instruction{scroll-margin-block-start:max(0px,calc(4rem - 64px))}
+#guidanceEndNote:not([hidden]){grid-column:1/-1;border-top:1px solid #547594;padding-top:6px;color:#ffdb91;white-space:pre-line;font-size:1rem;font-weight:600;line-height:1.32;overflow-wrap:anywhere}
 #guidanceThen:not([hidden]){grid-column:1/-1;display:block;border-top:1px solid #547594;padding-top:6px;color:#c5e4ff;font-size:1rem;font-weight:600;line-height:1.28;text-wrap:balance}
 #guidanceThen>span:first-child{white-space:nowrap}
 #guidanceThenArrow{font-family:system-ui,sans-serif;font-size:1.4em;line-height:1;vertical-align:-.08em}
@@ -303,6 +304,10 @@ html{scroll-padding-bottom:calc(var(--bottom-nav-height) + 12px)}
 .guidance-instruction p{font-size:clamp(1.5rem,3vw,2rem);font-weight:750;line-height:1.15;margin:0 0 4px}
 .guidance-instruction p:empty{display:none}
 .guidance-arrow{font-family:system-ui,sans-serif;font-size:3.2rem;line-height:1;flex:none;color:#fff}
+@media(max-width:480px){
+ #guidanceDialog:has(#guidanceTarget[data-kind=station]) .guidance-instruction #guidanceDistance{font-size:clamp(1.05rem,6.2vw,1.5rem);text-wrap:balance}
+ #guidanceDialog:has(#guidanceTarget[data-kind=station]) .guidance-arrow{font-size:clamp(1.5rem,10vw,2.4rem)}
+}
 #guidanceNetwork{margin:4px 0;padding:5px 9px;border-left:3px solid currentColor;background:#102942;color:#c5e4ff;line-height:1.28;font-size:.9rem;font-weight:650;overflow-wrap:anywhere}
 #guidanceNetwork[data-state=offline]{background:#302817;color:#ffdd91}
 #guidanceDialog:has(#guidanceNetwork:not([hidden])) #guidanceStatus{margin-block:4px}

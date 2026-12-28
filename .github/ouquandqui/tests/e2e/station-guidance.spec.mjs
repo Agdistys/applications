@@ -19,9 +19,9 @@ async function stable(page,h){
  expect(h.errors).toEqual([]);
 }
 async function stop(page){
- await fix(page,station,{seconds:10});
+ await fix(page,station,{speed:0,seconds:10});
  await expect(page.locator('#guidanceContinue')).toBeHidden();
- await fix(page,station,{seconds:13});
+ await fix(page,station,{speed:0,seconds:13});
  await expect(page.locator('#guidanceContinue')).toBeVisible();
 }
 test('station puis destination • distances distinctes, voix et départ volontaire',async({page},info)=>{
@@ -58,7 +58,7 @@ test('station puis destination • distances distinctes, voix et départ volonta
  await fix(page,station,{seconds:16});
  await expect(page.locator('#guidanceTripStats')).toBeVisible();
  await expect(page.locator('#guidanceKilometers')).toHaveText('0,6 km');
- await fix(page,end,{seconds:28});await fix(page,end,{seconds:31});
+ await fix(page,end,{speed:0,seconds:28});await fix(page,end,{speed:0,seconds:31});
  await expect(page.locator('#guidanceInstruction')).toHaveText('Arrivée');
  expect(h.calls).toHaveLength(2);expect(await watches(page)).toBe(2);
  await stable(page,h);
@@ -114,9 +114,9 @@ test('station conservée avant le plein, retirée après une reprise même si le
  await fix(page,station,{seconds:85});
  await expect(page.locator('#guidanceInstruction')).toHaveText('Position à confirmer');
  await expect(page.locator('#guidanceContinue')).toBeHidden();
- await fix(page,station,{seconds:86});
+ await fix(page,station,{speed:0,seconds:86});
  await expect(page.locator('#guidanceContinue')).toBeHidden();
- await fix(page,station,{seconds:88});
+ await fix(page,station,{speed:0,seconds:88});
  await page.locator('#guidanceContinue').click();
  await fix(page,station,{seconds:89});
  h.control.reply=r=>r.fulfill({status:503,json:{}});
@@ -190,8 +190,13 @@ test('ajout depuis le guidage • pas de virage fictif au point routier de la st
  const spoken=await page.evaluate(n=>gpsTest.spoken.slice(n).map(u=>u.text),before);
  expect(spoken).toHaveLength(2);expect(spoken.every(text=>/station/i.test(text))).toBe(true);
  await fix(page,[5.003,45],{seconds:14});
+ await expect(page.locator('#guidanceContinue')).toBeHidden();
+ await expect(page.locator('#guidanceEndNote')).toContainText('En mouvement');
+ await fix(page,[5.003,45],{speed:0,seconds:15});
+ await fix(page,[5.003,45],{speed:0,seconds:17});
+ await expect(page.locator('#guidanceContinue')).toBeVisible();
  await page.locator('#guidanceContinue').click();
- await fix(page,[5.003,45],{seconds:17});
+ await fix(page,[5.003,45],{seconds:20});
  await expect(page.locator('#guidanceSteps li')).toHaveCount(3);
  await expect(page.locator('#guidanceInstruction')).toContainText('Tourner à gauche');
  await expect(target(page)).toContainText('Destination');
