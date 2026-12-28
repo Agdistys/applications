@@ -1198,6 +1198,13 @@
 </dialog>
 <dialog id="guidanceFuelDialog" class="guidance-fuel-dialog" aria-labelledby="guidanceFuelTitle">
  <div class="dialog-heading"><h2 id="guidanceFuelTitle" tabindex="-1">Une station sur la suite du trajet</h2><button id="guidanceFuelClose" type="button" class="icon-btn" aria-label="Fermer les stations et revenir au guidage en pause">×</button></div>
+ <div id="fuelOperation" hidden>
+  <div class="fuel-operation" role="group" aria-label="Choix de la station">
+   <button id="fuelReplaceMode" type="button" class="ghost" aria-pressed="false">Remplacer</button>
+   <button id="fuelAddMode" type="button" class="ghost" aria-pressed="false">Ajouter</button>
+  </div>
+  <p id="fuelCurrentStop"></p>
+ </div>
  <p id="guidanceFuelOrigin" class="app-notice">Guidage en pause. La recherche utilisera une nouvelle position GPS, à l’arrêt.</p>
  <div class="row-actions"><button id="guidanceFuelPreset" class="ghost" type="button">Mon réglage prédéfini</button><button id="guidanceFuelTemporary" class="ghost" type="button">Réglage ponctuel</button></div><p id="guidanceFuelPresetNote" class="note" role="status"></p>
  <form id="guidanceFuelForm">
@@ -1233,7 +1240,7 @@
           <button type="button" class="ghost" id="fuelMapRetry" aria-label="Réessayer le fond de carte des stations" title="Réessayer le fond de carte"><span aria-hidden="true">↻</span><span class="retry-label"> Réessayer</span></button>
         </div>
  <div id="guidanceFuelResultsHeading" class="guidance-fuel-results-heading" hidden><h3 id="guidanceFuelResultsTitle" tabindex="-1">Stations comparées</h3><button id="guidanceFuelEdit" class="ghost" type="button">Modifier la recherche</button></div>
- <div id="guidanceFuelCards" class="guidance-fuel-cards" aria-labelledby="guidanceFuelResultsTitle"></div>
+ <div id="guidanceFuelCards" role="group" class="guidance-fuel-cards" aria-labelledby="guidanceFuelResultsTitle"></div>
  <details id="guidanceFuelPrevious" hidden><summary id="guidanceFuelPreviousTitle">Résultats précédents</summary><p id="guidanceFuelPreviousNote" class="note"></p><div id="guidanceFuelPreviousCards"></div></details>
  <p id="guidanceFuelRecovery" class="note" hidden></p>
  <button id="guidanceFuelMore" class="ghost" type="button" hidden>Comparer les stations suivantes</button>

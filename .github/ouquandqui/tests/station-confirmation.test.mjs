@@ -45,3 +45,22 @@ test('une pause non quantifiée ne fournit ni heure ni compatibilité',()=>{
  assert.equal(result.arrival,null);
  assert.equal(result.state,'unknown');
 });
+
+test('remplacement • même identifiant ou même point, sans confondre deux stations distantes',()=>{
+ const node={kind:'station',id:'station:72',point:[45,5]};
+ assert.equal(model.sameFuelStop({id:'72',lat:46,lon:6},node),true);
+ assert.equal(model.sameFuelStop({id:'B',lat:45.000001,lon:5},node),true);
+ assert.equal(model.sameFuelStop({id:'B',lat:45,lon:5.004},node),false);
+ assert.equal(model.sameFuelStop({id:'B',lat:45,lon:5},null),false);
+});
+test('remplacement • limiter la recherche à la portion avant la prochaine étape conservée',()=>{
+ const c=vm.createContext({});
+ const src=fs.readFileSync('../../ouquandqui/app.js','utf8');
+ vm.runInContext(src.slice(src.indexOf('function stationDistance('),src.indexOf('function widerStationWindow(')),c);
+ vm.runInContext(src.split('// BEGIN GUIDANCE FUEL MODEL\n')[1].split('// END GUIDANCE FUEL MODEL')[0],c);
+ const b={route:{distance:100000},model:{meters:80000,ends:[{at:24000},{at:80000}]}};
+ const w=(mode,replacing=true)=>c.guidanceFuelWindow({mode,target:50,tolerance:10,near:12},b,replacing);
+ assert.equal(w('soon').max,30);assert.equal(w('near').max,12);
+ assert.equal(w('around').valid,false);assert.equal(w('around',false).valid,true);
+ assert.equal(w('soon',false).max,100);
+});
