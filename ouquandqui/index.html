@@ -70,6 +70,7 @@
         <div class="status-row"><span id="statusDot" class="status-dot"></span><span id="status" role="status" aria-live="polite">Démarrage du moteur…</span></div>
         <div id="summary" class="summary" tabindex="-1" role="group" aria-label="Résumé du trajet calculé" hidden><div class="metric"><b id="tripKm">—</b><small>trajet affiché</small></div><div class="metric"><b id="tripTime">—</b><small>durée de déplacement</small></div></div>
         <button id="guidanceOpen" class="primary navigation-button" type="button" hidden>Guidage GPS dans OùQuandQui</button>
+        <div id="departureNotice" hidden><span id="departureNoticeText" role="status"></span><button type="button" class="ghost" id="departureNow">Partir maintenant</button></div>
           <nav id="routeResultLinks" class="preparation-links" aria-label="Accès aux résultats du trajet" hidden><button id="routeMapLink" class="ghost" type="button" data-map-open="route">Voir la carte</button>
             <button id="jumpRouteResult" class="ghost" type="button" data-preparation-target="summary" hidden>Voir le trajet</button>
             <button id="jumpStations" class="ghost" type="button" data-preparation-target="stopsHeading" hidden>Choisir les arrêts</button>
@@ -509,7 +510,7 @@
    <polyline fill="none" stroke="#88c6ff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
    <circle r="23" stroke="#fff" stroke-width="8" fill="#115bbb"/><circle r="23" stroke="#fff" stroke-width="8" fill="#e79317"/>
   </svg></div>
-  <div class="preview-plan"><strong id="previewMetrics"></strong><ol id="previewPlaces" aria-label="Lieux du parcours"></ol><small id="previewDetails"></small></div>
+  <div class="preview-plan"><strong id="previewMetrics"></strong><ol id="previewPlaces" aria-label="Lieux du parcours"></ol><span id="previewClock"></span><small id="previewDetails"></small></div>
  </section>
  <div id="guidanceToll" class="guidance-toll" aria-label="Portion payante du trajet" hidden><strong id="guidanceTollTitle"></strong><span id="guidanceTollDistance"></span></div>
  <div class="guidance-map-wrap">

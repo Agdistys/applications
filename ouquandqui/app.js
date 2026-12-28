@@ -1812,7 +1812,7 @@ function swapTripEnds(){
  $('start').value=start.value;$('end').value=end.value;
  for(const id of ['start','end'])$(id).dispatchEvent(new Event('input',{bubbles:true}));
  clearMeetingDraft();resetProspective();clearBikes();resetRange();
- $('stationDeparture').value='';$('routeArriveBy').value='';$('routeOnlyBefore').checked=false;
+ immediateDeparture=null;$('stationDeparture').value='';$('routeArriveBy').value='';$('routeOnlyBefore').checked=false;
  for(const [field,point] of [['start',start],['end',end]])if(point.place){
   // Reuse the session's fixed-point slot; no saved preparation or profile is changed.
   preparationInputs[field]={value:point.value.trim(),place:point.place,note:point.note};
@@ -2162,7 +2162,37 @@ function arrivalOpening(station,departure){
 }
 // END STATION HOURS MODEL
 
-function stationOpening(s){return arrivalOpening(s,departureInstant($("stationDeparture").value).instant)}
+// BEGIN DEPARTURE CLOCK MODEL
+// The form and saved plans use Paris minutes. Keep the actual seconds separately
+// for an immediate departure so a closing time cannot be gained by rounding down.
+function departureClock(value,immediateAt,now){
+ const parsed=value?departureInstant(value):{instant:null};
+ const automatic=Number.isFinite(immediateAt)&&value===parisLocal(immediateAt);
+ const instant=Number.isFinite(parsed.instant)?(automatic?immediateAt:parsed.instant):null;
+ const stale=instant!==null&&(now-instant>=60000||(automatic&&now<instant-3000));
+ return {automatic,instant,stale};
+}
+function departureTimeText(at,now){
+ const local=parisLocal(at);
+ if(local.slice(0,10)===parisLocal(now).slice(0,10))return local.slice(11);
+ return local.slice(8,10)+'/'+local.slice(5,7)+(local.slice(0,4)!==parisLocal(now).slice(0,4)?'/'+local.slice(0,4):'')+' · '+local.slice(11);
+}
+// END DEPARTURE CLOCK MODEL
+let immediateDeparture=null;
+function currentDeparture(now=Date.now()){
+ return departureClock($('stationDeparture').value,immediateDeparture,now);
+}
+function useCurrentDeparture(now=Date.now()){
+ immediateDeparture=now;
+ $('stationDeparture').value=parisLocal(now);
+}
+function planHypotheses(){
+ const h=timingHypotheses(routeTimingRaw());
+ h.departure=currentDeparture().instant;
+ if(h.departure!==null&&h.arriveBy!==null&&h.arriveBy<h.departure)throw Error('L’heure limite doit suivre le départ ou lui être égale.');
+ return h;
+}
+function stationOpening(s){return arrivalOpening(s,currentDeparture().instant??undefined)}
 function arrivalLabel(ms){return new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(ms))}
 function openingText(s){const o=stationOpening(s);return (o.arrival?`Arrivée estimée le ${arrivalLabel(o.arrival)} (Paris) · `:'')+o.reason}
 function refreshArrival(){
@@ -2241,7 +2271,7 @@ function updateStopDuration(){
 function updateTripTiming(){
  updatePreparationReadout();
  const pause=updateStopDuration();$('tripTiming').hidden=!trip;
- try{const h=timingHypotheses(routeTimingRaw());$('routeTimingStatus').textContent=h.onlyBefore?'Filtre d’heure limite repris à l’ouverture de la comparaison. Le trajet affiché reste consultable.':'';$('routeArriveBy').setAttribute('aria-invalid','false');
+ try{const h=planHypotheses();$('routeTimingStatus').textContent=h.onlyBefore?'Filtre d’heure limite repris à l’ouverture de la comparaison. Le trajet affiché reste consultable.':'';$('routeArriveBy').setAttribute('aria-invalid','false');
  if(trip){const r=selectedStop?.via||trip.base,plan=stopDuration(r.duration,Boolean(selectedStop),pause.error?null:pause.minutes),result=timingEstimate(plan.totalSeconds,h);
  const road=timingEstimate(r.duration,h),missing=selectedStop&&plan.totalSeconds===null;
  $('tripTiming').textContent=missing?(pause.error?'Pause à corriger. ':'Pause non renseignée. ')+(road.arrival===null?'':`Repère hors temps du plein : ${arrivalLabel(road.arrival)} (Paris). `)+'Arrivée avec pause non estimée. Compatibilité avec l’heure limite inconnue.':timingText(result)+(selectedStop?` Pause déclarée de ${fmt(pause.minutes,1)} min incluse.`:'');
@@ -2609,7 +2639,7 @@ function resumePreparedTrip(e){
  clearResults();clearMeetingDraft();resetProspective();resetRememberedInputs();detachTripVehicle();
  if(e.meetings){const plan=e.meetings;for(const [key,id] of [["pickup","meetingPickup"],["dropoff","meetingDropoff"]]){$(id).value=plan[key].label;meetingInputs[key]={value:plan[key].label,place:{...plan[key]}}}$("meetingMaxKm").value=plan.limits.km;$("meetingMaxMin").value=plan.limits.minutes;$("meetingStationPosition").value=plan.stationPosition;meetingEndpoints=JSON.stringify([[e.places.start.lat,e.places.start.lon],[e.places.end.lat,e.places.end.lon]]);}
  preparedTollRecall=e.selectedToll?{memory:structuredClone(e.selectedToll),places:structuredClone(e.places),avoid:[...e.preferences.avoid]}:null;
- const timing=resumeTiming(e.timing,Date.now());$('stationDeparture').value=timing.departure??'';$('routeArriveBy').value=timing.arriveBy??'';$('routeOnlyBefore').checked=timing.onlyBefore;
+ const timing=resumeTiming(e.timing,Date.now());immediateDeparture=null;$('stationDeparture').value=timing.departure??'';$('routeArriveBy').value=timing.arriveBy??'';$('routeOnlyBefore').checked=timing.onlyBefore;
  const p=e.preferences,walking=e.vehicle.type==='walk';$('travelMode').value=walking?'walk':'car';$('routeOptimization').value=e.optimization??'';
  for(const field of ['start','end']){const place=e.places[field];$(field).value=place.label;preparationInputs[field]={value:place.label,place:{lat:place.lat,lon:place.lon,label:place.label}};$(field+'PlaceNote').hidden=false;$(field+'PlaceNote').textContent='Point de la préparation sauvegardée, repris sans nouvelle recherche d’adresse.'}
  if(!walking){
@@ -3037,7 +3067,9 @@ function updatePreparationReadout(){
   if(walking&&value('maxWalkKm'))brief.push(value('maxWalkKm')+' km maximum · '+selected('walkRule'));
   if(!walking&&avoid.length)brief.push('Éviter '+avoid.join(', '));
   if(!walking&&$('costPriority').getAttribute('aria-pressed')==='true')brief.push('💰 Coût');
-  if(clock)brief.push('Départ '+clock.replace('T',' '));
+  const departure=currentDeparture();
+  if(departure.automatic&&!trip)brief.push('Maintenant');
+  else if(clock)brief.push('Départ '+(departure.instant===null?clock.replace('T',' '):departureTimeText(departure.instant,Date.now())));
   if(limit)brief.push('Arrivée avant '+limit.replace('T',' '));
   if($('routeOnlyBefore').checked)brief.push('Heure limite stricte');
  }
@@ -4461,7 +4493,7 @@ function prepareRideText(){
 function bindRides(){
  bindSharedTolls();
  for(const el of document.querySelectorAll('input[name="rideRole"],#rideSeats,#ridePassengers,#rideWanted,#rideFrom,#rideTo,#rideNeeds'))el.addEventListener('input',updateRides);
- $('rideDeparture').addEventListener('input',()=>{$('stationDeparture').value=$('rideDeparture').value;refreshArrival()});
+ $('rideDeparture').addEventListener('input',()=>{immediateDeparture=null;$('stationDeparture').value=$('rideDeparture').value;refreshArrival()});
  $('ridePrepare').addEventListener('click',prepareRideText);
  $('rideConsent').addEventListener('change',()=>{$('rideCopy').disabled=busy||rideCopying||!rideDraft||!$('rideConsent').checked});
  $('rideCopy').addEventListener('click',async()=>{
@@ -4692,7 +4724,7 @@ function chooseComparison(mode){
  $('travelMode').value=mode==='walk'?'walk':'car';$('routeOptimization').value=entry.settings.optimization;$('activeVehicle').hidden=true;
  if(mode==='walk')fillWalkingCriteria(op.hypotheses);
  else{$('cons').value=op.hypotheses.cons;$('budgetPrice').value=op.hypotheses.price??'';budgetReference=op.hypotheses.price===null?null:{label:'Prix saisi pour la comparaison',at:new Date(op.at).toLocaleString('fr-FR')}}
- resumePreparation=null;preparedRangePending=false;$('routeArriveBy').value=op.hypotheses.arriveBy===null?'':parisLocal(op.hypotheses.arriveBy);$('routeOnlyBefore').checked=op.hypotheses.onlyBefore;$('stationDeparture').value=op.hypotheses.departure===null?'':parisLocal(op.hypotheses.departure);refreshArrival();updateResumePreparation();
+ resumePreparation=null;preparedRangePending=false;$('routeArriveBy').value=op.hypotheses.arriveBy===null?'':parisLocal(op.hypotheses.arriveBy);$('routeOnlyBefore').checked=op.hypotheses.onlyBefore;immediateDeparture=null;$('stationDeparture').value=op.hypotheses.departure===null?'':parisLocal(op.hypotheses.departure);refreshArrival();updateResumePreparation();
  const base={...structuredClone(entry.route),alternatives:[]};displayTrip(base,structuredClone(entry.settings),op.source.a,op.source.b,{label:op.source.places.start},{label:op.source.places.end});
  trip.calculatedAt=op.at;op.selected=mode;updateVehicleRouting();updateBudget();op.signature=comparisonSignature();op.limitContextSignature=comparisonSignature(false);renderComparison(op);
  setStatus(mode==='walk'&&!walkReview(entry.route.distance,op.hypotheses).admissible?'Tracé à pied consulté comme référence : non admissible pour la limite de distance.':`Trajet ${mode==='walk'?'à pied':'en véhicule léger'} sélectionné dans la comparaison.`, 'ok');$('compareBtn').focus();
@@ -5160,7 +5192,7 @@ function adoptRoadChoice(criterion){
  clearComparison();clearMeetingDraft();clearNavigation();budgetRecall=null;tollState.enabled=false;tollState.key='';resetTollQuote();clearTableTolls('Nouveau choix routier : péages à vérifier.');clearStations();
  $('routeOptimization').value=e.criterion;$('cons').value=op.hypotheses.cons;$('budgetPrice').value=op.hypotheses.price??'';budgetReference=op.hypotheses.price===null?null:{label:'Hypothèse du comparateur routier',at:new Date(e.at).toLocaleString('fr-FR')};
  detachTripVehicle();resumePreparation=null;preparedRangePending=false;
- $('stationDeparture').value=op.hypotheses.departure===null?'':parisLocal(op.hypotheses.departure);$('routeArriveBy').value=op.hypotheses.arriveBy===null?'':parisLocal(op.hypotheses.arriveBy);$('routeOnlyBefore').checked=op.hypotheses.onlyBefore;
+ immediateDeparture=null;$('stationDeparture').value=op.hypotheses.departure===null?'':parisLocal(op.hypotheses.departure);$('routeArriveBy').value=op.hypotheses.arriveBy===null?'':parisLocal(op.hypotheses.arriveBy);$('routeOnlyBefore').checked=op.hypotheses.onlyBefore;
  displayTrip({...structuredClone(e.route),alternatives:[]},structuredClone(e.settings),op.source.a,op.source.b,{label:op.source.places.start},{label:op.source.places.end});trip.calculatedAt=e.at;updateVehicleRouting();refreshArrival();updateBudget();
  $('roadCompareDialog').close();clearRoadChoices();$('roadCompareBtn').focus();setStatus('Choix routier adopté : '+optimizationLabel(e.criterion)+'. Rechercher maintenant les arrêts sur ce trajet.','ok');
 }
@@ -6610,7 +6642,7 @@ function collectTripErrors(){
  for(const [id,label] of [['stationDeparture','Départ prévu'],['routeArriveBy','Heure limite']]){
   const el=$(id);if(el.validity.badInput){add(id,`${label} : compléter la date et l’heure, ou effacer le champ.`);continue}
   if(!el.value){dates[id]=null;continue}
-  const d=departureInstant(el.value);if(d.error)add(id,label+' : '+d.error);else dates[id]=d.instant;
+  const d=departureInstant(el.value);if(d.error)add(id,label+' : '+d.error);else dates[id]=id==='stationDeparture'?currentDeparture().instant:d.instant;
  }
  if($('routeOnlyBefore').checked&&dates.routeArriveBy===null)add('routeArriveBy','Renseigner une heure limite pour filtrer la comparaison, ou désactiver le filtre.');
  if(Number.isFinite(dates.stationDeparture)&&Number.isFinite(dates.routeArriveBy)&&dates.routeArriveBy<dates.stationDeparture)add('routeArriveBy','L’heure limite doit suivre le départ ou lui être égale.');
@@ -6674,6 +6706,7 @@ function cancelTripSearch(message='Recherche du trajet annulée. Saisies et opti
 async function run(){
  if(busy)return;
  if(activeAbort)activeAbort.abort();clearResults();
+ if(currentDeparture().automatic){useCurrentDeparture();refreshArrival()}
  tripPlaceError=null;const errors=collectTripErrors();if(errors.length){showTripErrors(errors);return}clearTripErrors();
  const job={id:++tripRequestId,revision:tripSearchSignature(),controller:new AbortController(),cancelled:false,phase:'hGeo'};
  tripRun=job;activeAbort=job.controller;if(isWalking())walkRun=job;
@@ -6688,6 +6721,12 @@ async function run(){
   setStatus('Recherche de l’arrivée…','busy');const gb=await resolveTripPlace(ev,'end',current,job.controller.signal);checkRouteRequest(current,job.controller.signal);
   health('hGeo','ok','géocodage ✓');job.phase='hRoute';const a=[ga.lat,ga.lon],b=[gb.lat,gb.lon];setStatus('Calcul du trajet…','busy');
   const base=routing.provider==='ors-selected-reference'?await preparedTollReference([a,b],routing,job.controller.signal):await route([a,b],true,true,routing,current,job.controller.signal);checkRouteRequest(current,job.controller.signal);if(routing.provider==='ors-selected-reference')health('hRoute','ok','routage ✓');
+  // A delayed geocoder or router can cross the deadline or a clock change.
+  if(currentDeparture().automatic){
+   useCurrentDeparture();refreshArrival();
+   const lateErrors=collectTripErrors();
+   if(lateErrors.length){finishTripSearch(job);showTripErrors(lateErrors);return}
+  }
   displayTrip(base,routing,a,b,ga,gb);
  }catch(e){
   if(tripRun!==job)return;
@@ -6822,7 +6861,7 @@ function drawStationPreview(){
 function renderStationPreview(op){
  if(!stationPreviewCurrent(op)){closeStationPreview('Aperçu périmé : le contexte a changé. Rechercher à nouveau cet arrêt.');return}
  const f=escapeHtml,delta=stationPreviewDelta(op.reference,op.via),signed=v=>(v>0?'+':'')+fmt(v,1);
- let h=null;try{h=timingHypotheses(routeTimingRaw())}catch{}
+ let h=null;try{h=planHypotheses()}catch{}
  const cons=Number($('cons').value),price=budgetReference?.stationId?null:Number($('budgetPrice').value)||null;
  const card=(r,title,hasStop)=>{const pause=stopDuration(r.duration,hasStop,op.minutes),liters=Number.isFinite(cons)&&cons>=1&&cons<=100?r.distance/1000*cons/100:null,cost=liters!==null&&price>0&&price<=10?liters*price:null;
  return '<section><h3>'+title+'</h3><p><strong>'+fmt(r.distance/1000,1)+' km</strong></p><p>'+f(stopDurationText(r.duration,hasStop,op.minutes))+'</p><p>'+f(h?timingText(timingEstimate(pause.totalSeconds,h)):'Horaire non estimé : vérifier le départ et l’heure limite.')+'</p><p>Carburant consommé estimé : '+(liters===null?'inconnu':fmt(liters,2)+' L')+(cost===null?' · prix de référence non renseigné': ' · '+fmt(cost)+' €')+'.</p></section>'};
@@ -7220,8 +7259,26 @@ function bind(){
   ["start","end"].forEach(id=>$(id).addEventListener("input",()=>{clearRememberedInput(id);if(!busy){clearResults();if(id==="start")resetRange();setStatus("Trajet à recalculer.")}}));
   $('tripValidationList').addEventListener('click',e=>{const button=e.target.closest('[data-trip-error]');if(button)focusTripField(button.dataset.tripError)});
   for(const event of ['input','change'])document.querySelector('.route-section').addEventListener(event,refreshTripValidation);
-  $("stationDeparture").addEventListener("input",()=>{if(!busy){if(selectedTollActive())updateBudget();refreshArrival()}});
-  $("stationDepartureNow").addEventListener("click",()=>{if(!busy){$("stationDeparture").value=parisLocal(Date.now());if(budgetRecall||selectedTollActive())updateBudget();refreshArrival()}});
+  for(const event of ['input','change'])$('stationDeparture').addEventListener(event,()=>{
+   if(busy)return;
+   immediateDeparture=null;
+   if(selectedTollActive())updateBudget();
+   refreshArrival();
+  });
+  $('stationDepartureNow').addEventListener('click',()=>{
+   if(busy)return;
+   useCurrentDeparture();
+   if(budgetRecall||selectedTollActive())updateBudget();
+   refreshArrival();updateMapTimeBand();
+  });
+  $('departureNow').addEventListener('click',()=>{
+   if(busy)return;
+   $('stationDepartureNow').click();
+   const errors=collectTripErrors();
+   if(errors.length){showTripErrors(errors);return}
+   const target=trip?$('summary'):$('goBtn');
+   target.focus({preventScroll:true});target.scrollIntoView({block:'center',behavior:'instant'});
+  });
   $("stationsBtn").addEventListener("click",searchStations);$("continueStationsBtn").addEventListener("click",()=>searchStations(true));
   $("stationCards").addEventListener("click",e=>{const button=e.target.closest('[data-select]');if(button)selectStation(button.dataset.select)});
   document.querySelectorAll('input[name="stopMode"],#stopKm,#stopKmInput,#stopTolerance,#nearKm,#fuel,#liters,#cons').forEach(el=>el.addEventListener("input",()=>{if(!busy||stationJob){
@@ -9387,7 +9444,7 @@ function guidanceRender(g){
  $('guidanceArrow').textContent=stationApproach?'⛽':step?guidanceSymbol(step):g.loading?'…':s?.status==='arrived'?'⚑':s?.status==='stop'?'⏸':g.paused&&g.model?'⏸':'⌖';
  $('guidanceStatus').dataset.quiet=String(s?.status==='active'&&!g.paused&&!g.loading);
  $('guidanceTripStats').hidden=!next||!Number.isFinite(s.remaining)||!Number.isFinite(s.seconds);
- $('guidanceArrival').textContent=next&&Number.isFinite(s.seconds)?(s.leg<g.model.ends.length-1?'Arrivée finale ':'Arrivée ')+new Date(Date.now()+s.seconds*1000).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}):'';
+ $('guidanceArrival').textContent=next&&Number.isFinite(s.seconds)?(s.leg<g.model.ends.length-1?'Arrivée finale ':'Arrivée ')+departureTimeText(Date.now()+s.seconds*1000,Date.now()):'';
  $('guidanceMinutes').textContent=next&&Number.isFinite(s.seconds)?Math.ceil(s.seconds/60)+' min':'';
  $('guidanceKilometers').textContent=next&&Number.isFinite(s.remaining)?fmt(s.remaining/1000,1)+' km':'';
  $('guidanceGps').textContent=s?.last?'Dernière position : '+new Date(s.last.at).toLocaleTimeString('fr-FR')+' · précision annoncée ±'+Math.ceil(s.last.accuracy)+' m.':'';
@@ -9473,7 +9530,7 @@ function prepareGuidancePreview(owner){
  const {nodes,route}=owner;
  const distance=Number.isFinite(route.distance)?fmt(route.distance/1000,1)+' km':'Distance inconnue';
  const duration=Number.isFinite(route.duration)?(route.duration>0&&route.duration<60?'< 1 min':Math.round(route.duration/60)+' min'):'Durée inconnue';
- $('previewMetrics').textContent=distance+' · '+duration;
+ $('previewMetrics').textContent=distance+' · '+duration;updatePreviewClock(owner,Date.now());
  const list=$('previewPlaces');list.replaceChildren();
  for(const [i,node] of nodes.entries()){
   const item=document.createElement('li');
@@ -10241,14 +10298,33 @@ function saveAddressFrom(field){
  openProfile();resetAddressForm();$('addressValue').value=value;const source=returnTripPlace(field);addressDraft=source.place&&['ign','dgccrf','osm'].includes(source.place.source)?{value,place:validateSavedPlace(source.place)}:null;updateAddressDraft();$('addressName').focus();
 }
 function updateMapTimeBand(){
- const now=Date.now();$('mapClock').textContent=new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'}).format(now);$('mapClock').dateTime=new Date(now).toISOString();
+ const now=Date.now(),clock=currentDeparture(now);
+ $('mapClock').textContent=parisLocal(now).slice(11);$('mapClock').dateTime=new Date(now).toISOString();
+ const stale=clock.stale&&Boolean(trip||!clock.automatic);
+ $('departureNotice').hidden=!stale;
+ $('departureNoticeText').textContent=stale?(clock.automatic?'Départ à actualiser.':'Départ prévu passé.'):'';
  let text='Arrivée —',info='Heure de Paris. Calculer un trajet pour estimer l’arrivée.';
- if(trip){try{const h=timingHypotheses(routeTimingRaw()),r=selectedStop?.via||trip.base,plan=stopDuration(r.duration,Boolean(selectedStop),readStopMinutes()),t=timingEstimate(plan.totalSeconds,h);
- text=t.arrival===null?'Arrivée inconnue':`Arrivée ≈ ${new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',hour:'2-digit',minute:'2-digit'}).format(t.arrival)}`;
- if(t.arrival!==null&&parisLocal(t.arrival).slice(0,10)!==parisLocal(now).slice(0,10))text+=' · '+new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',day:'numeric',month:'short'}).format(t.arrival);
- info=$('tripTiming').textContent+(h.departure!==null&&h.departure<now-60000?' Départ prévu passé : actualiser l’horaire avant de partir.':'');
- }catch{ text='Horaire à vérifier';info=$('tripTiming').textContent;}}
+ if(trip){
+  try{
+   const h=planHypotheses(),r=selectedStop?.via||trip.base;
+   const plan=stopDuration(r.duration,Boolean(selectedStop),readStopMinutes());
+   const t=timingEstimate(plan.totalSeconds,h);
+   text=stale?'Départ à actualiser':t.arrival===null?'Arrivée inconnue':'Arrivée ≈ '+departureTimeText(t.arrival,now);
+   info=$('tripTiming').textContent+(stale?' Départ à actualiser pour un trajet à venir.':'');
+  }catch{ text='Horaire à vérifier';info=$('tripTiming').textContent; }
+ }
  $('mapArrival').textContent=text;$('mapTimeInfo').textContent=info;
+ if($('guidanceDialog').open&&guidance&&!guidance.model&&!guidance.invalid)updatePreviewClock(guidance.owner,now);
+}
+function updatePreviewClock(owner,now){
+ const departure=currentDeparture(now);
+ const duration=owner.route.duration;
+ const notes=[];
+ if(!multiActive&&departure.stale)notes.push('Départ à actualiser');
+ else if(!multiActive&&departure.instant!==null&&departure.instant>now+60000)notes.push('Départ prévu à '+departureTimeText(departure.instant,now));
+ if(Number.isFinite(duration)&&duration>=0)notes.push('En partant maintenant, arrivée ≈ '+departureTimeText(now+duration*1000,now));
+ const value=notes.join(' · ');
+ if($('previewClock').textContent!==value)$('previewClock').textContent=value;
 }
 async function openCostChoices(){
  if(busy||!trip||isWalking())return;openRoadChoices();if(!$('roadCompareDialog').open)return;
@@ -10284,6 +10360,8 @@ function bindCompactPreparation(){
  $('folderCancel').addEventListener('click',()=>{$('folderForm').reset();$('folderId').value='';$('folderCancel').hidden=true});
  $('folderRemove').addEventListener('click',()=>{const id=$('addressFolderFilter').value,f=profile.folders.find(f=>f.id===id);if(!f||!confirm('Supprimer le dossier « '+f.name+' » ? Ses adresses seront conservées sans dossier.'))return;const next=structuredClone(profile);next.folders=next.folders.filter(f=>f.id!==id);for(const a of next.addresses)if(a.folderId===id)delete a.folderId;if(saveProfile(next)){$('addressFolderFilter').value='*';renderSaved();$('profileMessage').textContent='Dossier supprimé ; adresses conservées.'}});
  const timingObserver=new MutationObserver(updateMapTimeBand);timingObserver.observe($('tripTiming'),{subtree:true,childList:true,attributes:true});timingObserver.observe($('summary'),{attributes:true,attributeFilter:['hidden']});setInterval(updateMapTimeBand,15000);updateMapTimeBand();
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)updateMapTimeBand()});
+ window.addEventListener('pageshow',updateMapTimeBand);
 }
 
 // BEGIN QUICK POI MODEL
@@ -10485,7 +10563,7 @@ function bindMapSearchHome(){
 }
 
 bindGuidance();bindGuidanceFuel();bindGuidanceRange();loadPreparedTrips();loadSavedTransit();makeGrid();bind();bindSavedTransit();bindProfile();bindJournal();bindPreparedTrips();bindRides();bindMeetings();bindComparison();bindTransit();bindTransitCarbon();bindBikes();bindBikeTrip();bindCycle();bindSavedCycle();bindSavedShared();bindCycleJournal();bindSharedJournal();bindProspective();applyVehicle();updateRange();initPwa();bindSources();bindRoadChoices();bindMultiStops();bindMultiMap();bindMultiBudget();bindMultiAdoption();bindMultiTiming();bindMultiSharing();bindMultiOpening();bindMultiModes();bindPassengerView();
-$("stationDeparture").value=parisLocal(Date.now());refreshArrival();
+useCurrentDeparture();refreshArrival();
 health("hJS","ok","JS ✓");
 setStatus("Moteur chargé. Prêt pour un trajet réel.","ok");
 bindBackgroundRetry('routeMap',()=>routeBackground);
