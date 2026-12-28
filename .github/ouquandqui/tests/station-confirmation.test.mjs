@@ -142,3 +142,45 @@ test('aperçu • contrôle de tous les sommets sur un tracé long sans instruct
  points[124007][1]=45.002;
  assert.match(model.guidanceFuelPathChange(a,pathShape(points)),/Tracé/);
 });
+
+const margin=(km,range,reserve=30)=>model.guidanceFuelMargin(km,{range,reserve});
+test('autonomie • données manquantes ou invalides distinctes de zéro',()=>{
+ for(const bad of [null,undefined,NaN,Infinity,-1,'']){
+  for(const item of [margin(bad,30),margin(1,bad),model.guidanceFuelMargin(1,{range:30,reserve:bad})]){
+   assert.equal(item.state,'unknown');assert.equal(item.inside,false);
+  }
+ }
+ assert.equal(margin(.01,0).state,'short');
+ assert.equal(margin(0,0).state,'empty');
+});
+test('autonomie • limite décimale incluse, aucune tolérance des arrondis affichés',()=>{
+ for(const [range,d] of [[30.2,.2],[30.1,.1],[35,5]]){
+  assert.equal(margin(d,range).state,'limit');assert.equal(margin(d,range).inside,true);
+  assert.equal(margin(d-.000001,range).state,'margin');
+  assert.equal(margin(d+.000001,range).state,'reserve');assert.equal(margin(d+.000001,range).inside,false);
+ }
+});
+test('autonomie • sur la réserve, réserve déjà entamée, épuisement et manque',()=>{
+ assert.equal(margin(12,40).remaining,28);assert.equal(margin(12,40).margin,-2);
+ assert.equal(margin(12,40).state,'reserve');
+ assert.equal(margin(12,20).state,'low');assert.equal(margin(12,20).useful,0);
+ assert.equal(margin(20,20).state,'empty');assert.equal(margin(20,20).inside,false);
+ assert.equal(margin(22,20).remaining,-2);assert.equal(margin(22,20).state,'short');
+});
+test('autonomie • réserve choisie à zéro',()=>{
+ assert.equal(margin(3,5,0).margin,2);assert.equal(margin(5,5,0).inside,true);
+ assert.equal(margin(5,5,0).state,'empty');assert.equal(margin(5.00001,5,0).state,'short');
+});
+test('autonomie • accès routier cumulatif sans plein supposé à une étape antérieure',()=>{
+ const via={distance:190000,duration:9000,legs:[65000,45000,80000].map(distance=>({distance,duration:3000}))};
+ const s=model.guidanceFuelScore({progress:90000,insertion:2,price:1.75},via,{distance:188000,duration:8900},{liters:40,cons:7});
+ assert.equal(s.distanceFromStart,110);
+ assert.equal(margin(s.distanceFromStart,130).state,'reserve');assert.equal(margin(s.distanceFromStart,130).inside,false);
+ assert.equal(margin(s.distanceFromStart,105).state,'short');
+});
+test('autonomie • accès incomplet ou invalide même si les autres étapes sont renseignées',()=>{
+ for(const bad of [null,undefined,NaN,-1,'0']){
+  const via={distance:2400,duration:200,legs:[{distance:1200,duration:60},{distance:bad,duration:30}]};
+  assert.throws(()=>model.guidanceFuelScore({insertion:2},via,{distance:2300,duration:190},{}),/non vérifiable/);
+ }
+});
