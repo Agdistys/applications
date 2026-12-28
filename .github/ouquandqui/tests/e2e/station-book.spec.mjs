@@ -11,6 +11,11 @@ const book=page=>page.locator('#fuelBookOpen');
 const row=(page,id)=>page.locator('[data-guidance-station="'+id+'"]');
 const submit=page=>page.locator('#fuelBookSave').click();
 const initial={version:4,vehicles:[],activeVehicleId:null,addresses:[{id:'one',name:'École',value:'Rue des tests'}],stations:[],folders:[{id:'f',name:'Famille'}]};
+// Compare the entire original list independently of the personalized labels.
+const comparison=p=>p.locator('#guidanceFuelCards').evaluate(el=>{
+ const copy=el.cloneNode(true);copy.querySelectorAll('.fuel-memory-tag').forEach(tag=>tag.remove());
+ return copy.innerHTML;
+});
 async function prepare(page,{leaflet=false}={}){
  await page.addInitScript(({key,initial})=>{
   if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify(initial));
@@ -34,14 +39,14 @@ async function prepare(page,{leaflet=false}={}){
  await page.locator('#guidanceFuelSearch').click();
  await expect(row(page,101)).toBeEnabled({timeout:18000});
  h.count=h.calls.length;h.fuels=h.fuelCalls;h.profile=await stored(page);
- h.list=await page.locator('#guidanceFuelCards').innerText();
+ h.list=await comparison(page);
  return h;
 }
 async function paused(page,h){
  expect(await page.evaluate(()=>navTest.route())).toBe(h.before.route);
  expect(h.calls.length).toBe(h.count);expect(h.fuelCalls).toBe(h.fuels);
  expect(await page.evaluate(()=>gpsTest.gets)).toBe(1);expect(await watches(page)).toBe(1);
- expect(await page.locator('#guidanceFuelCards').innerText()).toBe(h.list);
+ expect(await comparison(page)).toBe(h.list);
  expect(h.errors).toEqual([]);
 }
 test('enregistrer une station, créer un dossier et le retrouver au prochain démarrage',async({page},info)=>{
@@ -61,6 +66,7 @@ test('enregistrer une station, créer un dossier et le retrouver au prochain dé
  await submit(page);
  await expect(editor(page)).toBeHidden();await expect(book(page)).toBeFocused();
  await expect(page.locator('#fuelBookSummary')).toHaveText('Ma pause · Essence');
+ await expect(page.locator('#guidanceFuelCards .fuel-memory-tag')).toHaveText('★ Favori · 📓 Ma pause · Essence');
  const data=await stored(page),a=data.addresses[1];
  expect(data.addresses[0]).toEqual(initial.addresses[0]);
  expect(data.folders).toEqual([...initial.folders,{id:a.folderId,name:'Essence'}]);

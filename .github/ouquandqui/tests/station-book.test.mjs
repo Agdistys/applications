@@ -161,3 +161,37 @@ test('classement en pause • limite, doute sur le point et dossier absent',()=>
  const full=empty();full.addresses=Array.from({length:50},(_,i)=>({id:String(i),name:'A'+i,value:'Rue '+i}));
  assert.throws(()=>classify(full),/50 adresses/);
 });
+
+test('stations connues • même identifiant malgré le prix ou le nom, aucun lien déduit des coordonnées',()=>{
+ const book=save(model.guidanceStationFavorite(empty(),station).next,{name:'Halte',create:true,folder:'Nord'});
+ const rows=[{...station,id:'185'},{...station,address:'Nouvelle enseigne',price:1.55}];
+ const seen=model.guidanceFuelMemory(book,rows,'stars');
+ assert.equal(seen.visible.length,1);assert.equal(seen.visible[0],rows[1]);
+ assert.equal(seen.byId.has('185'),false);assert.equal(seen.byId.get('184').star,true);
+ assert.equal(seen.byId.get('184').name,'Halte · Nord');assert.equal(seen.visible[0].price,1.55);
+ assert.equal(model.guidanceFuelMemory(book,rows,'book').visible.length,1);
+});
+test('stations connues • doublon d’adresse, étiquette neutre et comptage par station',()=>{
+ const book=save(empty(),{name:'Halte'});
+ book.addresses.push({...book.addresses[0],id:'autre',name:'Autre nom'});
+ const seen=model.guidanceFuelMemory(model.validateProfile(book),[station],'book');
+ assert.equal(seen.visible.length,1);assert.equal(seen.matched.book,1);
+ assert.equal(seen.byId.get(station.id).name,'2 adresses liées');
+ assert.equal(seen.byId.get(station.id).star,false);
+});
+test('stations connues • un point IGN, un texte et un identifiant manquant ne deviennent pas des stations classées',()=>{
+ const book=save(empty());book.addresses[0].place.source='ign';
+ book.addresses.push({id:'texte',name:'Aire',value:'Place publique',stationId:station.id});
+ book.stations=[{...station,id:'undefined'}];
+ const seen=model.guidanceFuelMemory(book,[station,{...station,id:'undefined'}],'book');
+ assert.equal(seen.visible.length,0);assert.equal(seen.byId.size,0);assert.equal(seen.totals.stars,0);
+});
+test('stations connues • aucun favori ne contourne une exclusion, liste intacte et sans mutation',()=>{
+ const book=model.guidanceStationFavorite(empty(),station).next;
+ const rows=Object.freeze([Object.freeze({id:'185',number:3,badges:['Pompe']})]);
+ const seen=model.guidanceFuelMemory(book,rows,'stars');
+ assert.equal(seen.visible.length,0);assert.equal(seen.totals.stars,1);assert.equal(seen.matched.stars,0);
+ assert.equal(model.guidanceFuelMemory(book,rows,'all').visible,rows);
+ assert.equal(model.guidanceFuelMemory(null,rows,'book').visible,rows);
+ assert.equal(model.guidanceFuelMemory(book,rows,'inconnu').mode,'all');
+});

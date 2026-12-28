@@ -719,6 +719,21 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 
 /* Tri local des stations pendant une pause du guidage */
 #guidanceFuelResultsHeading #guidanceFuelEdit{width:auto}
+#fuelCoverageInfo{border:none;margin-top:8px;padding:0}
+#fuelCoverageTitle{display:flex;align-items:center;min-height:44px;font-size:.875rem;line-height:1.35;color:var(--muted);gap:8px}
+#fuelCoverageTitle::after{content:"＋";margin-left:auto}
+#fuelCoverageInfo[open] #fuelCoverageTitle::after{content:"−"}
+#fuelMemory{margin:12px 0;scroll-margin-block:6rem 1rem}
+#fuelMemoryFilters{display:flex;flex-wrap:wrap;gap:6px}
+#fuelMemoryFilters button{flex:1 1 auto;min-height:44px;padding:8px 7px;width:auto;line-height:1.35;overflow-wrap:anywhere}
+#fuelMemoryFilters button[aria-pressed=true]{color:#09090e;background:var(--gold);border-color:var(--gold);font-weight:750}
+#fuelMemoryFilters span{font-variant-numeric:tabular-nums}
+#fuelMemoryNotice{font-size:.875rem;color:var(--muted);margin:8px 0}
+#fuelMemoryNotice:empty{margin:0}
+#fuelMemoryChoice{color:var(--green);margin-top:4px;min-height:44px}
+.fuel-memory-tag{display:block;color:var(--gold);font-weight:650;font-size:.94rem;overflow-wrap:anywhere;margin-bottom:4px}
+#guidanceFuelMap .station-marker:is([data-memory=star],[data-memory=book])::after{position:absolute;top:-5px;right:-5px;display:grid;place-items:center;min-width:19px;height:19px;padding:0 2px;background:#14141b;color:#ffda80;border:1px solid white;border-radius:12px;font-size:13px;line-height:1;content:"★"}
+#guidanceFuelMap .station-marker[data-memory=book]::after{content:"📓";font-size:11px}
 .fuel-order{margin-block:6px;scroll-margin-top:120px}
 .fuel-order-fields,.fuel-order-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
 .fuel-order-fields>div{flex:1 1 11rem;min-width:0}

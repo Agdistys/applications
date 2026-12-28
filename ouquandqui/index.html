@@ -1351,7 +1351,19 @@
  </form>
  <p id="guidanceFuelStatus" role="status"></p><button id="guidanceFuelCancel" class="ghost" type="button" hidden>Interrompre la recherche</button>
  <button id="guidanceFuelResultsLink" class="ghost" type="button" aria-controls="guidanceFuelCards" hidden>Voir les stations</button>
- <p id="guidanceFuelCoverage" class="note"></p>
+ <details id="fuelCoverageInfo" hidden>
+  <summary id="fuelCoverageTitle">ⓘ Couverture</summary>
+  <p id="guidanceFuelCoverage" class="note"></p>
+ </details>
+ <div id="fuelMemory" hidden>
+  <div id="fuelMemoryFilters" role="group" aria-label="Afficher les stations comparées">
+   <button type="button" class="ghost" data-fuel-scope="all" aria-pressed="true" aria-controls="guidanceFuelCards guidanceFuelMap">Toutes <span></span></button>
+   <button type="button" class="ghost" data-fuel-scope="stars" aria-pressed="false" aria-controls="guidanceFuelCards guidanceFuelMap">★ Favoris <span></span></button>
+   <button type="button" class="ghost" data-fuel-scope="book" aria-pressed="false" aria-controls="guidanceFuelCards guidanceFuelMap">📓 Carnet <span></span></button>
+  </div>
+  <p id="fuelMemoryNotice" role="status"></p>
+  <button type="button" class="ghost" id="fuelMemoryChoice" aria-controls="guidanceFuelChoice" hidden></button>
+ </div>
  <div id="guidanceFuelMap" class="guidance-fuel-map" aria-label="Carte des stations comparées" hidden></div>
     <div class="background-notice" id="fuelMapNotice" hidden>
           <span id="fuelMapMessage" role="status"></span>
