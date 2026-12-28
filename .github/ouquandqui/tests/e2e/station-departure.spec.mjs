@@ -109,11 +109,11 @@ async function waitUntil(page,time,event='pageshow'){
 }
 async function guidanceScenario(page){
  await page.addInitScript(()=>{
-  window.positionRequests={get:0,watch:0};
+  window.positionRequests={get:0,watch:0};window.fixes=[];window.cancelled=[];
   Object.defineProperty(navigator,'geolocation',{value:{
    getCurrentPosition(){positionRequests.get++},
-   watchPosition(){return ++positionRequests.watch},
-   clearWatch(){}
+   watchPosition(ok,fail){window.fixes.push({ok,fail});return ++positionRequests.watch},
+   clearWatch(id){window.cancelled.push(id)}
   }});
  });
  const {errors}=await scenario(page);
@@ -345,5 +345,137 @@ test('attente • choix sur la carte au clavier en paysage avec texte doublé',a
  await page.keyboard.press('Escape');
  await expect(row).toBeFocused();
  await readingOverflow(page);
+ expect(errors).toEqual([]);
+});
+
+async function injectFix(page,p=[4.8357,45.764],{age=0,accuracy=5,index=-1}={}){
+ await page.evaluate(({p,age,accuracy,index})=>window.fixes.at(index).ok({
+  coords:{longitude:p[0],latitude:p[1],accuracy,speed:0},timestamp:Date.now()-age
+ }),{p,age,accuracy,index});
+}
+async function started(page,strict=true){
+ const h=await guidanceScenario(page);
+ await choose(page);
+ if(!strict)await page.locator('#stationOpeningFilter').selectOption('all');
+ await page.locator('#guidanceOpen').click();
+ await page.locator('#guidanceStart').click();
+ await expect(page.locator('#guidancePause')).toBeVisible();
+ await injectFix(page);
+ await expect(page.locator('#guidanceStationOpening')).toContainText('11:50');
+ return h;
+}
+const hidden=(page,value)=>page.evaluate(value=>{
+ Object.defineProperty(document,'hidden',{value,configurable:true});
+ document.dispatchEvent(new Event('visibilitychange'));
+},value);
+
+test('reprise GPS • écarter les anciennes positions, protéger le filtre et retrouver l’arrêt',async({page},info)=>{
+ const {state,errors}=await started(page);
+ const status=page.locator('#guidanceStationOpening');
+ await page.locator('#guidancePause').click();
+ await waitUntil(page,'09:45:00');
+ await expect(status).toContainText('revérifier');
+ await page.locator('#guidanceStart').click();
+ await injectFix(page,undefined,{index:0});
+ await injectFix(page,undefined,{age:1000});
+ await expect(status).toContainText('En attente');
+ await injectFix(page);
+ await expect(status).toHaveAttribute('data-state','blocked');
+ await expect(status).toContainText('12:05');
+ await expect(page.locator('#guidanceStart')).toHaveText('Revérifier');
+ await expect(page.locator('#guidanceSteps')).toBeHidden();
+ await expect(page.locator('#guidancePause')).toBeHidden();
+ expect(await positions(page)).toEqual({get:0,watch:2});
+ expect(await page.evaluate(()=>cancelled)).toEqual([1,2]);
+ await info.attach('reprise-bloquee',{body:await page.screenshot(),contentType:'image/png'});
+ await checkOverflow(page,info,'reprise-bloquee');
+ await checkAccessibility(page,info,'reprise-bloquee');
+ await page.locator('#guidanceStationReview').click();
+ await expect(page.locator('#removeStopBtn')).toBeFocused();
+ await expect(page.locator('#selectedStop')).toContainText('Station B');
+ expect(state.instructions).toBe(1);
+ expect(errors).toEqual([]);
+});
+
+test('reprise GPS • retour au premier plan, progression mesurée puis station déjà franchie',async({page},info)=>{
+ const {state,errors}=await started(page);
+ const status=page.locator('#guidanceStationOpening');
+ await hidden(page,true);await setClock(page,'09:45:00');await hidden(page,false);
+ expect(await positions(page)).toEqual({get:0,watch:1});
+ await page.locator('#guidanceStart').click();
+ await injectFix(page,undefined,{accuracy:90});
+ await expect(status).not.toContainText('11:50');
+ await expect(page.locator('#guidanceSteps')).toBeHidden();
+ await setClock(page,'09:45:03');await injectFix(page,[4.87,45.535]);
+ await expect(status).toHaveAttribute('data-state','compatible');
+ await expect(status).toContainText('11:47');
+ await info.attach('reprise-active',{body:await page.screenshot(),contentType:'image/png'});
+ await checkOverflow(page,info,'reprise-active');
+ for(const t of ['09:47:00','09:47:04']){
+  await setClock(page,t);await injectFix(page,[4.87,45.5]);
+ }
+ await expect(page.locator('#guidanceContinue')).toBeVisible();
+ await expect(status).toBeHidden();
+ await setClock(page,'10:05:00');await page.locator('#guidanceContinue').click();
+ await injectFix(page,[4.87,45.5]);
+ await expect(status).toBeHidden();
+ await expect(page.locator('#guidancePause')).toBeVisible();
+ expect(state.instructions).toBe(1);expect(errors).toEqual([]);
+});
+
+test('reprise GPS • sans filtre, le changement attend une décision, sans redemander à chaque position',async({page})=>{
+ const {errors}=await started(page,false);
+ await page.locator('#guidancePause').click();await setClock(page,'09:45:00');
+ await page.locator('#guidanceStart').click();await injectFix(page);
+ await expect(page.locator('#guidanceStart')).toHaveText('Garder l’arrêt');
+ await page.locator('#guidanceStart').click();await injectFix(page);
+ await setClock(page,'09:45:03');await injectFix(page);
+ await expect(page.locator('#guidanceStationOpening')).toHaveAttribute('data-state','outside');
+ await expect(page.locator('#guidanceStationReview')).toBeHidden();
+ await expect(page.locator('#guidancePause')).toBeVisible();
+ expect(await positions(page)).toEqual({get:0,watch:3});expect(errors).toEqual([]);
+});
+
+test('reprise GPS • la fermeture entre deux positions suspend les indications, même après une nouvelle vérification',async({page})=>{
+ const {errors}=await started(page);
+ await page.locator('#guidancePause').click();await setClock(page,'09:39:56');
+ await page.locator('#guidanceStart').click();await injectFix(page);
+ await expect(page.locator('#guidanceStationOpening')).toHaveAttribute('data-state','compatible');
+ await setClock(page,'09:40:00');
+ await expect(page.locator('#guidanceStart')).toHaveText('Revérifier');
+ await page.locator('#guidanceStart').click();await injectFix(page);
+ await expect(page.locator('#guidanceStationOpening')).toHaveAttribute('data-state','blocked');
+ expect(errors).toEqual([]);
+});
+
+test('reprise GPS • après un recalcul, la nouvelle durée d’accès prime',async({page})=>{
+ const {state,errors}=await started(page);
+ state.seconds=1800;
+ for(const t of ['09:30:01','09:30:04','09:30:07']){
+  await setClock(page,t);await injectFix(page,[4.836,45.77]);
+ }
+ await expect.poll(()=>state.instructions).toBe(2);
+ await expect(page.locator('#guidanceStationOpening')).toHaveAttribute('data-state','blocked');
+ await expect(page.locator('#guidanceStationOpening')).toContainText('12:00');
+ await expect(page.locator('#guidanceStart')).toHaveText('Revérifier');
+ expect(errors).toEqual([]);
+});
+
+test('reprise GPS • une position périmée ne donne aucune heure, une nouvelle position peut rétablir la compatibilité',async({page})=>{
+ const {errors}=await started(page);
+ const status=page.locator('#guidanceStationOpening');
+ await setClock(page,'09:45:00');
+ await expect(status).toBeHidden();
+ await expect(page.locator('#guidanceSteps')).toBeHidden();
+ await injectFix(page);
+ await expect(status).toHaveAttribute('data-state','blocked');
+ await setClock(page,'09:46:00');
+ await page.locator('#guidanceStart').click();
+ await injectFix(page,[4.87,45.535],{age:1000});
+ await expect(status).toHaveAttribute('data-state','pending');
+ await injectFix(page,[4.87,45.535]);
+ await expect(status).toHaveAttribute('data-state','compatible');
+ await expect(status).toContainText('11:48');
+ await expect(page.locator('#guidancePause')).toBeVisible();
  expect(errors).toEqual([]);
 });

@@ -78,3 +78,47 @@ for(const provider of ['ign','osrm'])test(provider+' • un virage de longueur n
  const visible=m.steps.filter(step=>engine.guidanceStepVisible(m,step));
  assert.deepEqual(Array.from(visible,x=>x.type),['depart','arrive','depart','turn','arrive']);
 });
+
+test('reprise • seules les durées restant sur la portion de la station comptent',()=>{
+ const m=plan(),end=m.ends[0].at;
+ const state=tick(m,null,start,0),seconds=engine.guidanceStationSeconds(m,state);
+ const through=m.steps.filter(x=>x.leg===0).reduce((sum,x)=>sum+x.duration,0);
+ assert.ok(Math.abs(seconds-through)<.001);assert.ok(seconds<m.seconds);
+ const mid={...state,projectedAt:end/2,progress:end*.7};
+ assert.ok(Math.abs(engine.guidanceStationSeconds(m,mid)-seconds/2)<.01);
+ const flat=structuredClone(m);flat.steps.find(s=>s.leg===0&&s.type==='arrive').duration=9;
+ assert.ok(Math.abs(engine.guidanceStationSeconds(flat,mid)-seconds/2-9)<.01);
+ // Changing travel speeds need a weighted sum rather than an overall distance ratio.
+ const steps=[{at:0,end:90,leg:0,duration:20},{at:90,end:100,leg:0,duration:120},{at:100,end:160,leg:1,duration:60}];
+ const model={steps,ends:[{at:100,node:{kind:'station'}},{at:160,node:{kind:'end'}}]};
+ assert.equal(engine.guidanceStationSeconds(model,{...state,projectedAt:45}),130);
+ assert.equal(engine.guidanceStationSeconds(model,{...state,projectedAt:95}),60);
+ assert.equal(engine.guidanceStationSeconds(model,{...state,projectedAt:100}),0);
+});
+test('reprise • une étape intermédiaire, une position douteuse ou un horaire manquant restent inconnus',()=>{
+ const m=plan(),s=tick(m,null,start,0);
+ for(const partial of [{status:'paused'},{status:'uncertain'},{fork:{}},{projectedAt:NaN},{projectedAt:-1},{projectedAt:m.meters},{leg:2}]){
+  assert.equal(engine.guidanceStationSeconds(m,{...s,...partial}),null);
+ }
+ const other=plan('osrm','pickup');
+ assert.equal(engine.guidanceStationSeconds(other,s),null);
+ assert.ok(engine.guidanceStationSeconds(other,{...s,leg:1,projectedAt:other.ends[0].at})>0);
+ m.steps[0].duration=null;assert.equal(engine.guidanceStationSeconds(m,s),null);
+});
+test('reprise • l’identité de la station résiste à la renumérotation des étapes sans confondre deux lieux',()=>{
+ const key=engine.guidanceStationKey,one={kind:'station',stationId:'42',point:[45,5]};
+ assert.equal(key(one),key({kind:'station',id:'station:42',point:[45,5]}));
+ assert.notEqual(key(one),key({...one,point:[45,5.1]}));
+ assert.notEqual(key(one),key({...one,stationId:'43'}));
+ assert.equal(key({...one,kind:'pickup'}),null);
+});
+test('reprise • seul le mode informatif permet de garder un arrêt devenu incertain',()=>{
+ const decide=engine.guidanceStationDecision;
+ for(const state of ['outside','unknown']){
+  assert.equal(decide('compatible',state,true,state),'hold');
+  assert.equal(decide('compatible',state,false,null),'review');
+  assert.equal(decide('compatible',state,false,state),'continue');
+  assert.equal(decide(state,'compatible',true,null),'continue');
+ }
+ assert.equal(decide('outside','unknown',false,'outside'),'review');
+});

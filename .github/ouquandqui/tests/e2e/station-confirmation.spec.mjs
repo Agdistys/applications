@@ -184,3 +184,26 @@ test('fermeture franchie pendant le calcul avec une position de moins de quinze 
  await expect(page.locator('#fuelReviewRefresh')).toBeVisible();
  await paused(page,h);
 });
+
+test('reprise GPS • conserver le filtre propre à la station ajoutée et ne pas annoncer une direction bloquée',async({page})=>{
+ const h=await comparison(page,false,undefined,'strict');
+ await apply(page);
+ await expect(page.locator('#guidanceFuelDialog')).toBeHidden();
+ await expect(page.locator('#guidanceSummary')).toContainText('Station publique A');
+ expect(await reads(page)).toBe(2);expect(await watches(page)).toBe(2);
+ await page.locator('#guidanceVoice').evaluate(el=>{el.checked=true;el.dispatchEvent(new Event('change'))});
+ await fix(page,start,{seconds:2});
+ await expect(page.locator('#guidanceStationOpening')).toHaveAttribute('data-state','compatible');
+ const spoken=await page.evaluate(()=>gpsTest.spoken.length);
+ await page.locator('#guidancePause').click();await time(page,60);
+ await page.locator('#guidanceStart').click();
+ await fix(page,start,{seconds:61});
+ await expect(page.locator('#guidanceStationOpening')).toHaveAttribute('data-state','blocked');
+ await expect(page.locator('#guidanceStart')).toHaveText('Revérifier');
+ expect(await page.evaluate(()=>gpsTest.spoken.length)).toBe(spoken);
+ page.once('dialog',d=>d.dismiss());
+ await page.locator('#guidanceStationReview').click();
+ await expect(page.locator('#guidanceSummary')).toContainText('Station publique A');
+ await expect(page.locator('#guidanceStationOpening')).toHaveAttribute('data-state','blocked');
+ expect(h.initial).toBe(h.fuelCalls);expect(h.errors).toEqual([]);
+});
