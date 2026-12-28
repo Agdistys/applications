@@ -1,7 +1,7 @@
 // Static interface only. Personal records stay in localStorage, never in this cache.
 const PREFIX="dragonroute-shell:"+encodeURIComponent(self.registration.scope)+":";
 // BEGIN SHELL MANIFEST
-const RELEASE="29-0116e301393eb6b3";
+const RELEASE="29-0674c2d289d538f3";
 const SHELL=[
   {
     "path": "./",
@@ -21,7 +21,7 @@ const SHELL=[
   },
   {
     "path": "./app.js",
-    "integrity": "sha256-HbqTbVQ9MpQblBVvR3uczbm3frUJ2gIr/o+K55/EGuA="
+    "integrity": "sha256-u9ceczg29IZzr6OvxD+g0mXSnh8kvW3HoiujfkgMRLc="
   },
   {
     "path": "./manifest.webmanifest",

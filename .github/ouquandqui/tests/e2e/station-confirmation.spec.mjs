@@ -7,10 +7,14 @@ const time=(page,seconds)=>page.clock.setFixedTime(new Date(Date.parse('2026-09-
 const apply=page=>page.locator('#guidanceFuelApply').click();
 const status=page=>page.locator('#fuelReviewStatus');
 const reads=page=>page.evaluate(()=>gpsTest.gets);
-async function comparison(page,ign=false,priceAt='2026-09-17T09:00:00Z'){
+async function comparison(page,ign=false,priceAt='2026-09-17T09:00:00Z',schedule=null){
  const h=await fixture(page,{ign});
  h.fuelCalls=0;
  const row={id:'A',adresse:'Station publique A',cp:'38000',ville:'Test',geom:[45,5.003],e10_prix:1.55,e10_maj:priceAt,e10_rupture_type:null};
+ if(schedule){
+  row.horaires_automate_24_24='Non';
+  row.horaires={jour:[{'@id':'3','@ferme':'1'},{'@id':'4',horaire:{'@ouverture':'08.00','@fermeture':'12.01'}}]};
+ }
  await page.route('https://data.economie.gouv.fr/**',r=>{
   h.fuelCalls++;
   return r.fulfill({json:{total_count:1,results:[row]}});
@@ -25,6 +29,10 @@ async function comparison(page,ign=false,priceAt='2026-09-17T09:00:00Z'){
  },start);
  await begin(page);await fix(page,start);
  await page.locator('#guidanceFuelOpen').click();
+ if(schedule==='strict'){
+  await page.locator('#guidanceFuelFilters > summary').click();
+  await page.locator('#guidanceFuelOpening').selectOption('compatible');
+ }
  await page.locator('#guidanceFuelSearch').click();
  await page.locator('[data-guidance-station]').first().click();
  await expect(page.locator('#guidanceFuelApply')).toBeEnabled();
@@ -127,4 +135,52 @@ test('prix de plus de sept jours pendant le calcul, la position récente ne suff
  await expect(page.locator('#guidanceFuelApply')).toBeHidden();
  await expect(page.locator('#fuelReviewRefresh')).toBeVisible();
  await paused(page,h);expect(h.calls).toHaveLength(h.count+1);
+});
+test('temps d’accès modifié sans changement du détour, confirmation obligatoire',async({page},info)=>{
+ const h=await comparison(page);
+ h.control.reply=async r=>{
+  const data=reply(r.request().url()),path=data.routes[0];
+  path.duration+=120;path.legs[0].duration+=120;path.legs[0].steps[0].duration+=120;
+  await r.fulfill({json:data});
+ };
+ await apply(page);
+ await expect(status(page)).toContainText('Accès à la station de 1 à 3 min');
+ await expect(page.locator('#guidanceFuelChoiceBody')).toContainText('+0,0 min');
+ await paused(page,h);await checkOverflow(page);
+ await checkAccessibility(page,info,'station-acces');
+ await resume(page,h);
+});
+for(const filter of ['strict','all']){
+ test('guichet fermé à l’arrivée après une minute de pause • '+filter,async({page})=>{
+  const h=await comparison(page,true,undefined,filter);
+  const review=page.locator('#guidanceFuelChoiceBody');
+  await expect(review).toContainText('Dans les horaires habituels');
+  await review.locator('summary').click();
+  await expect(review).toContainText('Arrivée vers 12:00 le 17/09 (Paris)');
+  await time(page,60);await apply(page);
+  if(filter==='strict'){
+   await expect(page.locator('#fuelReviewRefresh')).toBeVisible();
+   await expect(page.locator('#guidanceFuelApply')).toBeHidden();
+   await paused(page,h);
+  }else{
+   await expect(status(page)).toContainText('hors horaires déclarés');
+   await expect(review).toContainText('Arrivée vers 12:01 le 17/09 (Paris)');
+   await paused(page,h);await resume(page,h);
+  }
+ });
+}
+test('fermeture franchie pendant le calcul avec une position de moins de quinze secondes',async({page})=>{
+ const h=await comparison(page,false,undefined,'strict');
+ await time(page,32);
+ h.control.reply=async r=>{
+  if(h.calls.length===h.count+2)await time(page,42);
+  await r.fulfill({json:reply(r.request().url())});
+ };
+ await apply(page);
+ await expect(status(page)).toContainText('horaires à l’arrivée ont changé');
+ await expect(page.locator('#guidanceFuelApply')).toContainText('Revérifier');
+ await paused(page,h);
+ h.control.reply=null;await apply(page);
+ await expect(page.locator('#fuelReviewRefresh')).toBeVisible();
+ await paused(page,h);
 });

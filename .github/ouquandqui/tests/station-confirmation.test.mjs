@@ -27,3 +27,21 @@ test('aucune date manquante ou non finie ne valide un départ',()=>{
   assert.ok(validate(...args));
  }
 });
+const station={accessSeconds:30,distanceFromStart:1,extraKm:0,extraMin:0,real:20};
+const known={state:'compatible',kind:'counter'};
+test('temps d’accès distinct du détour, seuil strict d’une minute dans les deux sens',()=>{
+ for(const delta of [-61,-60,60,61]){
+  const msg=model.guidanceFuelRevision({...station,accessSeconds:120},{...station,accessSeconds:120+delta},known,known);
+  assert.equal(!!msg,Math.abs(delta)>60);
+ }
+});
+test('le passage à des horaires inconnus ou incompatibles demande une relecture',()=>{
+ assert.match(model.guidanceFuelRevision(station,station,known,{state:'unknown',kind:'unknown'}),/incertains/);
+ assert.match(model.guidanceFuelRevision(station,station,known,{state:'outside',kind:'counter'}),/hors horaires/);
+ assert.equal(model.guidanceFuelRevision(station,station,known,known),'');
+});
+test('une pause non quantifiée ne fournit ni heure ni compatibilité',()=>{
+ const result=model.guidanceFuelArrival({pausesUnknown:true},Date.now());
+ assert.equal(result.arrival,null);
+ assert.equal(result.state,'unknown');
+});
