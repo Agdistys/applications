@@ -143,3 +143,55 @@ test('retrait • position de la demande, limite de 15 secondes et déplacement 
  for(const patch of [{accuracy:51},{at:now-1},{at:now+1},{accuracy:NaN},{point:point(30,0)}])assert.ok(!valid(patch));
  assert.ok(!valid({},now+15001));assert.ok(!valid({},now,15001));assert.ok(!valid({},now,-1));
 });
+
+// In-session recovery only operates on the current, already collected sample.
+const recoveryModel=vm.createContext({});
+const recoverySource=fs.readFileSync('../../ouquandqui/app.js','utf8');
+for(const section of ['STATION WINDOW MODEL','GUIDANCE FUEL MODEL']){
+ vm.runInContext(recoverySource.split('// BEGIN '+section+'\n')[1].split('// END '+section)[0],recoveryModel);
+}
+function emptyComparison(overrides={}){
+ const baseline={route:{distance:100000},model:{ends:[{at:30000},{at:100000}],meters:100000}};
+ const f={baseline,found:{stations:[],issues:[],plan:{}},options:{fuel:'E10',mode:'near',near:10},queue:[],cursor:0,...overrides};
+ f.window=recoveryModel.guidanceFuelWindow(f.options,baseline,f.replacing);
+ return f;
+}
+const recovery=(f,excluded={})=>recoveryModel.guidanceFuelRecoveryPlan(f,{rows:[],excluded},false);
+test('zone • élargir explicitement sans modifier le modèle ni dépasser la prochaine étape',()=>{
+ const f=emptyComparison({replacing:true,options:{mode:'near',near:20,fuel:'E10'}}),before=structuredClone(f);
+ assert.equal(recovery(f).reason,'empty');
+ assert.deepEqual(structuredClone(recovery(f).wider),{key:'near',value:40,min:0,max:30});
+ assert.deepEqual(structuredClone(f),before);
+ const full=emptyComparison({...f,options:{...f.options,near:30}});
+ assert.equal(recovery(full).wider,null);
+});
+test('zone • tolérance bornée et absence de suggestion si le trajet est déjà couvert',()=>{
+ const options={mode:'around',fuel:'E10',target:95,tolerance:10};
+ const proposal=recovery(emptyComparison({options})).wider;
+ assert.deepEqual(structuredClone(proposal),{key:'tolerance',value:30,min:65,max:100});
+ for(const mode of ['soon','around','near']){
+  const f=emptyComparison({options:{...options,mode,near:100,tolerance:100}});
+  assert.equal(recovery(f).wider,null);
+ }
+});
+test('zone • priorité aux accès en attente, puis aux réponses partielles',()=>{
+ const f=emptyComparison({queue:[{},{}],cursor:1});f.found.partial=true;
+ assert.equal(recovery(f).reason,'pending');assert.match(recovery(f).title,/1 station reste/);
+ f.cursor=2;assert.equal(recovery(f).reason,'partial');
+ f.found.partial=false;f.found.plan.capped=true;assert.equal(recovery(f).reason,'partial');
+ f.found.plan.capped=false;f.found.limited=1;assert.equal(recovery(f).reason,'partial');
+});
+test('zone • filtres distincts et aucune baisse implicite des exigences',()=>{
+ const f=emptyComparison({found:{stations:[{}],plan:{}},queue:[{}],cursor:1});
+ const criteria=Object.freeze({range:1,services:1,opening:1,detour:1});
+ const r=recovery(f,criteria);
+ assert.equal(r.reason,'excluded');
+ assert.deepEqual(Array.from(r.actions).slice(0,4),['range','opening','services','detour']);
+ assert.equal(recovery(emptyComparison({zoneError:true,problem:'cible'})).reason,'zone');
+});
+test('zone • ne pas conclure sur un calcul incomplet, un filtre local ou une ancienne position',()=>{
+ const f=emptyComparison();
+ for(const props of [{busy:true},{problem:'annulé'},{found:null}])assert.equal(recovery({...f,...props}),null);
+ for(const filtered of [{rows:[{}]},{rows:[],expired:true}])assert.equal(recoveryModel.guidanceFuelRecoveryPlan(f,filtered,false),null);
+ assert.equal(recoveryModel.guidanceFuelRecoveryPlan(f,{rows:[]},true),null);
+});

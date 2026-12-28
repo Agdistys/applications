@@ -15,7 +15,7 @@ function row(id,lon,price){
   e10_maj:'2026-09-17T09:00:00Z',horaires_automate_24_24:'Oui',services_service:['Toilettes']};
 }
 const normal=()=>[row('A',5.001,1.65),row('B',5.002,1.42),row('C',5.004,1.54)];
-async function setup(page,{leaflet=false,mode='soon',replacement=false,rows=normal(),strict=false}={}){
+async function setup(page,{leaflet=false,mode='soon',replacement=false,rows=normal(),strict=false,configure,respond}={}){
  const h=await fixture(page,{leaflet,routeReply:url=>{
   const data=reply(url),rt=data.routes[0];
   if(rt.legs.length===2){
@@ -25,7 +25,7 @@ async function setup(page,{leaflet=false,mode='soon',replacement=false,rows=norm
   return data;
  }});
  h.count=0;h.rows=rows;
- await page.route('https://data.economie.gouv.fr/**',r=>{h.count++;return r.fulfill({json:{total_count:h.rows.length,results:h.rows}})});
+ await page.route('https://data.economie.gouv.fr/**',r=>{h.count++;if(respond)return respond(r,h);return r.fulfill({json:{total_count:h.rows.length,results:h.rows}})});
  await page.evaluate(([longitude,latitude])=>{
   gpsTest.gets=0;
   navigator.geolocation.getCurrentPosition=ok=>{gpsTest.gets++;ok({coords:{longitude,latitude,accuracy:5},timestamp:Date.now()})};
@@ -37,6 +37,7 @@ async function setup(page,{leaflet=false,mode='soon',replacement=false,rows=norm
   await page.locator('#guidanceFuelFilters summary').click();
   await page.locator('#guidanceFuelOpening').selectOption('compatible');
  }
+ if(configure)await configure(page);
  await search(page);
  await expect(page.locator('#guidanceFuelSearch')).toBeEnabled({timeout:26000});
  if(replacement){

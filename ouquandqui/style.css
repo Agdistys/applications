@@ -736,6 +736,15 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #fuelFindStatus:empty{margin:0}
 .fuel-find-hint{display:block;color:var(--green);font-size:.9rem;overflow-wrap:anywhere;margin-bottom:6px}
 @media(max-width:540px){#fuelFindText{flex-basis:100%}#fuelFindService{flex-basis:48%}}
+#guidanceFuelFilters fieldset:has(#guidanceFuelServices:empty){display:none}
+#fuelEmpty{margin:8px 0 14px;padding-left:12px;border-left:3px solid var(--gold);overflow-wrap:anywhere}
+#fuelEmptyNote{color:var(--muted);font-size:.94rem;line-height:1.45;margin:8px 0 12px}
+#fuelEmptyNote:empty,#fuelEmptyNext:empty{display:none}
+.fuel-empty-actions{display:flex;flex-wrap:wrap;gap:8px}
+#fuelEmpty button.ghost{min-height:44px;width:auto;line-height:1.35;white-space:normal;overflow-wrap:anywhere;padding:8px 10px}
+#fuelEmptyNext button.ghost{margin-bottom:10px;width:100%;color:#0a0a0c;background:var(--gold);border-color:var(--gold);font-weight:750}
+#fuelEmpty button[data-fuel-edit=widen],#fuelEmpty button[data-fuel-edit=target]{color:var(--gold)}
+#fuelEmptyClose{margin-top:10px;color:var(--green)}
 #fuelMemory{margin:12px 0;scroll-margin-block:6rem 1rem}
 #fuelMemoryFilters{display:flex;flex-wrap:wrap;gap:6px}
 #fuelMemoryFilters button{flex:1 1 auto;min-height:44px;padding:8px 7px;width:auto;line-height:1.35;overflow-wrap:anywhere}

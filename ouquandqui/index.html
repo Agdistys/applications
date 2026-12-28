@@ -1350,6 +1350,22 @@
   <button id="guidanceFuelSearch" class="primary" type="submit">Chercher depuis ma position actuelle</button>
  </form>
  <p id="guidanceFuelStatus" role="status"></p><button id="guidanceFuelCancel" class="ghost" type="button" hidden>Interrompre la recherche</button>
+ <section id="fuelEmpty" aria-label="Poursuivre la recherche de station" hidden>
+  <p id="fuelEmptyNote"></p>
+  <div id="fuelEmptyNext"></div>
+  <div class="fuel-empty-actions">
+   <button type="button" class="ghost" data-fuel-edit="target" hidden></button>
+   <button type="button" class="ghost" data-fuel-edit="range" hidden></button>
+   <button type="button" class="ghost" data-fuel-edit="opening" hidden></button>
+   <button type="button" class="ghost" data-fuel-edit="services" hidden></button>
+   <button type="button" class="ghost" data-fuel-edit="detour" hidden></button>
+   <button type="button" class="ghost" data-fuel-edit="widen" hidden></button>
+   <button type="button" class="ghost" data-fuel-edit="zone" hidden></button>
+   <button type="button" class="ghost" data-fuel-edit="fuel" hidden></button>
+   <button type="button" class="ghost" data-fuel-edit="filters" hidden></button>
+  </div>
+  <button type="button" class="ghost" id="fuelEmptyClose">Retour au guidage en pause</button>
+ </section>
  <button id="guidanceFuelResultsLink" class="ghost" type="button" aria-controls="guidanceFuelCards" hidden>Voir les stations</button>
  <details id="fuelCoverageInfo" hidden>
   <summary id="fuelCoverageTitle">ⓘ Couverture</summary>
@@ -1406,7 +1422,7 @@
  <button id="fuelOrderBack" type="button" class="ghost" hidden>↑ Tri et recommandations</button>
  <details id="guidanceFuelPrevious" hidden><summary id="guidanceFuelPreviousTitle">Résultats précédents</summary><p id="guidanceFuelPreviousNote" class="note"></p><div id="guidanceFuelPreviousCards"></div></details>
  <p id="guidanceFuelRecovery" class="note" hidden></p>
- <button id="guidanceFuelMore" class="ghost" type="button" hidden>Comparer les stations suivantes</button>
+ <div id="fuelNext"><button id="guidanceFuelMore" class="ghost" type="button" hidden>Comparer les stations suivantes</button></div>
  <section id="guidanceFuelChoice" hidden aria-labelledby="guidanceFuelChoiceTitle"><h3 id="guidanceFuelChoiceTitle" tabindex="-1">Arrêt proposé</h3><div id="guidanceFuelChoiceBody"></div>
   <section id="fuelRouteView" aria-labelledby="fuelRouteHeading" hidden>
    <div class="fuel-route-head"><h4 id="fuelRouteHeading">Conduite restante</h4>
