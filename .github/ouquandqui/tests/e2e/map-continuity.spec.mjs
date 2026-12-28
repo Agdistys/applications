@@ -66,11 +66,25 @@ test('déplacement manuel maintenu à travers un recalcul, recentrage sur le der
  const map=await page.locator('#guidanceMap').boundingBox(),x=map.x+map.width/2,y=map.y+map.height/2;
  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+72,y+58,{steps:10});await page.mouse.up();
  await expect(page.locator('#guidanceFollow')).toBeVisible();
- await page.evaluate(()=>navTest.stopPan());
+ // Leaflet schedules the inertia animation on the frame after pointer-up.
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>{
+  navTest.stopPan();requestAnimationFrame(()=>resolve());
+ })));
  const manual=await camera(page);
  await fix(page,moved,{seconds:11});
  await h.finish();
- expect(await camera(page)).toEqual(manual);
+ const after=await camera(page);
+ expect(after[2]).toBe(manual[2]);
+ // When the map height changes by an odd number of pixels, Leaflet
+ // rounds its pan offset to whole pixels. Compare the projected centers.
+ const shift=await page.evaluate(([before,after])=>{
+  const project=([lng,lat,z])=>L.CRS.EPSG3857.latLngToPoint(L.latLng(lat,lng),z);
+  return project(before).distanceTo(project(after));
+ },[manual,after]);
+ expect(shift).toBeLessThanOrEqual(0.51);
+ const button=await page.locator('#guidanceFollow').boundingBox();
+ const credits=await page.locator('#guidanceMap .leaflet-control-attribution').boundingBox();
+ expect(button.y+button.height+4).toBeLessThanOrEqual(credits.y);
  await expect(page.locator('#guidanceFollow')).toBeVisible();
  await page.locator('#guidanceFollow').click();
  await expect(page.locator('#guidanceFollow')).toBeHidden();

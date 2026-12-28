@@ -370,7 +370,7 @@ html[data-map-theme=night] .leaflet-control-attribution{background:#18181de8!imp
 
 /* Connected guidance: four primary controls, supporting actions on request. */
 .trip-shortcuts{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}.trip-shortcuts button{min-height:44px;margin:0}
-.guidance-map-wrap{position:relative;min-height:0}.guidance-map-wrap #guidanceFollow{position:absolute;right:10px;bottom:12px;z-index:500;min-height:48px;background:var(--panel)}
+.guidance-map-wrap{position:relative;min-height:0}.guidance-map-wrap #guidanceFollow{position:absolute;right:10px;bottom:calc(20px + 1.8rem);z-index:500;min-height:48px;background:var(--panel)}
 .guidance-primary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:8px;align-items:stretch}
 .guidance-primary>button,.guidance-primary .guidance-actions button,.guidance-primary .guidance-voice{min-width:0;min-height:54px;margin:0;padding:8px 4px;font-size:.88rem;line-height:1.35;overflow-wrap:anywhere;white-space:normal}
 .guidance-primary .guidance-actions{display:flex;flex-direction:column;margin:0;gap:4px}.guidance-primary .guidance-actions button{width:100%;flex:1}
