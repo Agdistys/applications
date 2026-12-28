@@ -488,3 +488,20 @@ button.primary,button.primary:disabled,button.primary span,button.primary strong
 #mapEmpty span{font-size:2rem}
 #map[data-base=missing]:not(:has(.leaflet-marker-icon,.leaflet-overlay-pane path)) #mapEmpty{display:grid}
 html[data-map-theme=night] #mapEmpty{color:#dae5f4}
+
+/* Only the route label is offset. Its stem points back to the route. */
+#map .route-variant-marker::before{content:"";position:absolute;left:50%;top:calc(50% - 1px);height:2px;width:var(--leader,0);background:#0758d9;transform-origin:0 50%;transform:rotate(var(--angle,0rad)) translateX(22px);pointer-events:none}
+#guidanceFuelMap .station-marker{display:grid;place-items:center;line-height:1;width:max(44px,2.5rem)!important;height:max(44px,2.5rem)!important;margin-left:calc(max(44px,2.5rem) / -2)!important;margin-top:calc(max(44px,2.5rem) / -2)!important}
+#guidanceFuelMap .fuel-pin-hidden{visibility:hidden}
+#guidanceFuelMap .fuel-pin-group{background:var(--gold);color:#111;border:3px double #111;box-shadow:0 0 0 2px white,0 1px 6px #000b;font-weight:850;font-size:.875rem}
+#guidanceFuelMap .station-marker:focus-visible{outline:3px solid #fff;box-shadow:0 0 0 7px #062153}
+#fuelGroupDialog{width:min(480px,94vw);padding:16px}
+#fuelGroupDialog .dialog-heading{top:-16px;margin-bottom:0}
+#fuelGroupTitle{font-size:1.15rem}
+#fuelGroupTitle:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+#fuelGroupSearch{margin-top:8px}
+#fuelGroupRows .fuel-group-row{width:100%;display:flex;flex-direction:column;align-items:stretch;text-align:left;gap:7px;line-height:1.35;white-space:normal;overflow-wrap:anywhere;min-height:44px;margin:10px 0;padding:14px;scroll-margin-top:6rem}
+.fuel-group-row strong{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;color:var(--gold);font-size:1rem}
+.fuel-group-row .badges{display:flex;flex-wrap:wrap;gap:6px;margin:0}
+.fuel-group-cost{font-size:.875rem;color:var(--muted)}
+.fuel-group-link{font-weight:700;color:var(--green)}

@@ -3632,6 +3632,82 @@ function renderStations(stations,mode,fit=false,options={}){
 }
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[m]))}
 let stationPicker=null,stationDetailReturn=null,stationPointFrame=0;
+// BEGIN MAP POINTS MODEL
+function markersOverlap(a,b,gap=0){
+ return a.x<b.x+b.w+gap&&b.x<a.x+a.w+gap&&a.y<b.y+b.h+gap&&b.y<a.y+a.h+gap;
+}
+// A hidden point belongs to exactly one visible neighbour. A chain of overlaps
+// must not collapse two distant stations into a single target.
+function stationMarkerGroups(points){
+ const groups=[];
+ for(const point of points.slice().sort((a,b)=>b.priority-a.priority||a.number-b.number)){
+  let closest=null,distance=Infinity;
+  for(const group of groups){
+   const rep=group.point;
+   if(!markersOverlap(rep,point))continue;
+   const d=(rep.x-point.x)**2+(rep.y-point.y)**2;
+   if(d<distance){distance=d;closest=group}
+  }
+  if(closest)closest.members.push(point);
+  else groups.push({point,members:[point]});
+ }
+ for(const group of groups)group.members.sort((a,b)=>a.number-b.number);
+ return groups;
+}
+// Move only the T1/T2/T3 labels, never station coordinates or route geometry.
+function routeLabelOffset(box,viewport,occupied){
+ const inside=b=>b.x>=4&&b.y>=4&&b.x+b.w<=viewport.w-4&&b.y+b.h<=viewport.h-4;
+ const free=b=>inside(b)&&!occupied.some(o=>markersOverlap(b,o,5));
+ if(free(box)||!markersOverlap(box,{x:0,y:0,...viewport}))return {x:0,y:0};
+ for(let r=12;r<=156;r+=12){
+  for(let i=0;i<16;i++){
+   const angle=Math.PI*i/8,x=Math.round(r*Math.cos(angle)),y=Math.round(r*Math.sin(angle));
+   if(free({...box,x:box.x+x,y:box.y+y}))return {x,y};
+  }
+ }
+ return {x:0,y:0};
+}
+// END MAP POINTS MODEL
+function arrangeRouteLabels(){
+ const root=$('map'),bounds=root.getBoundingClientRect();
+ const labels=[...root.querySelectorAll('.route-variant-marker,.svg-route-variant')];
+ if(!labels.length||!bounds.width||!bounds.height)return;
+ const measure=el=>{
+  const r=el.getBoundingClientRect();
+  return {x:r.left-bounds.left,y:r.top-bounds.top,w:r.width,h:r.height};
+ };
+ const occupied=[...root.querySelectorAll('[data-station-point]:not(.station-cluster-member),.meeting-marker,.leaflet-control,#stationMapTools,.map-label')]
+  .map(measure).filter(b=>b.w&&b.h);
+ const viewport={w:bounds.width,h:bounds.height};
+ for(const label of labels){
+  if(label instanceof SVGElement)label.removeAttribute('transform');
+  else label.style.translate='';
+ }
+ for(const stem of $('routeVariantMarkers').querySelectorAll('line'))stem.remove();
+ const positions=labels.map(measure);
+ labels.forEach((label,i)=>{
+  const box=positions[i];
+  if(!box.w||!box.h)return;
+  const {x,y}=routeLabelOffset(box,viewport,occupied);
+  occupied.push({...box,x:box.x+x,y:box.y+y});
+  const length=Math.hypot(x,y);
+  if(label instanceof SVGElement){
+   const svg=$('routeViz'),ctm=svg.getScreenCTM();
+   if(!ctm||!length)return;
+   const scale=Math.hypot(ctm.a,ctm.b),rect=label.getBBox();
+   const a=rect.x+rect.width/2,b=rect.y+rect.height/2;
+   const stem=document.createElementNS(svg.namespaceURI,'line');
+   for(const [key,value] of Object.entries({x1:a,y1:b,x2:a+x/scale,y2:b+y/scale,stroke:'#0758d9','stroke-width':2/scale,'pointer-events':'none'}))stem.setAttribute(key,value);
+   $('routeVariantMarkers').prepend(stem);
+   label.setAttribute('transform','translate('+x/scale+' '+y/scale+')');
+  }else{
+   label.style.translate=x+'px '+y+'px';
+   label.style.setProperty('--leader',Math.max(0,length-22)+'px');
+   label.style.setProperty('--angle',Math.atan2(-y,-x)+'rad');
+  }
+ });
+}
+
 function queueStationPoints(){cancelAnimationFrame(stationPointFrame);stationPointFrame=requestAnimationFrame(()=>{
  for(const e of document.querySelectorAll('#map [data-station-point]'))e.classList.toggle('station-consulted',e.dataset.stationPoint===mapConsultation.id);
  const points=[...document.querySelectorAll('#map [data-station-point]')].map((e,i)=>({e,i,r:e.getBoundingClientRect()})).filter(p=>p.r.width&&p.r.height);
@@ -3642,6 +3718,7 @@ function queueStationPoints(){cancelAnimationFrame(stationPointFrame);stationPoi
   const covered=representatives.some(q=>overlaps(p,q));p.e.classList.toggle('station-cluster-member',covered);if(!covered)representatives.push(p);
  }
  for(const p of points){const n=points.filter(q=>overlaps(p,q)).length;p.e.classList.toggle('station-overlap',n>1);p.e.dataset.nearbyCount=String(n)}
+ arrangeRouteLabels();
 })}
 function mapStations(){return mapView?.[1]||[]}
 function updateMapNavigation(){
@@ -3756,7 +3833,8 @@ function projectSvg(coords,stations=[],best=null,label="",alternatives=[]){
   if(!best&&(trip?.choices.length||0)>1)trip.choices.forEach((r,i)=>{
    const [x,y]=P(routeVariantAnchor(r,i)),g=document.createElementNS('http://www.w3.org/2000/svg','g'),active=i===trip.choice;
    g.setAttribute('class','svg-route-variant'+(active?' current':''));g.setAttribute('role','button');g.setAttribute('tabindex','0');g.setAttribute('aria-pressed',String(active));g.setAttribute('aria-haspopup','dialog');g.setAttribute('aria-label',`T${i+1} · `+routeChoiceText(r,i)+(active?' · référence actuelle':' · comparer avant confirmation'));g.dataset.routeIndex=String(i);
-   g.innerHTML=`<rect x="${x-28}" y="${y-24}" width="56" height="48" rx="8"/><text x="${x}" y="${y+7}" text-anchor="middle">T${i+1}</text>`;
+   const unit=1/Math.max(.001,$('routeViz').getScreenCTM()?.a||1);
+   g.innerHTML=`<rect x="${x-22*unit}" y="${y-22*unit}" width="${44*unit}" height="${44*unit}" rx="${8*unit}" style="stroke-width:${2*unit}"/><text x="${x}" y="${y}" dominant-baseline="central" text-anchor="middle" style="font-size:${16*unit}px">T${i+1}</text>`;
    g.addEventListener('click',()=>chooseRoute(i,g));g.addEventListener('keydown',e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();chooseRoute(i,g)}});$('routeVariantMarkers').append(g);
   });
   const step=Math.max(1,Math.floor(coords.length/350));let d="";
@@ -9450,7 +9528,107 @@ function guidanceFuelOpen(){
 function guidanceFuelClose(restore=true){
  const g=guidance,f=g?.fuel;if(!f)return;f.invalid=true;f.controller?.abort();disposeGuidanceFuelMap(f);g.fuel=null;if($('guidanceFuelDialog').open)$('guidanceFuelDialog').close();$('guidanceFuelCards').replaceChildren();$('guidanceFuelChoiceBody').replaceChildren();if(restore&&$('guidanceDialog').open)$('guidanceFuelOpen').focus();
 }
+function fuelMapGroups(f){
+ if(!f.map||!f.pins)return;
+ const size=f.map.getSize();
+ const points=f.pins.map(pin=>{
+  const p=f.map.latLngToContainerPoint(pin.marker.getLatLng());
+  const w=pin.el.offsetWidth,h=pin.el.offsetHeight,x=p.x-w/2,y=p.y-h/2;
+  const visible=x>=0&&y>=0&&x+w<=size.x&&y+h<=size.y;
+  return {...pin,x,y,w,h,priority:(pin.el===document.activeElement?4:0)+(visible?2:0)};
+ });
+ f.pinGroups=new Map();
+ for(const {point,members} of stationMarkerGroups(points)){
+  const ids=members.map(p=>p.id),many=ids.length>1;
+  for(const p of members){
+   const hidden=p!==point;
+   p.el.classList.toggle('fuel-pin-hidden',hidden);
+   p.el.tabIndex=hidden?-1:0;
+   p.el.setAttribute('aria-hidden',String(hidden));
+   f.pinGroups.set(p.id,{ids,target:point.el});
+  }
+  const el=point.el,label=many?ids.length+' stations proches · afficher les stations':point.title;
+  el.classList.toggle('fuel-pin-group',many);
+  el.dataset.count=String(ids.length);
+  if(many)el.setAttribute('aria-haspopup','dialog');else el.removeAttribute('aria-haspopup');
+  el.title=label;el.setAttribute('aria-label',label);
+  const text=many?'×'+ids.length:String(point.number);
+  if(el.textContent!==text)el.textContent=text;
+ }
+}
+function fuelMapFocus(f,id){
+ const el=f.pinGroups?.get(id)?.target||$('guidanceFuelSearch');
+ el.focus({preventScroll:true});el.scrollIntoView({block:'center',behavior:'instant'});
+}
+function closeFuelGroup(f,restore=true){
+ const group=f?.group;
+ if(!group)return;
+ f.group=null;
+ if($('fuelGroupDialog').open)$('fuelGroupDialog').close();
+ $('fuelGroupRows').replaceChildren();$('fuelGroupFind').value='';
+ if(restore&&guidance?.fuel===f&&!f.invalid)fuelMapFocus(f,group.anchor);
+}
+function fuelGroupRows(f){
+ const group=f.group;if(!group)return;
+ const normalize=s=>s.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu,'');
+ const q=normalize($('fuelGroupFind').value.trim());
+ const rows=group.rows.filter(s=>normalize(s.number+' '+s.address).includes(q));
+ $('fuelGroupCount').textContent=rows.length?rows.length+' sur '+group.rows.length:'Aucune correspondance';
+ $('fuelGroupRows').innerHTML=rows.map(s=>
+  '<button class="ghost fuel-group-row" type="button" data-fuel-point="'+escapeHtml(s.id)+'">'+
+  '<strong><span>Station '+s.number+'</span><span>'+fmt(s.price,3)+' €/L</span></strong>'+
+  '<span>'+escapeHtml(s.address)+'</span>'+
+  '<span class="fuel-group-cost">'+fmt(s.real,2)+' € achat + détour · +'+fmt(s.extraMin,1)+' min</span>'+
+  (s.badges.length?'<span class="badges">'+s.badges.map(b=>'<span class="badge">'+escapeHtml(b)+'</span>').join('')+'</span>':'')+
+  '<span class="fuel-group-link">Examiner cet arrêt ›</span></button>').join('');
+}
+function openFuelPoint(f,id,returning=false){
+ const g=guidance;
+ if(!g||!guidanceFuelCurrent(g,f)||f.busy||!f.origin||f.key!==guidanceFuelOptionsKey())return;
+ if(f.priceKey!==guidanceFuelViewKey(g,f)){guidanceFuelRender(g,f);return}
+ const pin=f.pinGroups?.get(id);
+ if(!pin)return;
+ if(pin.ids.length===1){
+  if(returning)fuelMapFocus(f,id);else guidanceFuelSelect(id,true);
+  return;
+ }
+ const rows=f.visible.filter(s=>pin.ids.includes(s.id)).sort((a,b)=>a.number-b.number);
+ if(rows.length<2)return;
+ f.group={rows,anchor:id};
+ $('fuelGroupTitle').textContent=rows.length+' stations proches';
+ $('fuelGroupSearch').hidden=rows.length<=6;
+ $('fuelGroupFind').value='';
+ fuelGroupRows(f);
+ $('fuelGroupDialog').showModal();
+ const focus=returning?[...$('fuelGroupRows').children].find(el=>el.dataset.fuelPoint===id):null;
+ (focus||$('fuelGroupTitle')).focus({preventScroll:true});
+ if(focus)focus.scrollIntoView({block:'center'});else $('fuelGroupDialog').scrollTop=0;
+}
+function bindFuelGroups(){
+ $('fuelGroupFind').addEventListener('input',()=>{if(guidance?.fuel)fuelGroupRows(guidance.fuel)});
+ $('fuelGroupClose').addEventListener('click',()=>closeFuelGroup(guidance?.fuel));
+ $('fuelGroupDialog').addEventListener('cancel',e=>{e.preventDefault();closeFuelGroup(guidance?.fuel)});
+ $('fuelGroupRows').addEventListener('click',e=>{
+  const button=e.target.closest('button[data-fuel-point]'),f=guidance?.fuel;
+  if(!button||!f?.group||!f.group.rows.some(s=>s.id===button.dataset.fuelPoint))return;
+  const id=button.dataset.fuelPoint;
+  closeFuelGroup(f,false);
+  guidanceFuelSelect(id,true);
+ });
+}
+function guidanceFuelBack(){
+ const f=guidance?.fuel;if(!f||f.busy)return;
+ const id=f.selected?.id,fromMap=f.fromMap;
+ f.selected=null;f.fromMap=false;guidanceFuelRender(guidance,f);
+ if(fromMap&&f.pinGroups?.has(id)){openFuelPoint(f,id,true);return}
+ const row=[...$('guidanceFuelCards').querySelectorAll('button[data-guidance-station]')].find(el=>el.dataset.guidanceStation===id);
+ (row||$('guidanceFuelSearch')).focus();
+}
+
 function disposeGuidanceFuelMap(f){
+ closeFuelGroup(f,false);
+ f.pins=null;f.pinGroups=null;f.pinSignature=null;
+ f.pointObserver?.disconnect();f.pointObserver=null;
  removeMapTiles(f);
  f.observer?.disconnect();f.observer=null;
  f.map?.remove();f.map=null;f.markers=null;
@@ -9459,19 +9637,38 @@ function disposeGuidanceFuelMap(f){
 }
 function guidanceFuelMap(g,f,rows){
  if(!window.L||!f.baseline||!rows.length){disposeGuidanceFuelMap(f);return}
+ // Do not recenter or rebuild markers during examination of the same results.
+ const signature=JSON.stringify(rows.map(s=>[s.id,s.number,s.lat,s.lon]));
+ if(f.map&&f.pinSignature===signature)return;
+ f.pinSignature=signature;
  try{
  const fresh=!f.map;
  $('guidanceFuelMap').hidden=false;
  if(fresh){
   // Create marker elements before attaching their keyboard handlers.
   f.map=L.map('guidanceFuelMap',{scrollWheelZoom:false,fadeAnimation:false}).setView([f.origin.point[1],f.origin.point[0]],12);
-  f.observer=new ResizeObserver(()=>f.map?.invalidateSize());
+  f.map.on('moveend zoomend resize',()=>fuelMapGroups(f));
+  f.observer=new ResizeObserver(()=>{f.map?.invalidateSize();fuelMapGroups(f)});
   f.observer.observe($('guidanceFuelMap'));
  }
  f.markers?.remove();f.markers=L.featureGroup().addTo(f.map);
  const coords=f.baseline.model.points.map(p=>[p[1],p[0]]);L.polyline(coords,{color:'#fff',weight:10}).addTo(f.markers);L.polyline(coords,{color:'#0758d9',weight:6}).addTo(f.markers);L.circleMarker([f.origin.point[1],f.origin.point[0]],{radius:7,color:'#fff',fillColor:'#0758d9',fillOpacity:1}).addTo(f.markers);
- for(const s of rows){const m=L.marker([s.lat,s.lon],{icon:L.divIcon({className:'station-marker',html:String(s.number),iconSize:[44,44],iconAnchor:[22,22]}),title:'Station '+s.number+' : '+s.address,keyboard:true}).addTo(f.markers);m.getElement().setAttribute('aria-label','Station '+s.number+' : '+s.address);m.on('click',()=>guidanceFuelSelect(s.id));m.getElement().setAttribute('role','button');m.getElement().addEventListener('keydown',e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();e.stopPropagation();guidanceFuelSelect(s.id)}});}
- f.map.invalidateSize();f.map.fitBounds(f.markers.getBounds(),{padding:[28,28],maxZoom:16,animate:false});
+ f.pins=rows.map(s=>{
+  const title='Station '+s.number+' · '+s.address;
+  const icon=L.divIcon({className:'station-marker',html:String(s.number),iconSize:[44,44],iconAnchor:[22,22]});
+  const marker=L.marker([s.lat,s.lon],{icon,title,keyboard:true,autoPanOnFocus:false}).addTo(f.markers);
+  const el=marker.getElement(),activate=()=>openFuelPoint(f,s.id);
+  el.setAttribute('role','button');el.dataset.fuelPin=s.id;
+  marker.on('click',activate);
+  el.addEventListener('keydown',e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();e.stopPropagation();activate()}});
+  return {marker,el,id:s.id,number:s.number,title};
+ });
+ f.pointObserver?.disconnect();
+ f.pointObserver=new ResizeObserver(()=>fuelMapGroups(f));
+ f.pointObserver.observe(f.pins[0].el);
+ const pad=stationPointSize()/2+8;
+ f.map.invalidateSize();f.map.fitBounds(f.markers.getBounds(),{padding:[pad,pad],maxZoom:16,animate:false});
+ fuelMapGroups(f);
  if(fresh)startPreparationBackground(f,'fuelMap');
  }catch{disposeGuidanceFuelMap(f)}
 }
@@ -9493,6 +9690,10 @@ function guidanceFuelRenew(g,f){return !!(f.origin&&guidanceFuelNeedsPosition(f.
 function guidanceFuelViewKey(g,f){const prices=rows=>(rows||[]).map(s=>priceFreshness(s.updated,Date.now(),s.receivedAt).state);return JSON.stringify([prices(f.rows),prices(f.previous?.rows),guidanceFuelRenew(g,f),f.origin&&guidanceFuelNeedsPosition(f.origin.at),f.previous&&guidanceFuelNeedsPosition(f.previous.origin.at)]);}
 function guidanceFuelRender(g,f){
  if(!guidanceFuelCurrent(g,f))return;if(f.rows.length||f.previous&&guidanceFuelNeedsPosition(f.previous.origin.at))f.previous=null;f.priceKey=guidanceFuelViewKey(g,f);const current=f.key&&f.key===guidanceFuelOptionsKey(),filtered=current&&f.origin?guidanceFuelFilter(f.rows,f.options,f.origin.at):{rows:[],expired:false,excluded:{}},renew=current&&guidanceFuelRenew(g,f);f.visible=filtered.rows;
+ if(f.group){
+  closeFuelGroup(f,false);
+  $('guidanceFuelSearch').focus();
+ }
  $('guidanceFuelResultsLink').hidden=!filtered.rows.length;$('guidanceFuelResultsLink').textContent='Voir les '+filtered.rows.length+' station(s)';$('guidanceFuelResultsHeading').hidden=!filtered.rows.length;$('guidanceFuelResultsTitle').textContent=filtered.rows.length+' station(s) comparée(s)';
  $('guidanceFuelSearch').disabled=f.busy;$('guidanceFuelCancel').hidden=!f.busy;$('guidanceFuelMore').hidden=!current||f.busy||!renew&&(filtered.expired||!f.baseline||f.cursor>=f.queue.length);$('guidanceFuelMore').dataset.action=renew?'refresh':'more';$('guidanceFuelMore').textContent=renew?'Actualiser ma position et les stations':'Comparer les '+Math.min(g.owner.toll?1:20,f.queue.length-f.cursor)+' stations suivantes ('+(f.queue.length-f.cursor)+' restantes)';
  $('guidanceFuelRecovery').hidden=!renew;$('guidanceFuelRecovery').textContent=renew?(filtered.expired?'Comparaisons de plus de cinq minutes ou horloge incohérente : actualiser la position et les stations.':'Position à actualiser pour continuer. Les résultats datés restent consultables.'):'';
@@ -9529,8 +9730,14 @@ async function guidanceFuelSearch(more=false){
  }catch(e){if(guidanceFuelCurrent(g,f)&&f.controller===controller&&f.key===JSON.stringify(options)){const message=['Passage de la portion insuffisamment confirmé.','Position de recalcul non fiable.'].includes(e.message)?'Position sur la portion à actualiser avant de continuer.':e.message;f.problem=(controller.signal.aborted?'Recherche interrompue.':message)+' Le guidage et les étapes précédents restent conservés ; reprise volontaire.';$('guidanceFuelStatus').textContent=f.problem;stationFeedback('guidanceFuelStatus');}}
  finally{if(guidanceFuelCurrent(g,f)&&f.controller===controller){f.busy=false;f.controller=null;guidanceFuelRender(g,f)}}
 }
-function guidanceFuelSelect(id){
- const g=guidance,f=g?.fuel;if(!f||f.busy||!guidanceFuelCurrent(g,f)||f.key!==guidanceFuelOptionsKey())return;const s=guidanceFuelFilter(f.rows,f.options,f.origin.at).rows.find(s=>s.id===id);if(!s)return;f.selected=s;$('guidanceFuelRangeConsent').checked=false;guidanceFuelRender(g,f);$('guidanceFuelChoiceTitle').focus();$('guidanceFuelChoice').scrollIntoView({block:'start'});
+function guidanceFuelSelect(id,fromMap=false){
+ const g=guidance,f=g?.fuel;
+ if(!f||f.busy||!f.origin||!guidanceFuelCurrent(g,f)||f.key!==guidanceFuelOptionsKey())return;
+ const s=guidanceFuelFilter(f.rows,f.options,f.origin.at).rows.find(s=>s.id===id);
+ if(!s){guidanceFuelRender(g,f);$('guidanceFuelSearch').focus();return}
+ f.selected=s;f.fromMap=fromMap;
+ $('guidanceFuelRangeConsent').checked=false;guidanceFuelRender(g,f);
+ $('guidanceFuelChoiceTitle').focus();$('guidanceFuelChoice').scrollIntoView({block:'start'});
 }
 async function guidanceFuelApply(){
  const g=guidance,f=g?.fuel;if(!f||f.busy||!f.selected||!guidanceFuelCurrent(g,f)||f.key!==guidanceFuelOptionsKey())return;
@@ -9548,13 +9755,14 @@ async function guidanceFuelApply(){
  finally{if(guidanceFuelCurrent(g,f)&&f.controller===controller){f.busy=false;f.controller=null;guidanceFuelRender(g,f)}}
 }
 function bindGuidanceFuel(){
+ bindFuelGroups();
  $('guidanceFuelForm').addEventListener('invalid',guidanceFuelInvalid,true);
  $('guidanceFuelResultsLink').addEventListener('click',guidanceFuelResults);
  $('guidanceFuelEdit').addEventListener('click',()=>{const summary=$('guidanceFuelSettings').querySelector('summary');summary.focus();summary.scrollIntoView({block:'start'});});
  $('guidanceFuelOpen').addEventListener('click',guidanceFuelOpen);$('guidanceFuelClose').addEventListener('click',()=>guidanceFuelClose());$('guidanceFuelDialog').addEventListener('cancel',e=>{e.preventDefault();guidanceFuelClose()});$('guidanceFuelDialog').addEventListener('close',()=>{if(!$('guidanceFuelDialog').open)guidanceFuelClose()});
  $('guidanceFuelForm').addEventListener('submit',e=>{e.preventDefault();guidanceFuelSearch()});$('guidanceFuelForm').addEventListener('input',guidanceFuelFieldsChanged);$('guidanceFuelForm').addEventListener('change',guidanceFuelFieldsChanged);
  $('guidanceFuelRangeConsent').addEventListener('change',()=>{if(guidance?.fuel)guidanceFuelRender(guidance,guidance.fuel)});
- $('guidanceFuelMore').addEventListener('click',()=>guidanceFuelSearch($('guidanceFuelMore').dataset.action!=='refresh'));$('guidanceFuelCancel').addEventListener('click',()=>guidance?.fuel?.controller?.abort());$('guidanceFuelCards').addEventListener('click',e=>{const b=e.target.closest('[data-guidance-station]');if(b)guidanceFuelSelect(b.dataset.guidanceStation)});$('guidanceFuelApply').addEventListener('click',guidanceFuelApply);$('guidanceFuelBack').addEventListener('click',()=>{const f=guidance?.fuel;if(f&&!f.busy){f.selected=null;guidanceFuelRender(guidance,f);$('guidanceFuelCards').querySelector('button')?.focus()}});
+ $('guidanceFuelMore').addEventListener('click',()=>guidanceFuelSearch($('guidanceFuelMore').dataset.action!=='refresh'));$('guidanceFuelCancel').addEventListener('click',()=>guidance?.fuel?.controller?.abort());$('guidanceFuelCards').addEventListener('click',e=>{const b=e.target.closest('[data-guidance-station]');if(b)guidanceFuelSelect(b.dataset.guidanceStation)});$('guidanceFuelApply').addEventListener('click',guidanceFuelApply);$('guidanceFuelBack').addEventListener('click',guidanceFuelBack);
 }
 // END GUIDANCE FUEL CONTROLLER
 

@@ -1205,6 +1205,19 @@
  <p class="note">Le choix modifie uniquement cette session de guidage. La préparation et ses budgets datés restent conservés. Les prix et les services proviennent des <a href="https://data.economie.gouv.fr/explore/dataset/prix-des-carburants-en-france-flux-instantane-v2/" target="_blank" rel="noopener noreferrer">données officielles des carburants</a>. Disponibilité et accès physique à confirmer.</p>
 </dialog>
 
+<dialog id="fuelGroupDialog" aria-labelledby="fuelGroupTitle">
+ <div class="dialog-heading">
+  <h2 id="fuelGroupTitle" tabindex="-1">Stations proches</h2>
+  <button id="fuelGroupClose" class="icon-btn" type="button" aria-label="Revenir à la carte des stations">×</button>
+ </div>
+ <div id="fuelGroupSearch" hidden>
+  <label for="fuelGroupFind">Numéro, ville ou adresse</label>
+  <input id="fuelGroupFind" type="search" autocomplete="off">
+  <p id="fuelGroupCount" role="status" class="note"></p>
+ </div>
+ <div id="fuelGroupRows"></div>
+</dialog>
+
 <dialog id="guidanceRangeDialog" aria-labelledby="guidanceRangeTitle">
  <div class="dialog-heading"><h2 id="guidanceRangeTitle" tabindex="-1">Autonomie actuelle</h2><button id="guidanceRangeClose" class="icon-btn" type="button" aria-label="Fermer la déclaration d’autonomie">×</button></div>
  <form id="guidanceRangeForm"><div class="guidance-range-fields">
