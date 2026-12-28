@@ -7,7 +7,7 @@
     "leaflet": "1.9.4"
   },
   "scripts": {
-    "test": "node --check ../../ouquandqui/app.js && node tests/pwa-shell.mjs && node --test tests/quick-poi.test.mjs tests/road-trial.test.mjs tests/close-roads.test.mjs tests/recalculation.test.mjs tests/station-guidance.test.mjs",
+    "test": "node --check ../../ouquandqui/app.js && node tests/pwa-shell.mjs && node --test tests/quick-poi.test.mjs tests/road-trial.test.mjs tests/close-roads.test.mjs tests/recalculation.test.mjs tests/station-guidance.test.mjs tests/map-continuity.test.mjs",
     "test:browser": "playwright test"
   }
 }
