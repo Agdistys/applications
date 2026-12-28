@@ -613,3 +613,26 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #guidanceFuelCards article{scroll-margin-top:6rem}
 #guidanceFuelCards article:focus,#fuelOrderLeaders summary:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 #fuelOrderChoice{color:var(--green)}
+
+/* Trajet restant avec et sans l’arrêt proposé. */
+#fuelRouteView{margin-block:14px;border-block:1px solid var(--line);padding-block:8px;overflow-wrap:anywhere}
+.fuel-route-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.fuel-route-head h4{margin:0}
+#fuelRouteZoom{width:auto;min-height:44px;padding:8px 10px}
+.fuel-route-body{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;align-items:center}
+#fuelRouteDrawing{width:100%;height:auto;max-height:230px;border-radius:10px;background:#101c2c;display:block;overflow:hidden}
+.fuel-route-totals{display:flex;flex-wrap:wrap;gap:10px;margin:0}
+.fuel-route-totals div{flex:1 1 7.5rem;min-width:0}
+.fuel-route-totals dt{color:var(--muted);font-size:.875rem}
+.fuel-route-totals dt::before{content:"";display:inline-block;width:1.2em;border-top:4px solid var(--blue);margin-right:.35em;vertical-align:middle}
+.fuel-route-totals div+div dt::before{border-top:3px dashed var(--muted)}
+.fuel-route-totals dd{margin:4px 0 0;font-weight:700;line-height:1.45;white-space:pre-line;font-variant-numeric:tabular-nums}
+.fuel-route-body .note{margin:6px 0 0}
+#fuelRouteSteps summary{padding:10px 0;min-height:44px;cursor:pointer}
+#fuelRouteSteps ol{padding-inline-start:1.5em;margin-block:0}
+#fuelRouteSteps li{padding-block:6px}
+#fuelRouteSteps li span{display:block;color:var(--muted)}
+#fuelRouteSteps .fuel-route-stop,#fuelRouteRevised{color:var(--gold);font-weight:700}
+#fuelRouteRevised{scroll-margin-block:7rem}
+#fuelRouteRevised:focus-visible,#fuelRouteSteps summary:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+@media(min-width:730px){.fuel-route-body{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:20px}}

@@ -1268,6 +1268,26 @@
  <p id="guidanceFuelRecovery" class="note" hidden></p>
  <button id="guidanceFuelMore" class="ghost" type="button" hidden>Comparer les stations suivantes</button>
  <section id="guidanceFuelChoice" hidden aria-labelledby="guidanceFuelChoiceTitle"><h3 id="guidanceFuelChoiceTitle" tabindex="-1">Arrêt proposé</h3><div id="guidanceFuelChoiceBody"></div>
+  <section id="fuelRouteView" aria-labelledby="fuelRouteHeading" hidden>
+   <div class="fuel-route-head"><h4 id="fuelRouteHeading">Conduite restante</h4>
+    <button id="fuelRouteZoom" type="button" class="ghost" aria-controls="fuelRouteDrawing">Voir l’accès</button>
+   </div>
+   <p id="fuelRouteRevised" role="status" tabindex="-1" hidden></p>
+   <div class="fuel-route-body">
+    <svg id="fuelRouteDrawing" viewBox="0 0 600 270" role="img" aria-label="Schéma du trajet restant, de la position relevée au drapeau d’arrivée. La pompe indique l’accès routier à la station."></svg>
+    <div>
+     <dl class="fuel-route-totals">
+      <div><dt>Avec la station</dt><dd id="fuelRouteWith"></dd></div>
+      <div><dt>Sans cet arrêt</dt><dd id="fuelRouteWithout"></dd></div>
+     </dl>
+     <p class="note">Hors plein, pauses et trafic.</p>
+    </div>
+   </div>
+   <details id="fuelRouteSteps"><summary>Étapes jusqu’à l’arrivée</summary>
+    <p id="fuelRouteNote" class="note"></p>
+    <ol id="fuelRouteLegs"></ol>
+   </details>
+  </section>
   <div class="fuel-book-actions">
    <button id="fuelFavorite" class="ghost" type="button" aria-pressed="false"><span aria-hidden="true">☆</span> Favori</button>
    <button id="fuelBookOpen" class="ghost" type="button" aria-haspopup="dialog" aria-controls="fuelBookDialog"><span aria-hidden="true">📁</span> Carnet</button>

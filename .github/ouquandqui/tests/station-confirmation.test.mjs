@@ -101,3 +101,44 @@ test('à égalité de distance, accès le plus rapide, à égalité de temps, d�
   assert.deepEqual(ordered('distanceFromStart',d,rows),[2,1]);
  }
 });
+
+const pathData=(points,dist=1000,dur=100)=>({
+ route:{distance:dist,duration:dur,legs:[{distance:dist,duration:dur}]},
+ model:{points,ends:[{point:points.at(-1),node:{kind:'end',name:'Arrivée'}}]}
+});
+const pathShape=(points,...values)=>model.guidanceFuelPath(pathData(points,...values));
+const pathPoints=[[5,45],[5.005,45],[5.005,45.005]];
+test('aperçu • coordonnées indépendantes, retrait des doublons et route sans durée refusée',()=>{
+ const pts=structuredClone(pathPoints);pts.push([...pts[2]]);
+ const shape=pathShape(pts);
+ pts[0][1]=48;pts.at(-1)[0]=6;
+ assert.deepEqual([...shape.line],[5000000,45000000,5005000,45000000,5005000,45005000]);
+ assert.equal(shape.ends[0].point[0],5.005);
+ assert.throws(()=>pathShape(pathPoints,135,null));
+ assert.throws(()=>pathShape([pts[1],pts[1]]));
+});
+test('aperçu • même distance, même durée et chemin différent entre les étapes',()=>{
+ const original=pathShape(pathPoints),revised=pathShape([[5,45],[5,45.005],[5.005,45.005]]);
+ assert.match(model.guidanceFuelPathChange(original,revised),/Tracé/);
+ assert.equal(model.guidanceFuelPathChange(original,pathShape([[5.0001,45],...pathPoints.slice(1)])),'');
+ assert.match(model.guidanceFuelPathChange(original,pathShape(pathPoints,1000,335)),/durée restante/);
+ const snapped=pathShape(pathPoints);
+ snapped.ends[0].point=[5.005,45.0048];
+ assert.match(model.guidanceFuelPathChange(original,snapped),/Accès/);
+});
+test('aperçu • projection commune et zoom sur le point routier, y compris pour un trajet vertical',()=>{
+ const via=pathShape(pathPoints),base=pathShape([[5,45],[5,45.005]]);
+ for(const [a,b] of [[base,via],[base,base]]){
+  const graph=model.guidanceFuelSketch(a,b,1,false);
+  for(const p of [graph.start,...graph.stops])assert.ok(p[0]>=25&&p[0]<575&&p[1]>=25&&p[1]<245);
+  assert.deepEqual([...model.guidanceFuelSketch(a,b,1,true).stops[0]],[300,135]);
+  assert.ok(!/NaN|Infinity/.test(graph.withStop+graph.without));
+ }
+});
+test('aperçu • contrôle de tous les sommets sur un tracé long sans instructions dupliquées',()=>{
+ const points=Array.from({length:150000},(_,i)=>[1+i/300000,45]);
+ const a=pathShape(points);
+ assert.equal(a.line.byteLength,1200000);
+ points[124007][1]=45.002;
+ assert.match(model.guidanceFuelPathChange(a,pathShape(points)),/Tracé/);
+});
