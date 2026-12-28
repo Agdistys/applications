@@ -1239,8 +1239,31 @@
           <span id="fuelMapMessage" role="status"></span>
           <button type="button" class="ghost" id="fuelMapRetry" aria-label="Réessayer le fond de carte des stations" title="Réessayer le fond de carte"><span aria-hidden="true">↻</span><span class="retry-label"> Réessayer</span></button>
         </div>
- <div id="guidanceFuelResultsHeading" class="guidance-fuel-results-heading" hidden><h3 id="guidanceFuelResultsTitle" tabindex="-1">Stations comparées</h3><button id="guidanceFuelEdit" class="ghost" type="button">Modifier la recherche</button></div>
+ <div id="guidanceFuelResultsHeading" class="guidance-fuel-results-heading" hidden><h3 id="guidanceFuelResultsTitle" tabindex="-1">Stations comparées</h3><button id="guidanceFuelEdit" class="ghost" type="button" aria-label="Critères · modifier la recherche">Critères</button></div>
+ <div id="fuelOrder" class="fuel-order" role="group" aria-label="Classement des stations" hidden>
+  <details id="fuelOrderLeaders">
+   <summary><span aria-hidden="true">🏅 </span>Recommandations</summary>
+   <div id="fuelOrderShortcuts"></div>
+  </details>
+  <div class="fuel-order-fields">
+   <div><label for="fuelOrderKey">Trier par</label>
+    <select id="fuelOrderKey" aria-controls="guidanceFuelCards">
+     <option value="distanceFromStart">Distance</option>
+     <option value="price">Prix au litre</option>
+     <option value="real">Achat + détour</option>
+     <option value="extraMin">Minutes de détour</option>
+    </select>
+   </div>
+   <button id="fuelOrderReverse" type="button" class="ghost" aria-controls="guidanceFuelCards">↑ Croissant</button>
+  </div>
+  <div class="fuel-order-actions">
+   <button id="fuelOrderReset" type="button" class="ghost" hidden>↺ Ordre conseillé</button>
+   <button id="fuelOrderChoice" type="button" class="ghost" aria-controls="guidanceFuelChoice" hidden></button>
+  </div>
+  <span id="fuelOrderNotice" class="sr-only" role="status"></span>
+ </div>
  <div id="guidanceFuelCards" role="group" class="guidance-fuel-cards" aria-labelledby="guidanceFuelResultsTitle"></div>
+ <button id="fuelOrderBack" type="button" class="ghost" hidden>↑ Tri et recommandations</button>
  <details id="guidanceFuelPrevious" hidden><summary id="guidanceFuelPreviousTitle">Résultats précédents</summary><p id="guidanceFuelPreviousNote" class="note"></p><div id="guidanceFuelPreviousCards"></div></details>
  <p id="guidanceFuelRecovery" class="note" hidden></p>
  <button id="guidanceFuelMore" class="ghost" type="button" hidden>Comparer les stations suivantes</button>

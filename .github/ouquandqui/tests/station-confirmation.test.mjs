@@ -64,3 +64,40 @@ test('remplacement • limiter la recherche à la portion avant la prochaine ét
  assert.equal(w('around').valid,false);assert.equal(w('around',false).valid,true);
  assert.equal(w('soon',false).max,100);
 });
+
+// STA-12 · presentation order is independent of route scoring.
+const orderRows=[
+ {number:1,price:1.602,real:41.001,extraMin:6,distanceFromStart:2},
+ {number:2,price:1.530,real:41.003,extraMin:9,distanceFromStart:3},
+ {number:3,price:1.640,real:40.45,extraMin:3,distanceFromStart:4}
+].map(Object.freeze);
+const ordered=(key,descending=false,rows=orderRows)=>Array.from(model.guidanceFuelOrder(rows,{key,descending}),s=>s.number);
+test('ordre initial lié au besoin et inversion sans changement des rangs recommandés',()=>{
+ assert.equal(model.guidanceFuelRecommended('soon'),'distanceFromStart');
+ for(const mode of ['near','around'])assert.equal(model.guidanceFuelRecommended(mode),'real');
+ for(const [key,expected] of [['distanceFromStart',[1,2,3]],['price',[2,1,3]],['extraMin',[3,1,2]]]){
+  assert.deepEqual(ordered(key),expected);
+  assert.deepEqual(ordered(key,true),[...expected].reverse());
+ }
+ assert.deepEqual(orderRows.map(s=>s.number),[1,2,3]);
+});
+test('les égalités au centime et au millième d’euro par litre conservent le départage conseillé',()=>{
+ assert.deepEqual(ordered('real'),[3,1,2]);
+ assert.deepEqual(ordered('real',true),[1,2,3]);
+ const eq=[{price:1.5242,number:8},{price:1.5241,number:4}];
+ for(const d of [true,false])assert.deepEqual(ordered('price',d,eq),[8,4]);
+});
+test('une valeur manquante ne devient jamais un zéro même en ordre décroissant',()=>{
+ const rows=[{number:8,extraMin:null},{number:9,extraMin:0},{number:7,extraMin:4},{number:1,extraMin:NaN}];
+ assert.deepEqual(ordered('extraMin',false,rows),[9,7,8,1]);
+ assert.deepEqual(ordered('extraMin',true,rows),[7,9,8,1]);
+ assert.deepEqual(ordered('unknown',true,rows),[8,9,7,1]);
+});
+test('à égalité de distance, accès le plus rapide, à égalité de temps, détour le plus court',()=>{
+ const rows=[{number:1,extraMin:2,extraKm:1,distanceFromStart:5,accessSeconds:210},
+  {number:2,extraMin:2,extraKm:.8,distanceFromStart:5,accessSeconds:200}];
+ for(const d of [true,false]){
+  assert.deepEqual(ordered('extraMin',d,rows),[2,1]);
+  assert.deepEqual(ordered('distanceFromStart',d,rows),[2,1]);
+ }
+});

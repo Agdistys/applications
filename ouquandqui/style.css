@@ -592,3 +592,24 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 @media(max-height:480px){
  .station-picker-row{gap:4px;padding-block:10px;line-height:1.28}
 }
+
+/* Tri local des stations pendant une pause du guidage */
+#guidanceFuelResultsHeading #guidanceFuelEdit{width:auto}
+.fuel-order{margin-block:6px;scroll-margin-top:120px}
+.fuel-order-fields,.fuel-order-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
+.fuel-order-fields>div{flex:1 1 11rem;min-width:0}
+.fuel-order-fields select{height:auto;min-height:44px;font-size:1rem}
+.fuel-order-fields label{font-size:.875rem}
+.fuel-order button.ghost{width:auto;min-height:44px;padding:8px 10px;overflow-wrap:anywhere;line-height:1.35}
+.fuel-order-fields button.ghost{flex:0 1 auto}
+.fuel-order-actions button.ghost{margin-top:8px;color:var(--gold)}
+.fuel-order-actions{align-items:stretch}
+#fuelOrderLeaders summary{min-height:44px;padding:10px 0;color:var(--gold);cursor:pointer;font-weight:600;overflow-wrap:anywhere}
+#fuelOrderLeaders{margin-bottom:6px;border-bottom:1px solid var(--line)}
+#fuelOrderShortcuts button.ghost{width:100%;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;white-space:normal;text-align:left}
+#fuelOrderShortcuts strong{color:var(--green)}
+#fuelOrderShortcuts .badges{display:flex;flex-wrap:wrap;gap:5px;margin:0}
+#fuelOrderBack{width:100%;margin-bottom:10px}
+#guidanceFuelCards article{scroll-margin-top:6rem}
+#guidanceFuelCards article:focus,#fuelOrderLeaders summary:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+#fuelOrderChoice{color:var(--green)}
