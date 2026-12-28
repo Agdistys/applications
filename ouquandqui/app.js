@@ -9700,6 +9700,26 @@ function guidanceTileStatus(records,view,now){
  const status=waiting||!good&&!bad?'pending':!bad?'ready':good?'partial':'missing';
  return {status,deadline};
 }
+// Mark the next validated action on this leg, not a bend inferred from the
+// polyline. The instruction panel may linger a few metres after the turn.
+function guidanceTurnPoint(model,state){
+ if(state?.status!=='active'||!state.last||state.fork||state.offUnstable||
+    !Number.isFinite(state.progress)||!Number.isFinite(state.next?.distance)||state.next.distance<=0)return null;
+ const step=model.steps[state.next.index];
+ if(!step||step.leg!==state.leg||!Number.isFinite(step.at)||step.at<=state.progress||
+    !guidanceStepVisible(model,step)||!Array.isArray(step.point)||step.point.length!==2||
+    !step.point.every(Number.isFinite))return null;
+ if(['depart','arrive','new name','notification'].includes(step.type)||
+    (step.type==='turn'||step.type==='continue')&&step.modifier==='straight')return null;
+ return step.point;
+}
+// CSS pixels in the same viewport, including the outline and clearance.
+// A clipped or obstructed symbol is omitted rather than shifted to another road.
+function guidancePointFits(x,y,view,obstacles){
+ const r=16;
+ return x>=view.left+r&&x<=view.right-r&&y>=view.top+r&&y<=view.bottom-r&&
+  !obstacles.some(b=>x+r>=b.left&&x-r<=b.right&&y+r>=b.top&&y-r<=b.bottom);
+}
 function guidanceSketchProjection(points,location,height=300,top=32){
  const bounds=points.reduce((b,p)=>[Math.min(b[0],p[0]),Math.min(b[1],p[1]),Math.max(b[2],p[0]),Math.max(b[3],p[1])],[Infinity,Infinity,-Infinity,-Infinity]);
  if(location){
@@ -10608,7 +10628,36 @@ function guidanceLoadTiles(g,retry=false){
  }
  watchMapTiles(g,status=>{if(status!=='pending')guidanceMapNotice(status)},retry,()=>guidance===g);
 }
+// Both renderers use a single non-interactive ring, independent of zoom.
+// Use the actual SVG transform, including letterboxing on a tall phone.
+function guidanceDrawTurn(g,project){
+ const ring=$('guidanceTurnPoint');
+ ring.hidden=true;
+ if(guidance!==g||!g.model||g.paused||g.invalid||g.loading||g.recalculation||
+    g.stationHold||g.panning||document.hidden||guidanceLocation(g.state,g.lastRaw,Date.now())?.mode!=='route')return;
+ const point=guidanceTurnPoint(g.model,g.state);
+ if(!point)return;
+ const host=$(project?'guidanceFallback':'guidanceMap'),view=host.getBoundingClientRect();
+ let x,y;
+ if(project){
+  const matrix=host.querySelector('svg')?.getScreenCTM();
+  if(!matrix)return;
+  ({x,y}=new DOMPoint(...project(point)).matrixTransform(matrix));
+ }else{
+  const p=g.map.latLngToContainerPoint([point[1],point[0]]);
+  x=view.left+host.clientLeft+p.x;
+  y=view.top+host.clientTop+p.y;
+ }
+ const reserved=host.querySelectorAll('.guidance-location,.guidance-pin,.guidance-waypoint,.guidance-toll-landmark,.guidance-toll-point,g[aria-label],.leaflet-control');
+ const obstacles=[...reserved,$('guidanceFollow')].filter(el=>!el.hidden).map(el=>el.getBoundingClientRect());
+ if(!guidancePointFits(x,y,view,obstacles))return;
+ const box=ring.parentElement.getBoundingClientRect();
+ ring.style.left=(x-box.left)+'px';
+ ring.style.top=(y-box.top)+'px';
+ ring.hidden=false;
+}
 function guidanceRemoveMap(g){
+ $('guidanceTurnPoint').hidden=true;g.panning=false;
  removeMapTiles(g);
  g.observer?.disconnect();g.map?.remove();
  g.map=null;g.marker=null;g.waypoints=null;g.line=null;g.outline=null;g.tollLayer=null;
@@ -10638,9 +10687,19 @@ function guidanceOpenMap(g){
  m.attributionControl.addAttribution('© OpenStreetMap contributors');
  m.on('dragstart movestart zoomstart',()=>{
   if(g.adjustingCamera||g.map!==m)return;
+  g.panning=true;$('guidanceTurnPoint').hidden=true;
   g.follow=false;$('guidanceFollow').hidden=false;$('guidanceFollow').setAttribute('aria-pressed','false');
  });
- g.observer=new ResizeObserver(()=>{if(g.map===m)guidanceCamera(g,()=>m.invalidateSize())});
+ m.on('moveend',()=>{
+  if(g.map!==m||g.adjustingCamera)return;
+  g.panning=false;
+  guidanceDrawTurn(g);
+ });
+ g.observer=new ResizeObserver(()=>{
+  if(g.map!==m)return;
+  guidanceCamera(g,()=>m.invalidateSize());
+  guidanceDrawTurn(g);
+ });
  g.observer.observe($('guidanceMap'));
 }
 function guidanceMapDraw(g,fit=false){
@@ -10656,7 +10715,7 @@ function guidanceMapDraw(g,fit=false){
    if(g.outline)g.map.removeLayer(g.outline);if(g.line)g.map.removeLayer(g.line);if(g.tollLayer)g.map.removeLayer(g.tollLayer);
    g.outline=L.polyline(points,{color:'#fff',weight:11,opacity:1}).addTo(g.map);g.line=L.polyline(points,{color:'#0758d9',weight:7,opacity:1}).addTo(g.map);g.tollLayer=L.layerGroup().addTo(g.map);
    if(g.tollSections?.paid)L.polyline(g.tollSections.paid.coordinates.map(p=>[p[1],p[0]]),{color:'#f2c66d',weight:4,dashArray:'8 5',opacity:1,interactive:false,className:'guidance-paid-line'}).addTo(g.tollLayer);
-   for(const [key,letter,name]of [['entry','D','Début de la portion payante'],['exit','F','Fin de la portion payante']]){const mark=g.tollSections?.[key];if(!mark)continue;const label=document.createElement('span');label.textContent=letter;label.setAttribute('role','img');label.setAttribute('aria-label',name);L.circleMarker([mark.point[1],mark.point[0]],{radius:8,color:'#fff',weight:2,fillColor:'#18181d',fillOpacity:1}).bindTooltip(label,{permanent:true,direction:key==='entry'?'left':'right',className:'guidance-toll-landmark'}).addTo(g.tollLayer);}
+   for(const [key,letter,name]of [['entry','D','Début de la portion payante'],['exit','F','Fin de la portion payante']]){const mark=g.tollSections?.[key];if(!mark)continue;const label=document.createElement('span');label.textContent=letter;label.setAttribute('role','img');label.setAttribute('aria-label',name);L.circleMarker([mark.point[1],mark.point[0]],{className:'guidance-toll-point',radius:8,color:'#fff',weight:2,fillColor:'#18181d',fillOpacity:1}).bindTooltip(label,{permanent:true,direction:key==='entry'?'left':'right',className:'guidance-toll-landmark'}).addTo(g.tollLayer);}
    guidanceCamera(g,()=>{
     g.map.invalidateSize();
     if(g.follow&&!location)g.map.fitBounds(g.line.getBounds(),{padding:[24,24],maxZoom:16,animate:false});
@@ -10669,6 +10728,7 @@ function guidanceMapDraw(g,fit=false){
    guidanceCamera(g,()=>g.map.setView([lat,lon],Math.max(15,g.map.getZoom()),{animate:false}));
   }
   if(fresh)guidanceLoadTiles(g);
+  guidanceDrawTurn(g);
   return;
  }catch{guidanceShowSketch(g,false)}}
  if(!g.sketch)guidanceShowSketch(g,false);
@@ -10681,6 +10741,7 @@ function guidanceMapDraw(g,fit=false){
  const paid=g.tollSections?.paid?.coordinates.map(p=>project(p).map(n=>n.toFixed(1)).join(',')).join(' '),landmarks=['entry','exit'].map(key=>{const mark=g.tollSections?.[key];if(!mark)return '';const p=project(mark.point),letter=key==='entry'?'D':'F';return '<g aria-label="'+(key==='entry'?'Début':'Fin')+' de la portion payante"><circle cx="'+p[0]+'" cy="'+p[1]+'" r="12" fill="#18181d" stroke="#fff"/><text x="'+p[0]+'" y="'+(p[1]+5)+'" text-anchor="middle" fill="#fff" font-size="15">'+letter+'</text></g>'}).join('');
  canvas.innerHTML='<svg viewBox="0 0 600 '+height+'" role="img" aria-label="Tracé du guidage sans fond de carte"><polyline points="'+line+'" fill="none" stroke="#fff" stroke-width="9"/><polyline points="'+line+'" fill="none" stroke="#82baff" stroke-width="5"/>'+(paid?'<polyline class="guidance-paid-line" points="'+paid+'" fill="none" stroke="#f2c66d" stroke-width="4" stroke-dasharray="8 5"/>':'')+landmarks+'</svg>';
  guidanceWaypointSketch(g,project);guidanceLocateOnSketch(location,project);
+ guidanceDrawTurn(g,project);
 }
 // The route fetched with instructions may have a different ETA even if the
 // geometry is unchanged. Check before fetching and again before watchPosition.
@@ -11412,7 +11473,7 @@ function bindGuidance(){
  });
  $('guidanceFollow').addEventListener('click',()=>{
   const g=guidance;if(!g||!g.map)return;
-  g.map.stop();g.follow=true;
+  g.map.stop();g.panning=false;g.follow=true;
   if(!g.marker&&g.line)guidanceCamera(g,()=>g.map.fitBounds(g.line.getBounds(),{padding:[24,24],maxZoom:16,animate:false}));
   guidanceRender(g);
  });

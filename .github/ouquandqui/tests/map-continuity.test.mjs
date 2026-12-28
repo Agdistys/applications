@@ -50,3 +50,46 @@ test('schéma de secours • coordonnées extrêmes cadrées, orientations et g�
   assert.equal(JSON.stringify(line),JSON.stringify(model.points));
  }
 });
+
+// The map marks the accepted instruction, never a turn guessed from the line.
+for(const provider of ['ign','osrm'])test(provider+' • ancrage exact sur la manœuvre active sans déplacer la position',()=>{
+ const route=m.guidanceModel(road([start,end],provider),provider,[start,end].map(([lon,lat])=>({point:[lat,lon]})));
+ const state=m.guidanceTrack(route,null,raw(),now),before=JSON.stringify([route,state]);
+ const point=m.guidanceTurnPoint(route,state);
+ assert.equal(JSON.stringify(point),JSON.stringify([end[0],start[1]]));
+ assert.equal(JSON.stringify([route,state]),before);
+ assert.equal(m.guidanceTurnPoint(route,{...state,progress:route.steps[1].at+.1}),null);
+ assert.equal(m.guidanceTurnPoint(route,{...state,leg:1}),null);
+});
+test('le repère attend une seule direction en cours de validité',()=>{
+ for(const patch of [{status:'paused'},{status:'uncertain'},{status:'offroute'},{status:'stop'},{status:'arrived'},{status:'waiting'},{status:'recalculation-error'},{next:null},{fork:{}},{last:null},{offUnstable:true},{progress:NaN}]){
+  assert.equal(m.guidanceTurnPoint(model,{...active,...patch}),null);
+ }
+ for(const change of [{index:999},{index:0},{index:2},{distance:NaN},{distance:0},{distance:-1}]){
+  assert.equal(m.guidanceTurnPoint(model,{...active,next:{...active.next,...change}}),null);
+ }
+});
+test('aucune anticipation cartographique sur un simple changement de nom ou une manœuvre invalide',()=>{
+ for(const change of [{type:'new name'},{type:'notification'},{type:'depart'},{type:'arrive'},{type:'turn',modifier:'straight'},{point:null},{point:[5,NaN]},{at:NaN},{at:model.ends[0].at}]){
+  const copy=structuredClone(model);
+  Object.assign(copy.steps[active.next.index],change);
+  assert.equal(m.guidanceTurnPoint(copy,active),null);
+ }
+});
+test('une bifurcation, une bretelle et un rond-point gardent le point de la consigne',()=>{
+ for(const type of ['fork','off ramp','on ramp','roundabout','exit roundabout','rotary','exit rotary']){
+  const copy=structuredClone(model);
+  Object.assign(copy.steps[active.next.index],{type,exit:2});
+  assert.equal(m.guidanceTurnPoint(copy,active),copy.steps[active.next.index].point);
+ }
+});
+test('aucun décalage du repère sur les bords et sous les commandes ou les autres points',()=>{
+ const fits=(x,y,obstacles=[])=>m.guidancePointFits(x,y,{left:10,top:90,right:410,bottom:390},obstacles);
+ assert.ok(fits(54,125));
+ for(const [x,y] of [[15,200],[60,100],[300,389],[408,110],[-50,109],[NaN,120]])assert.equal(fits(x,y),false);
+ const neighbors=[{left:60,right:85,top:190,bottom:215},{left:200,right:395,top:320,bottom:380}];
+ assert.equal(fits(100,200,neighbors),false);
+ assert.equal(fits(205,330,neighbors),false);
+ assert.ok(fits(110,200,neighbors));
+ assert.ok(fits(110,200,[{left:0,top:0,right:0,bottom:0}]));
+});
