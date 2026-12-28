@@ -1927,8 +1927,158 @@ function openAddressBook(){
  renderAddressBook();$('addressBookDialog').showModal();$('addressBookSearch').focus();
 }
 function guidanceMore(open){$('guidanceMore').hidden=!open;$('guidanceMoreButton').setAttribute('aria-expanded',String(open))}
-function openRoadInfo(){if(busy)return;$('roadInfoDialog').showModal()}
+// BEGIN ROAD TRIAL MODEL
+// Synthetic locations only. Neither GPS fixes nor actual route objects enter this model.
+const TRIAL_TYPES=Object.freeze({
+ obstacle:['📦','Obstacle',2],vehicle:['🚙','Véhicule arrêté',5],collision:['💥','Accident',5],
+ works:['🚧','Travaux',10],surface:['🌧️','Chaussée dégradée ou glissante',5],animal:['🦌','Animal',1]
+});
+const TRIAL_POINTS=Object.freeze({entry:'Entrée',bridge:'Pont',exit:'Sortie'});
+const TRIAL_DIRECTIONS=Object.freeze({forward:'Entrée → Sortie',reverse:'Sortie → Entrée',both:'Deux sens'});
+function trialValid({type,point,direction}){
+ return Object.hasOwn(TRIAL_TYPES,type)&&Object.hasOwn(TRIAL_POINTS,point)&&Object.hasOwn(TRIAL_DIRECTIONS,direction);
+}
+function trialVisible(row,filter){
+ return filter==='all'||(['forward','reverse'].includes(filter)&&(row.direction==='both'||row.direction===filter));
+}
+function trialActive(rows,now){
+ return rows.filter(r=>r.created<=now&&now<r.expires);
+}
+function trialCreate(rows,selection,now,id){
+ const {type,point,direction}=selection;
+ if(!trialValid(selection)||!Number.isSafeInteger(now)||now<0)return {error:'Choisir un danger, un endroit et un sens.'};
+ const active=trialActive(rows,now);
+ const duplicate=active.find(r=>r.type===type&&r.point===point&&(r.direction===direction||r.direction==='both'||direction==='both'));
+ if(duplicate)return {error:'Ce danger est déjà signalé ici dans au moins un des sens choisis. Son échéance reste inchangée.'};
+ if(active.length>=6)return {error:'Six essais en cours. Retirer un essai avant de continuer.'};
+ const expires=now+TRIAL_TYPES[type][2]*60000;
+ return {rows:[{id,type,point,direction,created:now,expires},...active]};
+}
+// END ROAD TRIAL MODEL
+
+function bindRoadTrial(){
+ const panel=$('roadTrial'),dialog=$('roadInfoDialog'),form=$('roadTrialForm'),list=$('roadTrialList');
+ const status=$('roadTrialStatus'),filter=$('roadTrialFilter');
+ let rows=[],timer=null,sequence=0;
+ function addChoices(container,name,choices){
+  for(const [key,text] of choices){
+   const label=document.createElement('label'),radio=document.createElement('input');
+   radio.type='radio';radio.name=name;radio.value=key;radio.required=true;
+   const caption=document.createElement('span');caption.textContent=text;
+   label.append(radio,caption);container.append(label);
+  }
+ }
+ addChoices($('roadTrialTypes'),'type',Object.entries(TRIAL_TYPES).map(([id,[icon,label]])=>[id,icon+' '+label]));
+ addChoices($('roadTrialPositions'),'point',Object.entries(TRIAL_POINTS));
+ function announce(text){
+  status.textContent=text;
+  if(text)status.focus();
+ }
+ function readSelection(){
+  return {type:form.elements.namedItem('type').value,point:form.elements.namedItem('point').value,direction:form.elements.namedItem('direction').value};
+ }
+ function review(){
+  const item=readSelection();
+  status.textContent='';
+  $('roadTrialReview').textContent=trialValid(item)?
+   TRIAL_TYPES[item.type][1]+' · '+TRIAL_POINTS[item.point]+' · '+TRIAL_DIRECTIONS[item.direction]+' · '+TRIAL_TYPES[item.type][2]+' min':'';
+ }
+ function timeTag(ms){
+  const time=document.createElement('time'),date=new Date(ms);
+  time.dateTime=date.toISOString();
+  time.textContent=date.toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  return time;
+ }
+ function render(){
+  const visible=rows.filter(row=>trialVisible(row,filter.value));
+  list.replaceChildren();
+  if(!visible.length){
+   const empty=document.createElement('p');
+   empty.textContent=rows.length?'Aucun essai dans ce sens.':'Aucun essai en cours.';
+   list.append(empty);
+  }
+  for(const row of visible){
+   const article=document.createElement('article'),title=document.createElement('h4'),place=document.createElement('p');
+   const [icon,label]=TRIAL_TYPES[row.type];
+   title.textContent=icon+' '+label;
+   place.textContent=TRIAL_POINTS[row.point]+' · '+TRIAL_DIRECTIONS[row.direction];
+   const meta=document.createElement('p');meta.className='note';
+   meta.append('Simulation · ',timeTag(row.created),' → ',timeTag(row.expires));
+   article.append(title,place,meta);
+   if(filter.value==='all'){
+    const remove=document.createElement('button');remove.type='button';remove.className='ghost';
+    remove.textContent='Retirer cet essai';
+    remove.setAttribute('aria-label','Retirer cet essai · '+label+' · '+place.textContent);
+    remove.addEventListener('click',()=>{
+     const live=trialActive(rows,Date.now()),found=live.some(r=>r.id===row.id);
+     rows=live.filter(r=>r.id!==row.id);
+     refresh();render();announce(found?'Essai retiré.':'Essai déjà expiré.');
+    });
+    article.append(remove);
+   }
+   list.append(article);
+  }
+ }
+ function refresh(){
+  clearTimeout(timer);
+  const now=Date.now(),live=trialActive(rows,now),expired=rows.length-live.length;
+  rows=live;
+  if(rows.length)timer=setTimeout(refresh,Math.min(...rows.map(r=>r.expires))-now);
+  $('roadTrialOpen').textContent=rows.length?'Mes essais ('+rows.length+')':'Essayer un signalement';
+  if(expired&&dialog.open&&!panel.hidden&&!$('roadTrialOverview').hidden){
+   const lostFocus=list.contains(document.activeElement);
+   render();
+   status.textContent=expired===1?'Un essai a expiré.':expired+' essais ont expiré.';
+   if(lostFocus)status.focus();
+  }
+ }
+ function compose(){
+  refresh();form.reset();review();
+  $('roadTrialOverview').hidden=true;form.hidden=false;
+  form.querySelector('input').focus();dialog.scrollTop=0;
+ }
+ function overview(message){
+  form.reset();form.hidden=true;$('roadTrialReview').textContent='';
+  filter.value='all';$('roadTrialOverview').hidden=false;
+  refresh();render();announce(message);dialog.scrollTop=0;
+ }
+ function leave(){
+  panel.hidden=true;$('roadInfoMain').hidden=false;
+  $('roadTrialBack').hidden=true;$('roadInfoTitle').hidden=false;dialog.setAttribute('aria-labelledby','roadInfoTitle');
+  form.reset();filter.value='all';list.replaceChildren();status.textContent='';$('roadTrialReview').textContent='';
+  panel.querySelector('details').open=false;
+  refresh();
+ }
+ $('roadTrialOpen').addEventListener('click',()=>{
+  if(guidance||!dialog.open)return;
+  refresh();$('roadInfoMain').hidden=true;panel.hidden=false;
+  $('roadTrialBack').hidden=false;$('roadInfoTitle').hidden=true;dialog.setAttribute('aria-labelledby','roadTrialHeading');
+  if(rows.length){overview('');$('roadTrialNew').focus()}else compose();
+ });
+ $('roadTrialBack').addEventListener('click',()=>{leave();$('roadTrialOpen').focus()});
+ $('roadTrialNew').addEventListener('click',compose);
+ $('roadTrialCancel').addEventListener('click',()=>overview('Essai annulé.'));
+ form.addEventListener('change',review);
+ form.addEventListener('submit',event=>{
+  event.preventDefault();
+  if(guidance||panel.hidden||form.hidden||!dialog.open)return;
+  const result=trialCreate(rows,readSelection(),Date.now(),++sequence);
+  if(result.error){announce(result.error);return}
+  rows=result.rows;overview('Essai créé sur cet appareil.');
+ });
+ filter.addEventListener('change',()=>{refresh();render();status.textContent=''});
+ dialog.addEventListener('close',leave);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+ window.addEventListener('pagehide',()=>{rows=[];leave()});
+}
+function openRoadInfo(){
+ if(busy)return;
+ $('roadTrialOpen').hidden=!!guidance;
+ $('roadTrialUnavailable').hidden=!guidance;
+ $('roadInfoDialog').showModal();
+}
 function bindConnectedGuidance(){
+ bindRoadTrial();
  $('addressBookBtn').addEventListener('click',openAddressBook);
  $('addressBookSearch').addEventListener('input',renderAddressBook);$('addressBookFolder').addEventListener('change',renderAddressBook);
  $('addressBookList').addEventListener('click',e=>{const b=e.target.closest('[data-book-id]'),a=profile.addresses.find(a=>a.id===b?.dataset.bookId),input=$('addressBookTarget').value;if(a&&applyBookAddress(a,input)){$('addressBookDialog').close();$(input).focus()}});

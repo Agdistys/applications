@@ -580,11 +580,56 @@
  <div class="dialog-actions"><button class="ghost close-dialog" type="button">Garder ce trajet</button><button id="guidanceDestinationConfirm" class="primary" type="button">Choisir une adresse</button></div>
 </dialog>
 <dialog id="roadInfoDialog" aria-labelledby="roadInfoTitle">
- <div class="dialog-heading"><h2 id="roadInfoTitle">⚠️ Infos route</h2><button class="icon-btn close-dialog" type="button" aria-label="Fermer les informations routières">×</button></div>
- <p>À consulter à l’arrêt.</p>
- <nav class="road-info-links" aria-label="Sources officielles"><a href="https://www.bison-fute.gouv.fr/maintenant.html" target="_blank" rel="noopener noreferrer">🚧 Trafic, accidents et travaux · Bison Futé ↗</a><a href="https://www.bison-fute.gouv.fr/france,10526.html" target="_blank" rel="noopener noreferrer">❄️ Routes en hiver · Bison Futé ↗</a></nav>
- <p class="app-notice">Pas encore d’alertes automatiques dans OùQuandQui.</p>
- <details><summary>ⓘ Couverture et signalements</summary><p>Ces liens ouvrent les informations officielles. Aucun trajet ni position GPS n’est ajouté aux liens. Les informations disponibles peuvent être partielles ou différées ; leur absence ne signifie pas que la route est sans danger.</p><p>Le flux ouvert Bison Futé couvre le réseau national non concédé. Son intégration sur le trajet reste à qualifier. Les signalements communautaires et les alertes sonores de danger ne sont pas encore disponibles.</p><a href="https://transport.data.gouv.fr/datasets/evenements-routiers-sur-le-reseau-routier-national-non-concede" target="_blank" rel="noopener noreferrer">Couverture du jeu de données</a></details>
+ <div class="dialog-heading"><h2 id="roadInfoTitle">⚠️ Infos route</h2><button id="roadTrialBack" type="button" hidden class="ghost">← Infos route</button><button class="icon-btn close-dialog" type="button" aria-label="Fermer les informations routières">×</button></div>
+ <div id="roadInfoMain">
+  <p>À consulter à l’arrêt.</p>
+  <h3>Informations officielles</h3>
+  <nav class="road-info-links" aria-label="Sources officielles"><a href="https://www.bison-fute.gouv.fr/maintenant.html" target="_blank" rel="noopener noreferrer">🚧 Trafic, accidents et travaux · Bison Futé ↗</a><a href="https://www.bison-fute.gouv.fr/france,10526.html" target="_blank" rel="noopener noreferrer">❄️ Routes en hiver · Bison Futé ↗</a></nav>
+  <p class="app-notice">Pas encore d’alertes automatiques dans OùQuandQui.</p>
+  <details><summary>ⓘ Couverture des cartes</summary><p>Les liens ne contiennent ni trajet ni position GPS. Les cartes peuvent être partielles ou différées. L’absence de signalement ne garantit pas une route sans danger.</p><p>Le flux ouvert Bison Futé couvre le réseau national non concédé. Son intégration sur le trajet reste à qualifier.</p><a href="https://transport.data.gouv.fr/datasets/evenements-routiers-sur-le-reseau-routier-national-non-concede" target="_blank" rel="noopener noreferrer">Couverture du jeu de données</a></details>
+  <section id="roadTrialEntry" aria-labelledby="roadTrialLabel">
+   <h3 id="roadTrialLabel">🧪 Signalements</h3>
+   <p class="note">Route fictive · Aucun envoi aux autres conducteurs.</p>
+   <button id="roadTrialOpen" class="ghost" type="button">Essayer un signalement</button>
+   <p id="roadTrialUnavailable" hidden>Essai disponible hors guidage.</p>
+  </section>
+ </div>
+ <section id="roadTrial" hidden aria-labelledby="roadTrialHeading">
+  <div class="section-heading">
+   <h3 id="roadTrialHeading">🧪 Route fictive</h3>
+   <details class="section-info"><summary aria-label="Informations sur l’essai">ⓘ</summary>
+    <p class="note">Les essais restent dans cet onglet jusqu’à leur retrait, leur expiration ou la fermeture de la page. Les heures viennent de cet appareil. La simulation ne consulte ni le GPS ni le trajet. Le filtre illustre uniquement le sens de circulation.</p>
+   </details>
+  </div>
+  <p class="trial-private">Essai privé · Aucun envoi</p>
+  <p id="roadTrialStatus" role="status" aria-live="polite" tabindex="-1"></p>
+  <form id="roadTrialForm">
+   <fieldset><legend>Quel danger ?</legend><div id="roadTrialTypes" class="trial-grid"></div></fieldset>
+   <fieldset><legend>À quel endroit ?</legend>
+    <div class="trial-road" id="roadTrialPositions"></div>
+   </fieldset>
+   <label for="roadTrialDirection">Sens concerné</label>
+   <select id="roadTrialDirection" name="direction" required>
+    <option value="">Choisir le sens</option>
+    <option value="forward">Entrée → Sortie</option>
+    <option value="reverse">Sortie → Entrée</option>
+    <option value="both">Dans les deux sens</option>
+   </select>
+   <p id="roadTrialReview" class="note" aria-live="polite"></p>
+   <button class="primary" type="submit" id="roadTrialSubmit">Confirmer cet essai</button>
+   <button class="ghost" type="button" id="roadTrialCancel">Annuler</button>
+  </form>
+  <div id="roadTrialOverview" hidden>
+   <button id="roadTrialNew" type="button" class="ghost">＋ Nouvel essai</button>
+   <label for="roadTrialFilter">Afficher</label>
+   <select id="roadTrialFilter">
+    <option value="all">Tous mes essais</option>
+    <option value="forward">Conducteur · Entrée → Sortie</option>
+    <option value="reverse">Conducteur · Sortie → Entrée</option>
+   </select>
+   <div id="roadTrialList"></div>
+  </div>
+ </section>
 </dialog>
 
 <dialog id="navigationDialog" aria-labelledby="navigationTitle">
