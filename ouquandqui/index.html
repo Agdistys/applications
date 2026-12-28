@@ -716,6 +716,7 @@
   <h3 id="routeBookName" tabindex="-1" dir="auto"></h3>
   <p id="routeBookValue" dir="auto"></p>
   <p id="routeBookPoint"></p>
+  <button type="button" class="ghost" id="routePointOpen" aria-haspopup="dialog" aria-controls="routePointDialog" hidden>🗺️ Voir sur la carte</button>
   <p id="routeBookSource" class="note" dir="auto"></p>
   <details id="routeNearDetails" hidden><summary>Horaires et accès</summary><div id="routeNearFacts"></div></details>
   <div id="routeSave" hidden>
@@ -730,6 +731,29 @@
  </div>
  <p id="routeBookAlert" role="alert" hidden></p>
  <button id="routeBookReturn" type="button" class="ghost">Garder ce trajet</button>
+</dialog>
+<dialog id="routePointDialog" aria-labelledby="routePointTitle" aria-describedby="routePointName routePointCoords">
+ <div class="dialog-heading">
+  <h2 id="routePointTitle">🗺️ Lieu consulté</h2>
+  <button type="button" class="icon-btn" id="routePointClose" aria-label="Fermer la carte et retrouver la fiche">×</button>
+ </div>
+ <h3 id="routePointName" dir="auto"></h3>
+ <p id="routePointCoords"></p>
+ <div id="routePointMap" role="region" aria-label="Carte du lieu consulté" aria-describedby="routePointLegend"></div>
+ <div id="routePointLegend">
+  <span id="routePointTrace">Trajet actuel</span>
+  <span id="routePointStops">Étapes</span>
+  <span id="routePointEnd">Arrivée actuelle</span>
+ </div>
+ <div class="point-message">
+  <span id="routePointNotice" role="status"></span>
+  <button type="button" class="ghost" id="routePointRetry" hidden>Réessayer</button>
+ </div>
+ <div id="routePointActions">
+  <button type="button" class="ghost" id="routePointCenter">📍 Recentrer</button>
+  <button type="button" class="ghost" id="routePointWhole">🛣️ Vue trajet</button>
+ </div>
+ <button type="button" class="primary" id="routePointBack">← Retour à la fiche</button>
 </dialog>
 <dialog id="roadInfoDialog" aria-labelledby="roadInfoTitle">
  <div class="dialog-heading"><h2 id="roadInfoTitle">⚠️ Infos route</h2><button id="roadTrialBack" type="button" hidden class="ghost">← Infos route</button><button class="icon-btn close-dialog" type="button" aria-label="Fermer les informations routières">×</button></div>

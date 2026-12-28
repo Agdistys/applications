@@ -421,6 +421,33 @@ html[data-map-theme=night] .leaflet-control-attribution{background:#18181de8!imp
 #routeNearDetails p{overflow-wrap:anywhere}
 #routeNearSource{margin-bottom:10px}
 @media(max-width:21rem){#routeNearShortcuts,.route-near-fields{grid-template-columns:minmax(0,1fr)}}
+#routePointOpen{width:100%;margin-top:8px;color:var(--blue)}
+#routePointDialog{width:min(730px,calc(100% - 24px));padding:14px;overflow-wrap:anywhere;scroll-padding-top:var(--dialog-heading-height,4rem)}
+#routePointDialog .dialog-heading{top:-14px;z-index:1100;padding:6px 0;margin:0}
+#routePointTitle{font-size:1.13rem}
+#routePointClose{flex:none;min-width:46px;min-height:46px}
+#routePointName{margin:8px 0 2px;color:var(--gold);font-size:1.12rem}
+#routePointCoords{margin:0 0 12px;color:var(--muted);font-variant-numeric:tabular-nums}
+#routePointMap{height:clamp(240px,46dvh,430px);isolation:isolate;border-radius:10px;border:1px solid var(--line);overflow-wrap:normal}
+#routePointMap:focus-visible{outline-offset:2px}
+#routePointMap .leaflet-control-zoom a{width:44px;height:44px;line-height:44px}
+#routePointMap .leaflet-control-attribution{font-size:11px;white-space:normal;overflow-wrap:anywhere}
+#routePointMap .point-pin span{display:grid;place-items:center;width:34px;height:34px;background:#ffca53;border-radius:50% 50% 0 50%;border:3px solid #191726;box-shadow:0 0 0 2px white,2px 3px 6px #0006;transform:rotate(45deg)}
+#routePointMap .point-pin span::before{content:"";width:12px;height:12px;background:#191726;border-radius:50%}
+#routePointLegend,.point-message,#routePointActions{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+#routePointLegend{margin:10px 0;color:var(--muted);font-size:.875rem}
+#routePointLegend span{display:inline-flex;align-items:center;gap:6px}
+#routePointLegend span::before{content:"";display:inline-block;width:14px;height:14px;border:2px solid white;border-radius:50%;background:#142d68}
+#routePointLegend #routePointTrace::before{width:24px;height:7px;border-radius:6px;background:#0758d9}
+#routePointLegend #routePointStops::before{background:#067052}
+.point-message{color:var(--gold);justify-content:space-between}
+#routePointNotice:not(:empty){padding:6px 0}
+#routePointNotice:is([data-state=loading],[data-state=pending]){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;padding:0}
+#routePointDialog:has(#routePointNotice:is([data-state=loading],[data-state=pending])) #routePointMap{border-color:var(--gold)}
+#routePointActions{gap:8px;margin-top:8px}
+#routePointActions button{flex:1 1 124px}
+#routePointBack{color:#09090e;margin-top:10px}
+@media(max-height:480px){#routePointDialog .dialog-heading{position:static}#routePointDialog{scroll-padding-top:8px}}
 #routeSaveOpen{color:var(--green);width:100%;margin-top:8px}
 #routeSaveStatus{color:var(--green);font-size:.94rem}
 #routeSaveStatus:empty{display:none}

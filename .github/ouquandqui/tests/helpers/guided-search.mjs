@@ -23,11 +23,11 @@ const snapshot=p=>p.evaluate(()=>({profile:JSON.stringify({...localStorage}),rou
  watches:gpsTest.watches.length,cleared:gpsTest.cleared,spoken:gpsTest.spoken,gets:gpsTest.gets,
  fields:['start','end','routeVehicle','fuel','cons','liters'].map(id=>document.getElementById(id)?.value),
  station:document.getElementById('guidanceTargetName').textContent}));
-async function setup(p,{preview=false,station=false,gps=false,badHistory=false,leaflet=false}={}){
+async function setup(p,{preview=false,station=false,gps=false,badHistory=false,leaflet=false,book=data}={}){
  await p.addInitScript(opts=>{
   localStorage.setItem(opts.key,opts.badHistory?'broken':JSON.stringify([opts.recent]));
   localStorage.setItem(opts.profileKey,JSON.stringify(opts.data));
- },{key,recent,profileKey,data,badHistory});
+ },{key,recent,profileKey,data:book,badHistory});
  const h=await fixture(p,{leaflet});
  await p.evaluate(([longitude,latitude])=>{
   gpsTest.gets=0;
@@ -55,4 +55,4 @@ async function unchanged(p,h,preview=false){
 async function search(p,text='Saint-Martin'){
  await input(p).fill(text);await input(p).press('Enter');
 }
-export {key,recent,one,two,response,input,go,panel,results,local,confirm,status,back,shot,show,snapshot,setup,unchanged,search};
+export {data,key,recent,one,two,response,input,go,panel,results,local,confirm,status,back,shot,show,snapshot,setup,unchanged,search};
