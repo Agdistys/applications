@@ -47,6 +47,7 @@ test('filtre horaire strict • vérifier le détour final, la fermeture et la d
  for(const [seconds,expected] of [[2100,'12:05'],[1800,'12:00'],[null,'inconnue']]){
   settings.access=seconds;await preview(page);
   await expect(page.locator('#stationPreviewOpening')).toContainText(expected);
+  await expect(page.locator('#stationPreviewAccess')).not.toContainText('11:50');
   await expect(page.locator('#stationPreviewOpening')).toHaveAttribute('data-state','blocked');
   await expect(page.locator('#stationPreviewConfirm')).toBeDisabled();
   if(seconds===2100){

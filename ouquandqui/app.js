@@ -6839,8 +6839,8 @@ function stationPreviewConsent(op){
  const planned=at(clock.instant),current=clock.automatic?at(Date.now()):planned;
  const matches=planned.state==='compatible'&&current.state==='compatible'&&!clock.stale;
  const opening=current.state==='compatible'&&planned.state!=='compatible'?planned:current;
- const detail=opening.arrival===null?'Arrivée à la station inconnue.':('Station · '+arrivalLabel(opening.arrival)+' (Paris).');
- const message=(clock.stale?'Départ à actualiser. ':'')+detail+' '+opening.reason+
+ const detail=opening.arrival===null?'Arrivée à la station inconnue.':('Station · '+arrivalLabel(opening.arrival)+' (Paris). '+opening.reason);
+ const message=(clock.stale?'Départ à actualiser. ':'')+detail+
   (strict&&!matches?' Arrêt non confirmé. '+(clock.stale?'Revenir au trajet pour actualiser le départ.':'Le trajet proposé ne satisfait pas le filtre horaire.'):'');
  const notice=$('stationPreviewOpening');
  if(notice.textContent!==message)notice.textContent=message;
@@ -6882,7 +6882,7 @@ function renderStationPreview(op){
  $('stationPreviewMetrics').innerHTML=card(op.reference,'Trajet actuel',Boolean(op.previous))+card(op.via,'Avec cette station',true);
  $('stationPreviewDifference').textContent='Écarts par rapport au trajet actuel : '+signed(delta.km)+' km · '+signed(delta.minutes)+' min de conduite. '+(op.previous?'La station actuelle sera remplacée. ':'')+'Le tracé peut changer de routes.';
  $('stationPreviewCosts').textContent='Consommation commune : '+fmt(cons,1)+' L/100 km'+(price>0?' ; prix de référence : '+fmt(price,3)+' €/L.':'. Prix du budget non repris s’il provenait de l’arrêt actuel.')+' Achat à la pompe distinct du carburant consommé. Péages et autres frais du nouveau trajet non vérifiés : budget total incomplet. Les anciens tronçons de péage seront à vérifier après adoption.';
- $('stationPreviewAccess').textContent=(op.access.km===null?'Accès à la station non mesuré':`Station à ${fmt(op.access.km,1)} km du départ · ${op.access.source==='route'?'selon les étapes du tracé':'selon la comparaison précédente, à vérifier'}`)+'. '+(op.access.km===null?'Portée non vérifiable':stationRangeText(op.access.km))+'. '+openingText(op.access.source==='route'?{...op.station,accessSeconds:op.access.seconds}:op.station);
+ $('stationPreviewDistance').textContent=(op.access.km===null?'Accès à la station non mesuré':`Station à ${fmt(op.access.km,1)} km du départ · ${op.access.source==='route'?'selon les étapes du tracé':'selon la comparaison précédente, à vérifier'}`)+'. '+(op.access.km===null?'Portée non vérifiable':stationRangeText(op.access.km))+'.';
  $('stationPreviewSteps').innerHTML=op.labels.map(label=>'<li>'+f(label)+'</li>').join('');
  $('stationPreviewBody').hidden=false;$('stationPreviewStatus').textContent='Aperçu prêt. Le trajet actuel est conservé jusqu’à confirmation. Hors trafic en direct et autres pauses ; accès et état du terrain non garantis.';
  stationPreviewConsent(op);drawStationPreview();
