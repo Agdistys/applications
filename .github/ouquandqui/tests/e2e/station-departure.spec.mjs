@@ -407,13 +407,20 @@ test('reprise GPS • retour au premier plan, progression mesurée puis station 
  await expect(status).not.toContainText('11:50');
  await expect(page.locator('#guidanceSteps')).toBeHidden();
  await setClock(page,'09:45:03');await injectFix(page,[4.87,45.535]);
+ await expect(status).toHaveAttribute('data-state','pending');
+ await expect(status).not.toContainText(/\d{2}:\d{2}/);
+ await expect(page.locator('#guidanceSteps')).toBeHidden();
+ await setClock(page,'09:45:05');await injectFix(page,[4.87,45.535]);
  await expect(status).toHaveAttribute('data-state','compatible');
  await expect(status).toContainText('11:47');
  await info.attach('reprise-active',{body:await page.screenshot(),contentType:'image/png'});
  await checkOverflow(page,info,'reprise-active');
- for(const t of ['09:47:00','09:47:04']){
+ // A far fix cannot establish arrival. The dwell starts at confirmation.
+ for(const t of ['09:47:00','09:47:02']){
   await setClock(page,t);await injectFix(page,[4.87,45.5]);
+  await expect(page.locator('#guidanceContinue')).toBeHidden();
  }
+ await setClock(page,'09:47:04');await injectFix(page,[4.87,45.5]);
  await expect(page.locator('#guidanceContinue')).toBeVisible();
  await expect(status).toBeHidden();
  await setClock(page,'10:05:00');await page.locator('#guidanceContinue').click();
@@ -474,8 +481,20 @@ test('reprise GPS • une position périmée ne donne aucune heure, une nouvelle
  await injectFix(page,[4.87,45.535],{age:1000});
  await expect(status).toHaveAttribute('data-state','pending');
  await injectFix(page,[4.87,45.535]);
+ await expect(status).toHaveAttribute('data-state','pending');
+ await expect(status).not.toContainText(/\d{2}:\d{2}/);
+ await expect(page.locator('#guidanceSteps')).toBeHidden();
+ // Even a pair of fixes cannot establish a 25 km advance in one minute.
+ await setClock(page,'09:46:02');await injectFix(page,[4.87,45.535]);
+ await expect(status).toHaveAttribute('data-state','pending');
+ await expect(status).not.toContainText(/\d{2}:\d{2}/);
+ await expect(page.locator('#guidanceSteps')).toBeHidden();
+ // A plausible advance still requires confirmation before the 12:00 cut-off.
+ await setClock(page,'09:57:00');await injectFix(page,[4.87,45.535]);
+ await expect(status).toHaveAttribute('data-state','pending');
+ await setClock(page,'09:57:02');await injectFix(page,[4.87,45.535]);
  await expect(status).toHaveAttribute('data-state','compatible');
- await expect(status).toContainText('11:48');
+ await expect(status).toContainText('11:59');
  await expect(page.locator('#guidancePause')).toBeVisible();
  expect(errors).toEqual([]);
 });
