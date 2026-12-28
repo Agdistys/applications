@@ -421,6 +421,9 @@ html[data-map-theme=night] .leaflet-control-attribution{background:#18181de8!imp
 #routeNearDetails p{overflow-wrap:anywhere}
 #routeNearSource{margin-bottom:10px}
 @media(max-width:21rem){#routeNearShortcuts,.route-near-fields{grid-template-columns:minmax(0,1fr)}}
+#routeSaveOpen{color:var(--green);width:100%;margin-top:8px}
+#routeSaveStatus{color:var(--green);font-size:.94rem}
+#routeSaveStatus:empty{display:none}
 #routeBookClose{flex:none;min-width:46px}
 #routeBookName{font-size:1.24rem;margin:16px 0 6px;color:var(--gold)}
 #routeBookPoint{color:var(--green);font-variant-numeric:tabular-nums}

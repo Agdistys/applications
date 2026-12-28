@@ -1983,7 +1983,7 @@ function routeSearchLocal(book,filter,query,recents){
   const key=pointKey(a.place);
   if(!a.value||temporaryAddress(a.value)||seen.has(key))continue;
   if(q&&!addressKey([a.name,a.value,a.place.label].join(' ')).includes(q))continue;
-  recent.push({item:a,group:'🕘 Récent',title:'Point mémorisé',blocked:false});
+  recent.push({item:a,recent:true,group:'🕘 Récent',title:'Point mémorisé',blocked:false});
   seen.add(key);
  }
  return recent.concat(saved);
@@ -2143,7 +2143,41 @@ async function routeSearchSubmit(event){
   if(job.request===request)routeSearchCancel(job,field.value!==raw);
  }
 }
+function routeSaveRender(job,saved=false){
+ const choice=job.chosen;
+ const eligible=job.search&&choice?.canSave&&choice.a.place&&!temporaryAddress(choice.a.place.label);
+ $('routeSave').hidden=!eligible;
+ if(!eligible)return;
+ const matches=guidancePlaceMatches(job.profile,choice.a.place);
+ const prior=matches[0],folder=job.profile.folders.find(f=>f.id===prior?.folderId);
+ const locked=matches.length>1||!!prior?.stationId;
+ $('routeSaveOpen').hidden=locked;
+ $('routeSaveOpen').textContent=prior?'📁 Modifier le nom ou le dossier':'📁 Enregistrer dans le carnet';
+ $('routeSaveStatus').textContent=locked?'Point déjà classé. Gérer les adresses depuis le profil.':
+  prior?(saved?'Enregistré':'Déjà dans le carnet')+' · '+prior.name+' · '+(folder?.name||'Sans dossier'):'';
+}
+function routeSaveOpen(){
+ const job=guidance?.bookPanel;
+ if(!routeBookReady(job)||!job.chosen?.canSave||job.bookDraft||$('fuelBookDialog').open||
+    $('routeSave').hidden||$('routeSaveOpen').hidden)return;
+ const item=job.chosen.a;
+ const prior=guidancePlaceMatches(job.profile,item.place)[0];
+ job.bookDraft={choice:job.chosen,editId:prior?.id||null};
+ guidanceBookEditor(prior,item.place.label,item.name,true);
+}
+function routeSaveSubmit(job){
+ if(!routeBookReady(job)||!job.bookDraft||job.chosen!==job.bookDraft.choice||!$('fuelBookDialog').open)return;
+ const draft=job.bookDraft;
+ const next=guidancePlaceEntry(job.profile,job.chosen.a,guidanceBookInput(draft),()=>crypto.randomUUID());
+ if(!saveProfile(next))throw Error($('stationMessage').textContent);
+ // Only a successful write by this panel advances its own profile snapshot.
+ job.profile=profile;job.refreshList=true;
+ guidanceBookClose(false);
+ routeSaveRender(job,true);
+ $('routeSaveOpen').focus();
+}
 function routeBookClearReview(){
+ $('routeSave').hidden=true;$('routeSaveStatus').textContent='';
  $('routeBookReview').hidden=true;$('routeBookConfirm').disabled=true;
  $('routeNearDetails').open=false;$('routeNearDetails').hidden=true;$('routeNearFacts').replaceChildren();
  for(const id of ['Name','Value','Source','Point','Origin','Loss'])$('routeBook'+id).textContent='';
@@ -2151,6 +2185,7 @@ function routeBookClearReview(){
 function routeBookClose(restore=true){
  const g=guidance;
  if(!g?.bookPanel)return;
+ if(g.bookPanel.bookDraft)guidanceBookClose(false);
  const opener=g.bookPanel.search?'guidanceDestination':'guidanceBook';
  routeNearLeave(g.bookPanel);routeSearchCancel(g.bookPanel);g.bookPanel=null;
  if($('routeBookDialog').open)$('routeBookDialog').close();
@@ -2170,6 +2205,7 @@ function routeBookReady(job){
   if(!profileWriteBlocked&&profile===job.profile&&profileUnchanged()&&
      (!job.search||localStorage.getItem(QUICK_RECENTS_KEY)===job.history))return true;
  }catch{}
+ if(job.bookDraft)guidanceBookClose(false);
  job.stale=true;job.chosen=null;routeNearLeave(job);routeSearchCancel(job);
  routeBookClearReview();$('routeBookList').replaceChildren();$('routeBookFolder').replaceChildren();
  $('routeBookSearch').value='';$('routeBookBrowse').hidden=true;
@@ -2207,7 +2243,8 @@ function routeBookChoose(job,row,button){
  const a=row.item,point=a.place||a.localStation;
  const origin=$('start').value.trim(),gps=temporaryAddress(origin);
  if(job.request)routeSearchCancel(job);
- job.chosen={a,button,online:row.online};
+ job.chosen={a,button,online:row.online,canSave:row.online||row.recent};
+ routeSaveRender(job);
  $('routeBookBrowse').hidden=true;$('routeBookReview').hidden=false;
  $('routeBookName').textContent=row.online?a.place.label:a.name;
  $('routeBookValue').textContent=row.online?'':a.value;
@@ -2217,7 +2254,7 @@ function routeBookChoose(job,row,button){
  if(row.online){
   const source=$('routeBookSource');
   source.replaceChildren(row.near?$('routeNearSource').querySelector('a').cloneNode(true):'IGN · France');
-  if(!job.notice)source.append(' · Ajout aux adresses récentes à la confirmation.');
+  if(!job.notice)source.append(' · Ajout aux récents si ce lieu devient l’arrivée.');
  }
  if(row.near){
   $('routeBookValue').textContent=row.group+' du centre choisi. Accès et ouverture à vérifier.';
@@ -2244,9 +2281,27 @@ function routeBookChoose(job,row,button){
 }
 function routeBookBack(){
  const job=guidance?.bookPanel;
- if(!routeBookReady(job)||!job.chosen)return;
- const button=job.chosen.button;job.chosen=null;
- routeBookClearReview();$('routeBookBrowse').hidden=false;button.focus();
+ if(!routeBookReady(job)||!job.chosen||job.bookDraft)return;
+ const {button,a}=job.chosen;job.chosen=null;
+ routeBookClearReview();$('routeBookBrowse').hidden=false;
+ if(job.refreshList){
+  job.refreshList=false;
+  const folder=$('routeBookFolder'),filter=folder.value;
+  routeBookFolders(job.search);folder.value=filter;
+  routeBookList();
+ }
+ if(button.isConnected)button.focus();
+ else{
+  // Saving a recent can replace its local row with the matching address.
+  const index=routeSearchLocal(job.profile,$('routeBookFolder').value,$('routeBookSearch').value,job.recents)
+   .findIndex(r=>r.item.place?.lat===a.place.lat&&r.item.place?.lon===a.place.lon);
+  ($('routeBookList').children[index]||$('routeBookSearch')).focus();
+ }
+}
+function routeBookFolders(search){
+ $('routeBookFolder').replaceChildren(new Option(search?'Récents et carnet':'Tous les lieux','all'),
+  ...(search?[new Option('🕘 Récents','recent')]:[]),new Option('⭐ Stations favorites','stars'),
+  new Option('Sans dossier','none'),...profile.folders.map(f=>new Option(f.name,'folder:'+f.id)));
 }
 function routeBookOpen(search=false){
  const g=guidance;
@@ -2270,15 +2325,13 @@ function routeBookOpen(search=false){
  routeBookClearReview();$('routeBookAlert').hidden=true;$('routeBookBrowse').hidden=false;
  $('routeBookPause').textContent=g.model?'⏸ Guidage en pause':'Trajet en préparation';
  $('routeBookSearch').value='';
- $('routeBookFolder').replaceChildren(new Option(search?'Récents et carnet':'Tous les lieux','all'),
-  ...(search?[new Option('🕘 Récents','recent')]:[]),new Option('⭐ Stations favorites','stars'),
-  new Option('Sans dossier','none'),...profile.folders.map(f=>new Option(f.name,'folder:'+f.id)));
+ routeBookFolders(search);
  $('routeBookDialog').showModal();$('routeBookDialog').scrollTop=0;
  if(routeBookReady(job)){routeBookList();(search?field:$('routeBookTitle')).focus({preventScroll:true})}
 }
 function routeBookConfirm(){
  const job=guidance?.bookPanel;
- if(!routeBookReady(job)||!job.chosen||$('routeBookConfirm').disabled)return;
+ if(!routeBookReady(job)||!job.chosen||job.bookDraft||$('routeBookConfirm').disabled)return;
  const choice=guidanceLocalChoice(job.chosen.a,new Date().toISOString());
  if(temporaryAddress(choice.value))return;
  const gps=temporaryAddress($('start').value);
@@ -2293,6 +2346,7 @@ function routeBookConfirm(){
 }
 function bindRouteBook(){
  bindRouteNear();
+ $('routeSaveOpen').addEventListener('click',routeSaveOpen);
  $('guidanceBook').addEventListener('click',()=>routeBookOpen());
  $('guidanceDestination').addEventListener('click',()=>routeBookOpen(true));
  $('routeSearchForm').addEventListener('submit',routeSearchSubmit);
@@ -11305,6 +11359,23 @@ function guidanceStationEntry(book,s,input,stamp,uuid){
  const matches=next.addresses.filter(a=>a.stationId===station.id);
  if(matches.length>1)throw Error('Plusieurs adresses liées à cette station. Les gérer dans le profil.');
  const prior=matches[0];
+ return guidanceBookEntry(next,prior,input,uuid,()=>{
+  const value=station.address;
+  if(!value||value.length>250||temporaryAddress(value))throw Error('Adresse fixe absente ou trop longue. La station peut être ajoutée aux favoris.');
+  return {id:uuid(),value,stationId:station.id,place:{lat:station.lat,lon:station.lon,label:value,source:'dgccrf',resolvedAt:stamp}};
+ });
+}
+function guidancePlaceMatches(book,place){
+ return book.addresses.filter(a=>a.place&&Math.abs(a.place.lat-place.lat)<1e-6&&Math.abs(a.place.lon-place.lon)<1e-6);
+}
+function guidancePlaceEntry(book,item,input,uuid){
+ const value=profileText(item.value,250),place=validateSavedPlace(item.place);
+ if(!value||temporaryAddress(value)||temporaryAddress(place.label))throw Error('Choisir un lieu fixe.');
+ const next=structuredClone(book),matches=guidancePlaceMatches(next,place);
+ if(matches.length>1||matches[0]?.stationId)throw Error('Point déjà classé. Gérer les adresses depuis le profil.');
+ return guidanceBookEntry(next,matches[0],input,uuid,()=>({id:uuid(),value,place}));
+}
+function guidanceBookEntry(next,prior,input,uuid,createEntry){
  if((prior?.id||null)!==input.editId)throw Error('Adresse modifiée. Rouvrir le carnet.');
  if(!prior&&next.addresses.length>=50)throw Error('50 adresses déjà enregistrées. Libérer une place dans le profil.');
  const name=input.name.trim();
@@ -11318,12 +11389,7 @@ function guidanceStationEntry(book,s,input,stamp,uuid){
   folderId=uuid();
   next.folders.push({id:folderId,name:folder});
  }else if(folderId&&!next.folders.some(f=>f.id===folderId))throw Error('Dossier introuvable. Rouvrir le carnet.');
- let entry=prior;
- if(!entry){
-  const value=station.address;
-  if(!value||value.length>250||temporaryAddress(value))throw Error('Adresse fixe absente ou trop longue. La station peut être ajoutée aux favoris.');
-  entry={id:uuid(),value,stationId:station.id,place:{lat:station.lat,lon:station.lon,label:value,source:'dgccrf',resolvedAt:stamp}};
- }
+ const entry=prior||createEntry();
  entry.name=name;
  if(folderId)entry.folderId=folderId;else delete entry.folderId;
  const duplicates=duplicateAddresses(entry,next.addresses);
@@ -11366,6 +11432,12 @@ function guidanceBookClose(restore=true){
  $('fuelBookFolders').replaceChildren();
  $('fuelBookAddress').textContent='';
  $('fuelBookError').textContent='';
+ const job=guidance?.bookPanel;
+ if(job?.bookDraft){
+  job.bookDraft=null;
+  if(restore)$('routeSaveOpen').focus();
+  return;
+ }
  const context=guidanceBookContext();
  if(context)context.bookDraft=null;
  if(restore&&guidanceStationSelected())$('fuelBookOpen').focus();
@@ -11406,9 +11478,14 @@ function guidanceBookOpen(){
  if(addresses.length>1){guidanceBookMessage('Plusieurs adresses liées à cette station. Les gérer dans le profil.');return}
  const prior=addresses[0];
  guidanceBookContext().bookDraft={station,editId:prior?.id||null};
+ guidanceBookEditor(prior,station.address,'Station · '+(station.address||station.city||station.id),false);
+}
+function guidanceBookEditor(prior,label,name,fromSearch){
  $('fuelBookForm').reset();
- $('fuelBookAddress').textContent=prior?.value||station.address||'Adresse non renseignée';
- $('fuelBookName').value=prior?.name||('Station · '+(station.address||station.city||station.id)).slice(0,80);
+ $('fuelBookCancel').setAttribute('aria-label',fromSearch?'Revenir au lieu sans enregistrer':'Revenir à la station sans enregistrer');
+ $('fuelBookNote').textContent=fromSearch?'Enregistrement sur cet appareil. Le trajet reste inchangé.':'Adresse conservée sur ce navigateur. Le guidage reste en pause.';
+ $('fuelBookAddress').textContent=prior?.value||label||'Adresse non renseignée';
+ $('fuelBookName').value=prior?.name||name.slice(0,80);
  $('fuelBookFolders').replaceChildren(new Option('Sans dossier',''),...profile.folders.map(f=>new Option(f.name,f.id)));
  $('fuelBookFolders').value=prior?.folderId||'';
  guidanceBookFolderMode(false);
@@ -11416,6 +11493,10 @@ function guidanceBookOpen(){
  $('fuelBookError').textContent='';
  $('fuelBookDialog').showModal();
  $('fuelBookTitle').focus();
+}
+function guidanceBookInput(draft){
+ return {editId:draft.editId,name:$('fuelBookName').value,folderId:$('fuelBookFolders').value,
+  create:!$('fuelBookFolderName').disabled,folder:$('fuelBookFolderName').value};
 }
 function bindGuidanceBook(){
  $('fuelFavorite').addEventListener('click',()=>{
@@ -11439,13 +11520,12 @@ function bindGuidanceBook(){
  });
  $('fuelBookForm').addEventListener('submit',e=>{
   e.preventDefault();
-  const station=guidanceStationSelected(),draft=guidanceBookContext()?.bookDraft;
-  if(!$('fuelBookDialog').open||!draft||!station||station!==draft.station){guidanceBookClose(false);return}
+  if(!$('fuelBookDialog').open)return;
   try{
-   const next=guidanceStationEntry(profile,station,{
-    editId:draft.editId,name:$('fuelBookName').value,folderId:$('fuelBookFolders').value,
-    create:!$('fuelBookFolderName').disabled,folder:$('fuelBookFolderName').value
-   },new Date().toISOString(),()=>crypto.randomUUID());
+   if(guidance?.bookPanel){routeSaveSubmit(guidance.bookPanel);return}
+   const station=guidanceStationSelected(),draft=guidanceBookContext()?.bookDraft;
+   if(!draft||!station||station!==draft.station){guidanceBookClose(false);return}
+   const next=guidanceStationEntry(profile,station,guidanceBookInput(draft),new Date().toISOString(),()=>crypto.randomUUID());
    if(!saveProfile(next))throw Error($('stationMessage').textContent);
    guidanceBookClose();
    if(guidance.sheet)guidanceBookRender(guidance.sheet);

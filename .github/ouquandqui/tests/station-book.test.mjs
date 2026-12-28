@@ -119,3 +119,45 @@ test('destination • homonymes distincts et points invalides écartés avant to
  assert.equal(rows[1].item.place.source,'ign');assert.equal(rows[1].item.place.lon,b.lon);
  assert.equal(rows[1].item.value,b.label);assert.equal(b.source,undefined);
 });
+
+const fixed={name:'Centre public',value:'Place du Marché',place:{lat:45.00123,lon:5.00432,label:'Place du Marché · 69002 Lyon',source:'ign',resolvedAt:at}};
+let nextPlace=1;
+function classify(book,fields={},item=fixed){
+ return model.guidancePlaceEntry(book,item,{name:'Mon lieu',editId:null,folderId:'',...fields},()=>String(nextPlace++));
+}
+test('classement en pause • données exactes et transaction unique du dossier et du lieu',()=>{
+ const b=empty(),copy=JSON.stringify(b),next=classify(b,{create:true,folder:'  Balades  '},{...fixed,price:8,route:'privé',place:{...fixed.place,hours:'08:00'}});
+ assert.equal(JSON.stringify(b),copy);assert.equal(next.folders[0].name,'Balades');
+ const a=next.addresses[0];assert.equal(a.folderId,next.folders[0].id);
+ assert.deepEqual({...a.place},fixed.place);assert.equal(a.route,undefined);assert.equal(a.price,undefined);
+ assert.equal(model.validateProfile(next).addresses.length,1);
+});
+test('classement en pause • réutilisation volontaire du même lieu, sans changer son origine',()=>{
+ const b=classify(empty()),a=b.addresses[0];
+ assert.throws(()=>classify(b),/modifiée/);
+ const n=classify(b,{name:'Autre nom',editId:a.id},{...fixed,value:'Nouvelle saisie',place:{...fixed.place,source:'osm'}});
+ assert.equal(n.addresses.length,1);assert.equal(n.addresses[0].value,a.value);assert.equal(n.addresses[0].place.source,'ign');assert.equal(n.addresses[0].name,'Autre nom');
+ assert.equal(a.name,'Mon lieu');
+});
+test('classement en pause • aucun écrasement de station, homonyme ou adresse ancienne',()=>{
+ const b=save(empty()),a=b.addresses[0];
+ assert.throws(()=>classify(b,{editId:a.id},{...fixed,place:a.place}),/classé/);
+ assert.throws(()=>classify(b,{name:'STATION'}),/déjà enregistré/);
+ b.addresses.push({id:'texte',name:'Ancien lieu',value:fixed.value});
+ assert.throws(()=>classify(b,{create:true,folder:'Balades'}),/déjà enregistré/);assert.equal(b.folders.length,0);
+});
+test('classement en pause • refus des positions temporaires et sources invalides',()=>{
+ const b=empty();
+ for(const item of [{...fixed,value:'Ma position'},{...fixed,place:{...fixed.place,label:'__CURRENT__'}},{...fixed,place:{...fixed.place,source:'gps'}},{...fixed,place:null}]){
+  assert.throws(()=>classify(b,{},item));
+ }
+ assert.equal(b.addresses.length,0);
+});
+test('classement en pause • limite, doute sur le point et dossier absent',()=>{
+ const b=classify(empty(),{create:true,folder:'Équipe'}),a=b.addresses[0];
+ assert.throws(()=>classify(b,{editId:a.id,create:true,folder:' equipe '}),/existe/);
+ assert.throws(()=>classify(b,{editId:a.id,folderId:'absent'}),/introuvable/);
+ b.addresses.push({...a,id:'clone'});assert.throws(()=>classify(b,{editId:a.id}),/classé/);
+ const full=empty();full.addresses=Array.from({length:50},(_,i)=>({id:String(i),name:'A'+i,value:'Rue '+i}));
+ assert.throws(()=>classify(full),/50 adresses/);
+});

@@ -718,6 +718,10 @@
   <p id="routeBookPoint"></p>
   <p id="routeBookSource" class="note" dir="auto"></p>
   <details id="routeNearDetails" hidden><summary>Horaires et accès</summary><div id="routeNearFacts"></div></details>
+  <div id="routeSave" hidden>
+   <button id="routeSaveOpen" class="ghost" type="button" aria-haspopup="dialog" aria-controls="fuelBookDialog">📁 Enregistrer dans le carnet</button>
+   <p id="routeSaveStatus" role="status" dir="auto"></p>
+  </div>
   <div id="routeBookImpact">
    <strong>Changer d’arrivée ?</strong>
    <p id="routeBookOrigin"></p><p id="routeBookLoss"></p>
@@ -1406,7 +1410,7 @@
   <label id="fuelBookFolderLabel" hidden>Nom du nouveau dossier<input id="fuelBookFolderName" required maxlength="60" disabled></label>
   <button id="fuelBookNewFolder" type="button" class="ghost" aria-expanded="false" aria-controls="fuelBookFolderLabel">+ Nouveau dossier</button>
   <p id="fuelBookError" role="alert" tabindex="-1"></p>
-  <p class="note">Adresse conservée sur ce navigateur. Le guidage reste en pause.</p>
+  <p class="note" id="fuelBookNote">Adresse conservée sur ce navigateur. Le guidage reste en pause.</p>
   <button id="fuelBookSave" class="primary" type="submit">Enregistrer l’adresse</button>
  </form>
 </dialog>
