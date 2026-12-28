@@ -9463,15 +9463,53 @@ function guidancePair(model,state){
  if(!Number.isFinite(speed)||speed<0||distance<speed*6)return '';
  return ', puis '+(first.modifier===second.modifier?'encore ':'')+GUIDANCE_MODIFIERS[second.modifier]+' '+Math.round(gap/10)*10+' mètres plus loin';
 }
-function guidanceCue(model,state,previous){
+// Speed changes only the timing of the voice, never the projected route.
+// High-frequency callbacks share an anchor until there is enough movement
+// to check the reported speeds against the confirmed progress on this leg.
+function guidancePace(prior,fix,progress,now){
+ const speed=fix.speed;
+ if(!Number.isFinite(speed)||speed<15||speed>45||fix.accuracy>20||Math.abs(now-fix.at)>2000)return null;
+ const current={at:fix.at,point:fix.point,speed,progress};
+ const fresh={anchor:current,speed:null};
+ const anchor=prior?.status==='active'&&!prior.fork&&!prior.reacquiring&&prior.pace?.anchor;
+ if(!anchor||!prior.last||fix.at<=prior.last.at||Math.abs(anchor.speed-speed)>6)return fresh;
+ const dt=(fix.at-anchor.at)/1000;
+ if(dt<.8)return prior.pace;
+ if(dt>5)return fresh;
+ const expected=(anchor.speed+speed)*dt/2;
+ const advance=progress-anchor.progress;
+ const direct=guidanceMeters(anchor.point,fix.point);
+ if(Math.abs(advance-expected)>Math.max(8,expected*.25)||direct<expected*.6||direct>expected*1.35+5)return fresh;
+ return {anchor:current,speed:Math.min(anchor.speed,speed)};
+}
+function guidanceSpeechBand(distance,speed){
+ // Trial lead times at speed. The ordinary 500/120/25 m limits remain
+ // the fallback. Always speak the observed distance, not the threshold.
+ const v=Number.isFinite(speed)?speed:0;
+ if(distance>Math.max(500,Math.min(1000,v*24)))return null;
+ if(distance<=Math.max(25,Math.min(160,v*4)))return 'now';
+ return distance<=Math.max(120,Math.min(400,v*10))?'near':'far';
+}
+function guidancePastTurn(model,state){
+ const step=model.steps[state.next.index];
+ return step&&step.type!=='arrive'&&state.progress>step.at;
+}
+function guidanceCue(model,state,previous,now=state?.last?.at){
  if(state?.status!=='active'||!state.next||!state.last||state.fork)return null;
  const {index,distance}=state.next,step=model.steps[index],at=state.last.at;
- if(!step||step.leg!==state.leg||step.type==='depart'||!guidanceStepVisible(model,step)||!Number.isFinite(distance)||distance<0||distance>500)return null;
- const band=distance<=25?'now':distance<=120?'near':'far';
+ if(!step||step.leg!==state.leg||step.type==='depart'||!guidanceStepVisible(model,step)||!Number.isFinite(distance)||distance<0)return null;
+ if(!Number.isFinite(at)||Math.abs(now-at)>2000||guidancePastTurn(model,state))return null;
+ const speed=state.pace?.speed;
+ const band=guidanceSpeechBand(distance,speed);
+ if(!band)return null;
  const same=previous?.index===index;
- if(same&&(previous.band===band||previous.band==='now'))return null;
- // Only a new fix can prompt a reminder. No delayed queue after a pause.
- if(same&&band==='near'&&(at-previous.at<5000||previous.distance-distance<30))return null;
+ if(same){
+  // Braking or losing speed data must not reopen an earlier band.
+  if(band==='far'||previous.band===band||previous.band==='now'||at<=previous.at)return null;
+  if(band==='near'&&(at-previous.at<5000||previous.distance-distance<30))return null;
+  // Do not cut off the previous sentence for a redundant last reminder.
+  if(band==='now'&&speed&&(at-previous.at<3000||distance<speed*2))return null;
+ }
  const meters=Math.round(distance/10)*10+' mètres';
  let text;
  if(step.type==='arrive'){
@@ -9480,7 +9518,7 @@ function guidanceCue(model,state,previous){
   text=distance<20?subject+' à proximité':(station?'Station-service':subject)+' dans '+meters;
  }else{
   const pair=guidancePair(model,state);
-  const road=!same&&!pair?guidanceSpokenRoad(step.road):'';
+  const road=!same&&!pair&&!(speed&&band==='now')?guidanceSpokenRoad(step.road):'';
   const action=guidanceSpokenAction(step);
   const main=distance<20?action[0].toUpperCase()+action.slice(1):'Dans '+meters+', '+action;
   text=main+pair+(road?', '+road:'');
@@ -9554,7 +9592,8 @@ function guidanceTrack(model,state,raw,now,confirmRefuel=false){
  const progress=Math.max(prior.progress,best.at),end=model.ends[prior.leg],near=end.at-progress<25&&guidanceMeters(fix.point,end.point)<=Math.max(15,Math.min(35,fix.accuracy*1.5)),nearSince=near?(prior.nearSince??fix.at):null;
  const reached=near&&fix.at-nearSince>=2000,final=prior.leg===model.ends.length-1,next=model.steps.find(s=>s.leg===prior.leg&&s.type!=='depart'&&s.at>=progress-8&&guidanceStepVisible(model,s))||model.steps.findLast(s=>s.leg===prior.leg);
  const remaining=model.meters-progress,seconds=model.steps.reduce((n,s)=>n+(s.end>progress?s.duration*Math.min(1,(s.end-progress)/Math.max(.01,s.end-s.at)):0),0);
- return {...prior,last:fix,confirmedAt:fix.at,reacquiring:false,offUnstable:false,offKind:null,offReference:null,fork:null,progress,entry:null,offCount:0,offSince:null,nearSince,status:reached?(final?'arrived':'stop'):'active',message:reached?(final?'Destination atteinte à proximité du point calculé.':'Étape atteinte : reprendre le guidage après l’arrêt.'):'Position suivie sur le trajet.',next:reached?null:{text:next.text,distance:Math.max(0,next.at-progress),index:model.steps.indexOf(next)},remaining,seconds,projectedAt:best.at,snapped:best.point,ignored:false};
+ const pace=reached?null:guidancePace(prior,fix,progress,now);
+ return {...prior,last:fix,pace,confirmedAt:fix.at,reacquiring:false,offUnstable:false,offKind:null,offReference:null,fork:null,progress,entry:null,offCount:0,offSince:null,nearSince,status:reached?(final?'arrived':'stop'):'active',message:reached?(final?'Destination atteinte à proximité du point calculé.':'Étape atteinte : reprendre le guidage après l’arrêt.'):'Position suivie sur le trajet.',next:reached?null:{text:next.text,distance:Math.max(0,next.at-progress),index:model.steps.indexOf(next)},remaining,seconds,projectedAt:best.at,snapped:best.point,ignored:false};
 }
 // A new route is usable only while the same observation sequence is current.
 // Project onto the first remaining leg, never directly onto a later stop.
@@ -10274,10 +10313,14 @@ function guidanceSpeak(g,text,test=false){
 }
 function guidanceSay(g){
  if(!guidanceCurrent(g)||!$('guidanceVoice').checked||document.hidden)return;
- const cue=guidanceCue(g.model,g.state,g.spoken);
+ if(guidancePastTurn(g.model,g.state)){
+  if(g.spoken){g.spoken=null;guidanceSilence(g)}
+  return;
+ }
+ const cue=guidanceCue(g.model,g.state,g.spoken,Date.now());
  if(cue){g.spoken=cue;guidanceSpeak(g,cue.text)}
  else if(g.spoken&&g.state.next.index!==g.spoken.index){
-  // The next instruction may be more than 500 m away. Drop the old one.
+  // The next instruction may still be outside its announcement range. Drop the old one.
   g.spoken=null;guidanceSilence(g);
  }
 }
@@ -10285,6 +10328,7 @@ function guidanceTestVoice(){
  const g=guidance;if(!g||!guidanceCurrent(g)||!guidanceVoice()||document.hidden)return;
  if(!g.paused||g.loading)guidancePause('Guidage en pause pendant l’essai vocal. Reprendre volontairement à l’arrêt.');
  const samples={turn:'Dans deux cents mètres, tournez à droite. Puis continuez tout droit.',
+  exit:'Dans 670 mètres, prenez la sortie à droite.',
   pair:'Dans 100 mètres, tournez à gauche, puis à droite 50 mètres plus loin.',
   station:'Station-service dans 90 mètres.',destination:'Destination à proximité.'};
  guidanceSpeak(g,samples[$('guidanceVoiceSample').value]||samples.turn,true);

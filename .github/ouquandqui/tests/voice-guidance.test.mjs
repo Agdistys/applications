@@ -69,3 +69,106 @@ test('abréviations observées sur les tracés archivés • seule la forme oral
   assert.equal(m.guidanceSpokenRoad(road),spoken);
  }
 });
+
+// A display-ready position and a trustworthy travel speed are separate checks.
+function motion(distance=660,speed=100/3.6,{seconds=2,from=speed,accuracy=5,travel=speed*seconds,age=0,priorStatus='active'}={}){
+ const point=x=>[5+x/78627,45],step={...turn,at:1000,leg:0,road:'A7',type:'off ramp',modifier:'right'};
+ const model={steps:[step],ends:[{at:2000,node:{}}]};
+ const progress=step.at-distance;
+ const current={point:point(progress),at:12000,speed,accuracy};
+ const init={...current,speed:from,point:point(progress-travel),at:12000-seconds*1000};
+ const prior={status:priorStatus,progress:progress-travel,last:init,leg:0};
+ prior.pace=m.guidancePace(null,init,prior.progress,init.at);
+ const pace=m.guidancePace(prior,current,progress,current.at+age);
+ return {model,state:{...prior,status:'active',last:current,progress,pace,next:{distance,index:0}}};
+}
+function atSpeed(distance,speed,options,previous){
+ const {model,state}=motion(distance,speed,options);
+ return m.guidanceCue(model,state,previous);
+}
+test('à 100 km/h, avertir de la sortie vers 670 m, 280 m puis 110 m sans inventer la distance',()=>{
+ for(const [d,band] of [[670,null],[665,'far'],[279,'far'],[277,'near'],[112,'near'],[110,'now']])
+  assert.equal(atSpeed(d)?.band??null,band);
+ assert.equal(atSpeed(640).text,'Dans 640 mètres, prenez la sortie à droite, A 7.');
+ assert.equal(atSpeed(101).text,'Dans 100 mètres, prenez la sortie à droite.');
+});
+test('à 130 km/h, les trois annonces restent ordonnées. Le maximum est borné',()=>{
+ for(const [d,band] of [[870,null],[865,'far'],[365,'far'],[360,'near'],[145,'near'],[140,'now']])
+  assert.equal(atSpeed(d,130/3.6)?.band??null,band);
+ for(const [d,band] of [[1001,null],[1000,'far'],[401,'far'],[400,'near'],[161,'near'],[160,'now']])
+  assert.equal(atSpeed(d,45)?.band??null,band);
+});
+test('un relevé isolé, ancien, incompatible ou sans vitesse ne déplace aucun seuil',()=>{
+ for(const speed of [null,NaN,Infinity,-1,0,10,14.9,46,99]){
+  assert.equal(atSpeed(600,speed,{travel:40}),null);
+ }
+ for(const opts of [{from:null},{from:6},{age:2001},{accuracy:21},{seconds:.2},{seconds:6},
+  {travel:0},{travel:150},{travel:-56},...['waiting','uncertain','paused','stop','arrived','offroute'].map(priorStatus=>({priorStatus}))]){
+  assert.equal(atSpeed(600,28,opts),null);
+  assert.equal(atSpeed(130,28,opts).band,'far');
+  assert.equal(atSpeed(80,28,opts).band,'near');
+ }
+});
+test('aucune répétition de palier lors du freinage ou de la perte de vitesse',()=>{
+ const first=atSpeed(260);
+ for(const distance of [215,180,140,105,72]){
+  assert.equal(atSpeed(distance,10,{},first),null);
+  assert.equal(atSpeed(distance,null,{travel:10},first),null);
+ }
+ const last=atSpeed(105,28,{}, {...first,at:8000});
+ assert.equal(last.band,'now');
+ assert.equal(atSpeed(65,10,{},last),null);
+});
+test('rappels sur voie rapide espacés, sans rattraper une consigne périmée',()=>{
+ const first=atSpeed(620);
+ assert.equal(atSpeed(266,28,{}, {...first,at:7500}),null);
+ const near=atSpeed(266,28,{}, {...first,at:6900});
+ assert.equal(near.text,'Dans 270 mètres, prenez la sortie à droite.');
+ assert.equal(atSpeed(110,28,{}, {...near,at:9500}),null);
+ assert.equal(atSpeed(44,28,{}, {...near,at:6800}),null);
+ assert.equal(atSpeed(95,28,{}, {...near,at:6800}).band,'now');
+});
+test('pas de phrase déclenchée tard ni de virage déjà dépassé',()=>{
+ const {model,state}=motion(115);
+ assert.equal(m.guidanceCue(model,state,null,14001),null);
+ assert.equal(m.guidanceCue(model,state,null,14000).band,'near');
+ assert.equal(m.guidanceCue(model,{...state,progress:1003,next:{index:0,distance:0}},null),null);
+ assert.equal(m.guidanceCue(model,{...state,progress:1000,next:{index:0,distance:0}},null).text,'Prenez la sortie à droite.');
+});
+test('grande vitesse • garder les étapes, les stations et les arrivées distinctes',()=>{
+ const {model,state}=motion(640);
+ model.steps[0].type='arrive';model.ends[0].at=1000;
+ assert.equal(m.guidanceCue(model,state,null).text,'Destination dans 640 mètres.');
+ model.ends.push({at:2000,node:{}});
+ assert.equal(m.guidanceCue(model,state,null).text,'Étape dans 640 mètres.');
+ model.ends[0].node.kind='station';
+ assert.equal(m.guidanceCue(model,state,null).text,'Station-service dans 640 mètres.');
+});
+test('échantillonnage rapide • constituer une mesure stable, oublier la vitesse à la pause',()=>{
+ let s=null;
+ for(let i=0;i<=10;i++){
+  const last={at:1000+200*i,point:[5+i*6/78627,45],accuracy:4,speed:30};
+  const pace=m.guidancePace(s,last,6*i,last.at);
+  if(i>=4)assert.equal(pace.speed,30);
+  s={last,progress:6*i,pace,status:'active'};
+ }
+ const fix={...s.last,at:4200,point:[5+96/78627,45]};
+ assert.equal(m.guidancePace({...s,status:'paused'},fix,96,4200)?.speed??null,null);
+ assert.equal(m.guidancePace(s,{...fix,speed:null},96,4200),null);
+});
+test('trajectoire réelle du modèle • une reprise confirmée ne réutilise pas la vitesse précédente',()=>{
+ const point=x=>[5+x/78627,45];
+ const r=road([start,[5.01,45.005]]);
+ const model=m.guidanceModel(r,'osrm',[start,[5.01,45.005]].map(([x,y])=>({point:[y,x]})));
+ const go=(s,t,x,accuracy=5)=>m.guidanceTrack(model,s,{coords:{longitude:point(x)[0],latitude:45,speed:30,accuracy},timestamp:t},t);
+ let s=go(null,1000,0);
+ assert.equal(m.guidanceCue(model,s,null),null);
+ s=go(s,3000,60);s=go(s,4000,90);
+ assert.equal(m.guidanceCue(model,s,null).band,'far');
+ s=go(s,5000,120,99);
+ assert.equal(m.guidanceCue(model,s,null),null);
+ s=go(s,6000,150);
+ assert.equal(m.guidanceCue(model,s,null),null);
+ s=go(s,7000,180);
+ assert.equal(m.guidanceCue(model,s,null).band,'far');
+});
