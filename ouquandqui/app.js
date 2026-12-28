@@ -9578,10 +9578,17 @@ function guidanceTrack(model,state,raw,now,confirmRefuel=false){
   if(p.at<prior.progress-50)return false;
   return elapsed===null||p.at<=prior.progress+Math.max(120,elapsed*70+2*fix.accuracy);
  });
- if(!reachable.length&&nearest.at<prior.progress-60)return guidanceDeviation(prior,fix,nearest,'back');
- if(!reachable.length)return guidanceUncertain(prior,'Saut de position non confirmé : indications suspendues.');
- const best=reachable.sort((a,b)=>a.offset-b.offset)[0];
- if(reachable.some(p=>guidanceDifferentBranch(best,p)))return guidanceHoldBranch(prior,fix);
+ const best=reachable[0]; // candidates already ordered by offset
+ if(best&&reachable.some(p=>guidanceDifferentBranch(best,p)))return guidanceHoldBranch(prior,fix);
+ // Never call a turn from the high-water mark if the current projection
+ // is appreciably behind it. Ordinary GPS jitter must not start a detour.
+ const behind=prior.progress-(best||nearest).at;
+ if(behind>12){
+  const tolerance=Math.min(60,(prior.confirmedAccuracy??50)+fix.accuracy);
+  if(behind>tolerance)return guidanceDeviation(prior,fix,best||nearest,'back');
+  return guidanceUncertain(prior,'Position en retrait. Vérification GPS…');
+ }
+ if(!best)return guidanceUncertain(prior,'Saut de position non confirmé : indications suspendues.');
  const distant=prior.reacquiring&&guidanceDistantResume(prior,best.at);
  if(prior.fork?.jump&&!distant)prior.fork=null;
  if(distant&&!prior.fork)prior.fork={jump:true};
@@ -9593,7 +9600,7 @@ function guidanceTrack(model,state,raw,now,confirmRefuel=false){
  const reached=near&&fix.at-nearSince>=2000,final=prior.leg===model.ends.length-1,next=model.steps.find(s=>s.leg===prior.leg&&s.type!=='depart'&&s.at>=progress-8&&guidanceStepVisible(model,s))||model.steps.findLast(s=>s.leg===prior.leg);
  const remaining=model.meters-progress,seconds=model.steps.reduce((n,s)=>n+(s.end>progress?s.duration*Math.min(1,(s.end-progress)/Math.max(.01,s.end-s.at)):0),0);
  const pace=reached?null:guidancePace(prior,fix,progress,now);
- return {...prior,last:fix,pace,confirmedAt:fix.at,reacquiring:false,offUnstable:false,offKind:null,offReference:null,fork:null,progress,entry:null,offCount:0,offSince:null,nearSince,status:reached?(final?'arrived':'stop'):'active',message:reached?(final?'Destination atteinte à proximité du point calculé.':'Étape atteinte : reprendre le guidage après l’arrêt.'):'Position suivie sur le trajet.',next:reached?null:{text:next.text,distance:Math.max(0,next.at-progress),index:model.steps.indexOf(next)},remaining,seconds,projectedAt:best.at,snapped:best.point,ignored:false};
+ return {...prior,last:fix,pace,confirmedAt:fix.at,confirmedAccuracy:fix.accuracy,reacquiring:false,offUnstable:false,offKind:null,offReference:null,fork:null,progress,entry:null,offCount:0,offSince:null,nearSince,status:reached?(final?'arrived':'stop'):'active',message:reached?(final?'Destination atteinte à proximité du point calculé.':'Étape atteinte : reprendre le guidage après l’arrêt.'):'Position suivie sur le trajet.',next:reached?null:{text:next.text,distance:Math.max(0,next.at-progress),index:model.steps.indexOf(next)},remaining,seconds,projectedAt:best.at,snapped:best.point,ignored:false};
 }
 // A new route is usable only while the same observation sequence is current.
 // Project onto the first remaining leg, never directly onto a later stop.

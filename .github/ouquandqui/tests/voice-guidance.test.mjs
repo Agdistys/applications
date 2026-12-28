@@ -172,3 +172,40 @@ test('trajectoire réelle du modèle • une reprise confirmée ne réutilise pa
  s=go(s,7000,180);
  assert.equal(m.guidanceCue(model,s,null).band,'far');
 });
+function beforeTurn(){
+ const model=m.guidanceModel(road(),'osrm',[start,end].map(([x,y])=>({point:[y,x]})));
+ let s;
+ return (x,t,accuracy=4)=>{
+  const at=t*1000;
+  s=m.guidanceTrack(model,s,{coords:{longitude:5+x/78627,latitude:45,speed:0,accuracy},timestamp:at},at);
+  return {...s,phrase:m.guidanceCue(model,s,null)?.text};
+ };
+}
+test('retour avant le virage • la distance mémorisée ne déclenche pas une consigne prématurée',()=>{
+ const go=beforeTurn();
+ go(300,0);go(380,8);go(382,10,89);
+ const back=go(344,13);
+ assert.equal(back.status,'uncertain');assert.equal(back.next,null);assert.equal(back.phrase,undefined);
+ assert.equal(back.offCount,1);
+ const resumed=go(381,15);
+ assert.equal(resumed.status,'active');assert.equal(resumed.offCount,0);
+ assert.equal(resumed.phrase,'Tournez à gauche, rue publique B.');
+});
+test('petit flottement toléré, retour imprécis en attente sans recalcul',()=>{
+ const go=beforeTurn();go(380,0);
+ assert.equal(go(373,2).status,'active');
+ for(const t of [3,6,9,12]){
+  const uncertain=go(362,t,28);
+  assert.equal(uncertain.status,'uncertain');assert.equal(uncertain.phrase,undefined);assert.equal(uncertain.offCount,0);
+ }
+ assert.equal(go(380,14).status,'active');
+});
+test('retour court vérifié sur cinq secondes avant tout recalcul',()=>{
+ for(const delta of [18,36,55,80]){
+  const go=beforeTurn();go(380,0);
+  assert.equal(go(380-delta,1).status,'uncertain');
+  assert.equal(go(380-delta,4).status,'uncertain');
+  const final=go(380-delta,6);
+  assert.equal(final.status,'offroute');assert.equal(final.phrase,undefined);
+ }
+});

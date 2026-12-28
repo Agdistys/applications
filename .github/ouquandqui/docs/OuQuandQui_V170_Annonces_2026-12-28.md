@@ -24,6 +24,12 @@ Un ralentissement ou une vitesse manquante ne réactive pas un rappel déjà ém
 
 Une position reçue avec plus de deux secondes de décalage ne lance aucune nouvelle phrase. Une manœuvre dépassée ne déclenche plus son ancienne consigne. Lors d’une pause ou d’une perte du signal, la reprise doit établir de nouveaux repères de vitesse.
 
+## ↩️ Retrouver la bonne distance
+
+Après une interruption, le véhicule peut réapparaître en retrait du dernier point confirmé. Si ce décalage sur le tracé dépasse 12 mètres, les indications de manœuvre et les annonces sont suspendues. Une consigne de virage qui semblait imminente avant la coupure peut en effet être prématurée.
+
+Le guidage vérifie la précision annoncée des deux positions avant de compter un retour en arrière. Le décalage doit dépasser la somme des deux marges de précision, plafonnée à 60 mètres. Un retour confirmé sur trois relevés cohérents pendant au moins cinq secondes peut entraîner un recalcul. Une position isolée en retrait ne déclenche aucun recalcul.
+
 ## ⛽ Respecter les étapes
 
 Une annonce de proximité ne valide ni une arrivée en station ni le franchissement d’une portion payante. Les contrôles de position et les règles de confirmation des étapes restent distincts des annonces.

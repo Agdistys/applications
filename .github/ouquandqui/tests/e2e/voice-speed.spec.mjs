@@ -127,3 +127,22 @@ test('pause • aucune annonce en attente ni réutilisation de la vitesse au red
  await move(page,521,7);expect(await said(page)).toEqual(['Dans 580 mètres, prenez la sortie à droite, A 7.']);
  expect(await watches(page)).toBe(2);expect(h.calls).toHaveLength(h.count);expect(h.errors).toEqual([]);
 });
+test('retour court après interruption • ne pas annoncer un virage 36 mètres trop tôt',async({page},info)=>{
+ const h=await setup(page);
+ await move(page,1087,0,{speed:0});
+ await expect(remaining(page)).toHaveText('À proximité');
+ const n=(await said(page)).length;
+ await move(page,1089,2,{accuracy:85});
+ await move(page,1051,5,{speed:0});
+ expect(await said(page)).toHaveLength(n);
+ await expect(remaining(page)).toBeEmpty();
+ await expect(page.locator('#guidanceTripStats')).toBeHidden();
+ await expect(page.locator('#guidanceStatus')).toContainText('arrière');
+ await shot(page,info,'voix-retrait');
+ await move(page,1050,7,{speed:0});
+ expect(await said(page)).toHaveLength(n);
+ await move(page,1088,9,{speed:0});
+ await expect(line(page)).toContainText('Prendre la sortie à droite');
+ expect(await said(page)).toHaveLength(n+1);
+ await verify(page,h);
+});
