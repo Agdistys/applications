@@ -8512,6 +8512,22 @@ function guidanceTrack(model,state,raw,now){
  const remaining=model.meters-progress,seconds=model.steps.reduce((n,s)=>n+(s.end>progress?s.duration*Math.min(1,(s.end-progress)/Math.max(.01,s.end-s.at)):0),0);
  return {...prior,last:fix,fork:null,progress,entry:null,offCount:0,offSince:null,nearSince,status:reached?(final?'arrived':'stop'):'active',message:reached?(final?'Destination atteinte à proximité du point calculé.':'Étape atteinte : reprendre le guidage après l’arrêt.'):'Position suivie sur le trajet.',next:reached?null:{text:next.text,distance:Math.max(0,next.at-progress),index:model.steps.indexOf(next)},remaining,seconds,snapped:best.point,ignored:false};
 }
+// A new route is usable only while the same observation sequence is current.
+// Project onto the first remaining leg, never directly onto a later stop.
+function guidanceRecalculationExpired(started,now){
+ return !Number.isFinite(started)||!Number.isFinite(now)||now<started||now-started>15000;
+}
+function guidanceRecalculationState(model,job,raw,now){
+ if(guidanceRecalculationExpired(job.started,now))throw Error('Réponse trop tardive.');
+ const origin=job.origin,fix=guidanceFix(raw,now),elapsed=(fix.at-origin.at)/1000;
+ const moved=guidanceMeters(origin.point,fix.point);
+ if(elapsed<0||elapsed>15||moved>elapsed*55+origin.accuracy+fix.accuracy)throw Error('Déplacement GPS à confirmer.');
+ const state=guidanceTrack(model,null,raw,now);
+ if(state.status!=='active'||state.leg!==0||guidanceMeters(fix.point,state.snapped)>Math.min(35,Math.max(12,fix.accuracy+5))||
+    state.progress>moved*1.6+30||state.progress>elapsed*55+origin.accuracy+fix.accuracy+15)
+  throw Error('Le nouveau tracé ne correspond plus à la position.');
+ return state;
+}
 // END GUIDANCE MODEL
 
 
@@ -8808,7 +8824,7 @@ async function guidanceWake(g){
 function guidancePause(message='Guidage en pause. Reprendre à l’arrêt.'){
  // Interrupting the application suspends resources, not an already reached stage.
  const reached=guidance&&!guidance.invalid&&['stop','arrived'].includes(guidance.state?.status);
- const g=guidance;if(!g)return;g.rangeJob?.abort();g.rangeJob=null;guidanceRangeInvalidate(g,'Guidage interrompu.');g.paused=true;g.epoch++;g.controller?.abort();g.controller=null;g.loading=false;guidanceReleaseWatch(g);
+ const g=guidance;if(!g)return;g.rangeJob?.abort();g.rangeJob=null;guidanceRangeInvalidate(g,'Guidage interrompu.');g.paused=true;g.epoch++;g.controller?.abort();g.controller=null;g.recalculation=null;g.lastRaw=null;g.loading=false;guidanceReleaseWatch(g);
  g.state={...(g.state||{}),status:reached?g.state.status:'paused',next:null,remaining:null,message:reached?g.state.message:message};guidanceRender(g);
 }
 function guidanceMapDraw(g,fit=false){
@@ -8838,12 +8854,12 @@ function guidanceRender(g){
  $('guidanceStart').disabled=g.loading||g.invalid;$('guidanceStart').hidden=!g.paused||['arrived','stop'].includes(s?.status);
  $('guidanceStart').textContent=g.model?'▶ Reprendre':'▶ Démarrer';
  $('guidancePause').hidden=g.paused;$('guidanceContinue').hidden=s?.status!=='stop';$('guidanceContinue').disabled=g.loading||g.invalid;
- $('guidanceRecalculate').hidden=g.paused||!s||!(g.recalculateFailed||['offroute','recalculation-error'].includes(s.status));$('guidanceRecalculate').disabled=g.loading;
+ $('guidanceRecalculate').hidden=g.paused||!g.lastRaw||!s||!(g.recalculateFailed||['offroute','recalculation-error'].includes(s.status));$('guidanceRecalculate').disabled=g.loading;
  $('guidanceFollow').hidden=!g.model||g.follow;$('guidanceFollow').setAttribute('aria-pressed',String(g.follow));
  const next=!g.paused&&!g.loading&&s?.status==='active'?s.next:null;
  $('guidanceDistance').textContent=next?(next.distance<20?'À proximité':next.distance<1000?'Dans '+Math.round(next.distance/10)*10+' m':'Dans '+fmt(next.distance/1000,1)+' km'):'';
- $('guidanceInstruction').textContent=next?next.text:g.loading?'Préparation des indications…':s?.status==='arrived'?'Arrivée':s?.status==='stop'?'Arrêt à l’étape':g.paused?(g.model?'Guidage en pause':'Prêt à partir'):s?.fork&&s.status==='uncertain'?'Position à confirmer':'Recherche GPS…';
- const message=g.loading?'Recherche des instructions du trajet…':s?.message||'Le GPS n’est pas activé.';if($('guidanceStatus').textContent!==message)$('guidanceStatus').textContent=message;
+ $('guidanceInstruction').textContent=next?next.text:g.recalculation?'Recalcul en cours…':g.loading?'Préparation des indications…':s?.status==='arrived'?'Arrivée':s?.status==='stop'?'Arrêt à l’étape':g.paused?(g.model?'Guidage en pause':'Prêt à partir'):s?.status==='recalculation-error'?'Trajet à recalculer':s?.fork&&s.status==='uncertain'?'Position à confirmer':'Recherche GPS…';
+ const message=g.recalculation?'Suivi GPS maintenu pendant le calcul.':g.loading?'Recherche des instructions du trajet…':s?.message||'Le GPS n’est pas activé.';if($('guidanceStatus').textContent!==message)$('guidanceStatus').textContent=message;
  // Show a directional symbol only for a currently qualified instruction.
  const step=next?g.model.steps[next.index]:null;
  $('guidanceArrow').textContent=step?guidanceSymbol(step):g.loading?'…':s?.status==='arrived'?'⚑':s?.status==='stop'?'⏸':g.paused&&g.model?'⏸':'⌖';
@@ -8857,17 +8873,36 @@ function guidanceRender(g){
  if(next){const threshold=next.distance<=25?'now':next.distance<=120?'near':next.distance<=500?'far':null;if(threshold)guidanceSay(g,(next.distance<20?'À proximité':next.distance<1000?'Dans '+Math.round(next.distance/10)*10+' mètres':'Dans '+fmt(next.distance/1000,1)+' kilomètres')+', '+next.text,next.index+':'+threshold);}
  else{g.spoken=null;guidanceSilence(g);}guidanceMapDraw(g);
 }
+function guidanceCancelRecalculation(g){
+ if(!g.recalculation)return;
+ g.epoch++;g.recalculation=null;g.loading=false;
+ g.controller?.abort();g.controller=null;
+}
+function guidanceRecalculationError(g,message){
+ g.recalculateFailed=true;
+ g.state={...guidanceUncertain(g.state,'Recalcul impossible. '+message+' Réessayer à l’arrêt.'),status:'recalculation-error'};
+}
+function guidanceLostFix(g){
+ g.lastRaw=null;
+ if(g.recalculation){guidanceCancelRecalculation(g);g.recalculateFailed=true;}
+}
 function guidanceWatch(g){
  if(!guidanceCurrent(g)||!g.model||document.hidden||['stop','arrived'].includes(g.state?.status))return;if(!navigator.geolocation){guidancePause('Géolocalisation indisponible sur cet appareil.');return}
  g.paused=false;g.state={leg:0,progress:0,...g.state,fork:g.state?.fork?{observedAt:g.state.fork.observedAt,candidate:null}:null,status:'waiting',last:null,next:null,nearSince:null,offSince:null,offCount:0,message:'Recherche de la position GPS…'};const epoch=++g.watchEpoch;
  try{const watch=navigator.geolocation.watchPosition(raw=>{
   if(!guidanceCurrent(g)||g.paused||g.watchEpoch!==epoch)return;
   const s=guidanceTrack(g.model,g.state,raw,Date.now());if(s.ignored)return;g.lastRaw=raw;g.range=guidanceRangeAdvance(g.range,s,g.rangeRevision||0,Date.now());g.state=s;
-  try{selectedTollObserve(g,s)}catch(e){g.state={...s,status:'uncertain',next:null,message:e.message};guidanceRender(g);return}
-  if(s.status==='arrived'||s.status==='stop'){g.paused=true;g.epoch++;g.controller?.abort();g.controller=null;g.loading=false;guidanceReleaseWatch(g);}
+  try{selectedTollObserve(g,s)}catch(e){guidanceLostFix(g);g.state=guidanceUncertain(s,e.message);guidanceRender(g);return}
+  if(s.status==='arrived'||s.status==='stop'){
+   guidanceCancelRecalculation(g);g.recalculateFailed=false;g.paused=true;guidanceReleaseWatch(g);
+  }else if(s.status==='active'){
+   // An automatic detour no longer applies once the original route is regained.
+   if(g.recalculation?.offRoute)guidanceCancelRecalculation(g);
+   g.recalculateFailed=false;
+  }else if(s.status==='uncertain'&&!s.offCount)guidanceLostFix(g);
   guidanceRender(g);
   if(s.status==='offroute'&&g.auto&&!g.recalculateFailed&&!g.loading&&performance.now()-g.lastRecalculate>=30000)guidanceRecalculate();
- },e=>{if(!guidanceCurrent(g)||g.paused||g.watchEpoch!==epoch)return;if(e.code===1){guidancePause('Accès GPS refusé. Autoriser la position dans le navigateur puis reprendre.');return}guidanceRangeInvalidate(g,'Position GPS indisponible.');g.state=guidanceUncertain(g.state,e.code===3?'Position GPS non reçue à temps : indications suspendues.':'Position GPS indisponible : indications suspendues.');guidanceRender(g);},{enableHighAccuracy:true,maximumAge:0,timeout:10000});if(g.paused||g.watchEpoch!==epoch||!guidanceCurrent(g)){navigator.geolocation.clearWatch(watch);return}g.watch=watch;guidanceWake(g);guidanceRender(g);
+ },e=>{if(!guidanceCurrent(g)||g.paused||g.watchEpoch!==epoch)return;if(e.code===1){guidancePause('Accès GPS refusé. Autoriser la position dans le navigateur puis reprendre.');return}guidanceLostFix(g);guidanceRangeInvalidate(g,'Position GPS indisponible.');g.state=guidanceUncertain(g.state,e.code===3?'Position GPS non reçue à temps : indications suspendues.':'Position GPS indisponible : indications suspendues.');guidanceRender(g);},{enableHighAccuracy:true,maximumAge:0,timeout:10000});if(g.paused||g.watchEpoch!==epoch||!guidanceCurrent(g)){navigator.geolocation.clearWatch(watch);return}g.watch=watch;guidanceWake(g);guidanceRender(g);
  }catch{guidancePause('Le navigateur n’a pas pu démarrer le suivi GPS.');}
 }
 async function guidanceStart(){
@@ -8879,12 +8914,27 @@ async function guidanceStart(){
 }
 async function guidanceRecalculate(){
  const g=guidance;if(!g||g.loading||g.paused||!guidanceCurrent(g))return;
- let fix;try{fix=guidanceFix(g.lastRaw,Date.now())}catch(e){g.state={...g.state,status:'recalculation-error',next:null,message:e.message};guidanceRender(g);return}
- const nodes=[{kind:'start',name:'Position actuelle',point:[fix.point[1],fix.point[0]]},...g.nodes.slice((g.state.leg||0)+1)],controller=new AbortController(),epoch=++g.epoch;
- g.controller=controller;g.loading=true;g.lastRecalculate=performance.now();g.recalculateFailed=false;guidanceRender(g);
- try{const data=await guidanceFetch(g,nodes,null,controller.signal,fix);if(!guidanceCurrent(g)||g.epoch!==epoch)return;selectedTollAdoptGuidance(g,data,guidanceFix(g.lastRaw,Date.now()));guidanceRangeInvalidate(g,'Tracé recalculé ; distance hors suivi inconnue.');g.rangeRevision=(g.rangeRevision||0)+1;Object.assign(g,data,{nodes,state:null,spoken:null});guidanceStepsRender(g);$('guidanceSummary').textContent=g.owner.label+' · guidage recalculé depuis la dernière position. Préparation et budgets initiaux conservés, non actualisés.';guidanceMapDraw(g,true);}
- catch(e){if(guidance===g&&g.epoch===epoch){g.recalculateFailed=true;g.state={...g.state,status:'recalculation-error',next:null,remaining:null,message:'Recalcul impossible. '+e.message+' Réessayer volontairement à l’arrêt.'};}}
- finally{if(guidance===g&&g.epoch===epoch){g.loading=false;g.controller=null;guidanceRender(g);}}
+ const started=Date.now();
+ let origin;try{origin=guidanceFix(g.lastRaw,started)}catch(e){guidanceLostFix(g);guidanceRecalculationError(g,e.message);guidanceRender(g);return}
+ const leg=g.state.leg||0,job={started,origin,offRoute:g.state.status!=='active'};
+ const nodes=[{kind:'start',name:'Position actuelle',point:[origin.point[1],origin.point[0]]},...g.nodes.slice(leg+1)];
+ const controller=new AbortController(),epoch=++g.epoch;
+ const ownsJob=()=>guidance===g&&g.epoch===epoch&&g.recalculation===job;
+ g.recalculation=job;g.controller=controller;g.loading=true;g.lastRecalculate=performance.now();g.recalculateFailed=false;guidanceRender(g);
+ try{
+  const data=await guidanceFetch(g,nodes,null,controller.signal,origin);
+  if(!ownsJob()||!guidanceCurrent(g))return;
+  if(g.state.leg!==leg)throw Error('Étape modifiée.');
+  const state=guidanceRecalculationState(data.model,job,g.lastRaw,Date.now());
+  selectedTollAdoptGuidance(g,data,state.last);
+  guidanceRangeInvalidate(g,'Tracé recalculé ; distance hors suivi inconnue.');g.rangeRevision=(g.rangeRevision||0)+1;
+  // A selected paid section needs a new observation bound to its new revision.
+  if(g.owner.toll)Object.assign(state,{status:'waiting',next:null,message:'Confirmation GPS de la portion en cours…'});
+  Object.assign(g,data,{nodes,state,spoken:null});guidanceStepsRender(g);
+  $('guidanceSummary').textContent=g.owner.label+' · guidage recalculé depuis la dernière position. Préparation et budgets initiaux conservés, non actualisés.';
+  guidanceMapDraw(g,true);
+ }catch(e){if(ownsJob())guidanceRecalculationError(g,e.message);}
+ finally{if(ownsJob()){g.recalculation=null;g.loading=false;g.controller=null;guidanceRender(g);}}
 }
 function guidanceClose(){
  for(const id of ['guidanceDestinationDialog','roadInfoDialog'])if($(id).open)$(id).close();
@@ -8903,7 +8953,11 @@ function guidanceOpen(){
   if(g.fuel&&g.fuel.origin&&(Date.now()<g.fuel.origin.at||Date.now()-g.fuel.origin.at>300000)&&!g.fuel.expiryShown){g.fuel.expiryShown=true;g.fuel.controller?.abort();g.fuel.busy=false;guidanceFuelRender(g,g.fuel);}
 if(!guidanceCurrent(g)&&!g.invalid){g.invalid=true;guidancePause('Trajet ou paramètres modifiés. Fermer puis préparer à nouveau le guidage.');return}
   const observedAt=guidanceObservedAt(g.state);
-  if(!g.paused&&Number.isFinite(observedAt)&&Date.now()-observedAt>15000){g.state=guidanceUncertain(g.state,'Position GPS trop ancienne : indications suspendues.');guidanceRender(g);}
+  if(!g.paused&&Number.isFinite(observedAt)&&Date.now()-observedAt>15000){
+   guidanceLostFix(g);g.state=guidanceUncertain(g.state,'Position GPS trop ancienne : indications suspendues.');guidanceRender(g);
+  }else if(g.recalculation&&guidanceRecalculationExpired(g.recalculation.started,Date.now())){
+   guidanceCancelRecalculation(g);guidanceRecalculationError(g,'Réponse trop tardive.');guidanceRender(g);
+  }
  },1000);
 }
 function bindGuidance(){
