@@ -562,3 +562,4 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #departureNow{min-height:44px;white-space:normal;overflow-wrap:anywhere}
 #previewClock{display:block;font-weight:650;line-height:1.35;margin-bottom:4px}
 #previewClock:empty{display:none}
+#stationPreviewOpening[data-state="blocked"]{border-left:4px solid var(--red);font-weight:650}

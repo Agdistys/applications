@@ -27,3 +27,23 @@ La préparation tient compte du détour et de la durée du plein renseignée. Si
 L’aperçu affiche l’arrivée estimée en partant maintenant, hors pauses. Si un départ ultérieur est prévu, son horaire reste indiqué séparément. Le démarrage du suivi demande toujours une action volontaire. Le guidage estime ensuite l’arrivée à partir de la progression observée.
 
 Les contrôles utilisent une horloge et des positions simulées en navigateur. La précision sur téléphone Android, le fonctionnement en arrière-plan et l’écran verrouillé restent à vérifier séparément.
+
+## 🛣️ Contrôler le trajet avec arrêt
+
+La première comparaison peut estimer vingt minutes de route jusqu’à une station. Le calcul du trajet complet peut ensuite indiquer trente-cinq minutes. L’aperçu de l’arrêt vérifie l’accès avec le trajet proposé avant la confirmation.
+
+## 🕛 Respecter l’heure de fermeture
+
+Pour un départ à 11 h 30 et une fermeture à midi, vingt minutes de route donnent une arrivée à 11 h 50. Avec trente-cinq minutes, l’arrivée passe à 12 h 05. Si le filtre « Horaires déclarés compatibles uniquement » est actif, la confirmation est alors indisponible. Arriver à l’heure exacte de la fermeture ne suffit pas.
+
+## ❔ Distinguer une information manquante
+
+Si la durée d’accès manque dans le trajet proposé, l’aperçu signale que l’arrivée à la station est inconnue. La durée de la première comparaison ne remplace pas celle du détour final. Le filtre strict exige une compatibilité établie. Avec « Toutes les informations », la décision reste possible sous réserve des autres conditions de l’arrêt.
+
+## 🔄 Revenir après une attente
+
+Le contrôle se répète au moment de confirmer. Lorsque le départ est périmé, « Conserver le trajet actuel » permet de revenir à la préparation. « Partir maintenant » actualise les horaires et réévalue les stations sans nouvelle recherche. Le départ planifié pour plus tard reste fixe.
+
+## 📱 Portée du contrôle
+
+Les essais simulent les horaires habituels, un détour modifié et une attente dans l’aperçu. La liste peut encore présenter les estimations de la première comparaison. Le contrôle final concerne la nouvelle proposition d’arrêt. La disponibilité réelle sur place et la réception du GPS sur téléphone restent à vérifier.

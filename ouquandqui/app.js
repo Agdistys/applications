@@ -6832,8 +6832,22 @@ function stationPreviewConsent(op){
  if(Boolean(far)!==op.outOfRange){$('stationPreviewAcceptRange').checked=false;op.outOfRange=Boolean(far)}
  $('stationPreviewOldPrice').hidden=!old;$('stationPreviewFar').hidden=!far;
  $('stationPreviewPrice').textContent=stationPriceText(op.station)+(old?' · Prix exclu du budget et des recommandations.':' · Ce prix ne remplace pas le prix de référence du budget sans action explicite.');
- $('stationPreviewConfirm').disabled=!op.via||old&&!$('stationPreviewAcceptPrice').checked||far&&!$('stationPreviewAcceptRange').checked;
- return !old||$('stationPreviewAcceptPrice').checked ? !far||$('stationPreviewAcceptRange').checked : false;
+ // A short access time from the search matrix is not evidence about the final route.
+ const clock=currentDeparture(),strict=$('stationOpeningFilter').value==='compatible';
+ const seconds=op.access?.source==='route'?op.access.seconds:null;
+ const at=instant=>arrivalOpening({...op.station,accessSeconds:seconds},instant);
+ const planned=at(clock.instant),current=clock.automatic?at(Date.now()):planned;
+ const matches=planned.state==='compatible'&&current.state==='compatible'&&!clock.stale;
+ const opening=current.state==='compatible'&&planned.state!=='compatible'?planned:current;
+ const detail=opening.arrival===null?'Arrivée à la station inconnue.':('Station · '+arrivalLabel(opening.arrival)+' (Paris).');
+ const message=(clock.stale?'Départ à actualiser. ':'')+detail+' '+opening.reason+
+  (strict&&!matches?' Arrêt non confirmé. '+(clock.stale?'Revenir au trajet pour actualiser le départ.':'Le trajet proposé ne satisfait pas le filtre horaire.'):'');
+ const notice=$('stationPreviewOpening');
+ if(notice.textContent!==message)notice.textContent=message;
+ notice.dataset.state=strict&&!matches?'blocked':opening.state;
+ const allowed=!!op.via&&(!strict||matches)&&(!old||$('stationPreviewAcceptPrice').checked)&&(!far||$('stationPreviewAcceptRange').checked);
+ $('stationPreviewConfirm').disabled=!allowed;
+ return allowed;
 }
 function drawStationPreview(){
  const op=stationPreview;if(!op?.via)return;
@@ -10315,6 +10329,7 @@ function updateMapTimeBand(){
  }
  $('mapArrival').textContent=text;$('mapTimeInfo').textContent=info;
  if($('guidanceDialog').open&&guidance&&!guidance.model&&!guidance.invalid)updatePreviewClock(guidance.owner,now);
+ if(stationPreview?.via&&!stationPreview.running&&$('stationPreviewDialog').open)stationPreviewConsent(stationPreview);
 }
 function updatePreviewClock(owner,now){
  const departure=currentDeparture(now);
