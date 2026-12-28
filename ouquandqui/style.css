@@ -465,3 +465,7 @@ button.primary,button.primary:disabled,button.primary span,button.primary strong
 #guidanceMapMessage{flex:1 1 7rem;overflow-wrap:anywhere;font-weight:650;color:var(--amber,#ffd06a)}
 #guidanceMapNotice button{min-height:44px;padding:6px 10px;margin:0;font:inherit;font-weight:600}
 #guidanceMap[data-base=missing]{background:#122337}
+
+@media(max-width:420px){
+ .guidance-primary:has(#guidanceRecalculate:not([hidden])){grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,1fr))}
+}

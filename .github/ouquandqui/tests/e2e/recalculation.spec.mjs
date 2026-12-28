@@ -20,6 +20,7 @@ async function pending(page,{ign=false,station=null}={}){
  await expect.poll(()=>!!done).toBe(true);
  expect(h.calls).toHaveLength(initial+1);
  await expect(page.locator('#guidanceInstruction')).toHaveText('Recalcul en cours…');
+ await expect(page.locator('#guidanceRecalculate')).toBeHidden();
  await expect(page.locator('#guidanceTripStats')).toBeHidden();
  return {...h,initial,finish:async(status=200)=>{
   release(status);await done;
@@ -65,6 +66,14 @@ test('position hors du nouveau tracé, aucune instruction et reprise volontaire'
  await expect(page.locator('#guidanceSummary')).not.toContainText('recalculé');
  await expect(page.locator('#guidanceTripStats')).toBeHidden();
  await expect(page.locator('#guidanceRecalculate')).toBeEnabled();
+ // The action becomes available after failure and its word fits on one line.
+ await expect(page.locator('#guidanceRecalculate')).toBeVisible();
+ const lines=await page.locator('#guidanceRecalculate').evaluate(button=>{
+  const label=button.firstChild,text=label.textContent,from=text.indexOf('Recalculer');
+  const range=new Range();range.setStart(label,from);range.setEnd(label,from+'Recalculer'.length);
+  return range.getClientRects().length;
+ });
+ expect(lines).toBe(1);
  expect(await page.evaluate(()=>gpsTest.spoken.length)).toBe(count);
  await checkOverflow(page);await checkAccessibility(page,info,'recalcul-ecarte');
  await expect(page.locator('#guidanceInstruction')).toHaveText('Trajet à recalculer');
