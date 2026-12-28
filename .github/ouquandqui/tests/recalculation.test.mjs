@@ -49,3 +49,26 @@ test('impossible de se projeter après une station qui reste à desservir',()=>{
  assert.equal(apply(50,0,4000,{model:via}).leg,0);
  assert.throws(()=>apply(165,80,6000,{model:via}),/tracé/);
 });
+
+const detachedNetwork={state:{status:'offroute'},model:{},auto:true,paused:false,loading:false,recalculateFailed:false,lastRecalculate:1000};
+test('réseau • aucune relance sans connexion, ni avec une position antérieure',()=>{
+ for(const patch of [{offline:true},{reconnectedAt:0},{reconnectedAt:started},{paused:true},{auto:false},{loading:true},{recalculateFailed:true}]){
+  assert.equal(engine.guidanceAutoRouteDue({...detachedNetwork,...patch},32000),false);
+ }
+});
+test('réseau • trente secondes après le dernier départ, sous réserve d’un écart confirmé',()=>{
+ assert.equal(engine.guidanceAutoRouteDue(detachedNetwork,30999),false);
+ assert.equal(engine.guidanceAutoRouteDue(detachedNetwork,31000),true);
+ for(const status of ['waiting','uncertain','active','stop','arrived','recalculation-error'])
+  assert.equal(engine.guidanceAutoRouteDue({...detachedNetwork,state:{status}},31000),false);
+});
+test('réseau • le retour du signal ne vaut pas confirmation de la position',()=>{
+ const state=engine.guidanceNetworkState({...detachedNetwork,reconnectedAt:started});
+ assert.equal(state.ready,false);assert.equal(state.away,true);assert.match(state.text,/GPS/);
+ assert.equal(engine.guidanceNetworkState({...detachedNetwork,reconnectedAt:null}).text,'');
+});
+test('réseau • démarrage, pause, chargement et sortie de route restent distincts',()=>{
+ const offline=patch=>engine.guidanceNetworkState({...detachedNetwork,offline:true,...patch}).text;
+ assert.match(offline({model:null}),/démarrer/);assert.match(offline({paused:true}),/conservé/);
+ assert.match(offline({state:{status:'active'}}),/chargé/);assert.match(offline({}),/recalcul suspendu/);
+});

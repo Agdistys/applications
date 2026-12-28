@@ -23,7 +23,9 @@ export default defineConfig({
     timezoneId: 'Europe/Paris',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
-    video: 'retain-on-failure'
+    // Avoid encoding 1,200 videos on the shared runner. Keep the trace
+    // and screenshot for every failure. Local runs still retain video.
+    video: process.env.CI && process.env.OQQ_VIDEO !== '1' ? 'off' : 'retain-on-failure'
   },
   webServer: {
     command: 'python3 tests/serve.py',
