@@ -510,3 +510,22 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #fuelReviewStatus{padding:10px 12px;border-left:3px solid var(--gold);line-height:1.45;overflow-wrap:anywhere;background:var(--panel);color:var(--text);scroll-margin-block:5rem}
 #fuelReviewStatus:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 #guidanceFuelChoice>button{width:100%;margin-top:10px;overflow-wrap:anywhere;white-space:normal}
+
+/* Station consultée pendant une pause */
+.fuel-book-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-block:12px}
+.fuel-book-actions button,#fuelBookForm button{min-height:44px;min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+#fuelFavorite span{font-size:1.18em;color:var(--gold)}
+#fuelFavorite[aria-pressed=true]{border-color:var(--gold);color:var(--gold);background:var(--panel)}
+#fuelBookSummary,#fuelBookMessage,#fuelBookError{margin:8px 0;overflow-wrap:anywhere}
+#fuelBookSummary{color:var(--green)}
+#fuelBookMessage:empty,#fuelBookSummary:empty,#fuelBookError:empty{display:none}
+#fuelBookDialog{width:min(440px,calc(100% - 24px));max-width:calc(100% - 24px);overflow-wrap:anywhere}
+#fuelBookDialog .dialog-heading{z-index:1}
+#fuelBookDialog .icon-btn{min-width:44px;min-height:44px;flex-shrink:0}
+#fuelBookTitle{font-size:1.26rem;margin:0}
+#fuelBookForm{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+#fuelBookForm label{display:grid;gap:5px}
+#fuelBookForm input,#fuelBookForm select{width:100%;min-width:0;min-height:44px;font-size:1rem}
+#fuelBookError{color:var(--red);scroll-margin-top:6rem}
+#fuelBookForm .note{margin:0}
+#fuelBookForm .primary{background:var(--gold);color:#09090e}

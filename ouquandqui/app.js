@@ -9546,6 +9546,7 @@ function guidanceFuelOpen(){
  guidanceRangeFuelSuggestion(g);$('guidanceFuelOrigin').textContent='Guidage en pause. Recherche volontaire depuis une nouvelle position GPS, à l’arrêt. '+nodes.length+' étape(s) restante(s) conservée(s).';$('guidanceFuelStatus').textContent='Choisir les critères puis lancer la recherche.';$('guidanceFuelDialog').showModal();guidanceFuelFieldsChanged();guidanceFuelRender(g,f);$('guidanceFuelTitle').focus();
 }
 function guidanceFuelClose(restore=true){
+ guidanceBookClose(false);
  const g=guidance,f=g?.fuel;if(!f)return;f.invalid=true;f.controller?.abort();disposeGuidanceFuelMap(f);g.fuel=null;if($('guidanceFuelDialog').open)$('guidanceFuelDialog').close();$('guidanceFuelCards').replaceChildren();$('guidanceFuelChoiceBody').replaceChildren();if(restore&&$('guidanceDialog').open)$('guidanceFuelOpen').focus();
 }
 function fuelMapGroups(f){
@@ -9763,7 +9764,179 @@ function guidanceFuelSelect(id,fromMap=false){
  $('guidanceFuelRangeConsent').checked=false;guidanceFuelRender(g,f);
  $('guidanceFuelChoiceTitle').focus();$('guidanceFuelChoice').scrollIntoView({block:'start'});
 }
+// BEGIN GUIDANCE BOOK MODEL
+function guidanceStationIdentity(s){
+ const id=typeof s?.id==='string'?s.id.trim():'';
+ if(!id||id!==s.id||id==='undefined'||id==='null'||id.length>80||!Number.isFinite(s.lat)||!Number.isFinite(s.lon)||
+    Math.abs(s.lat)>90||Math.abs(s.lon)>180)throw Error('Station non identifiable. Aucun enregistrement.');
+ return {id,address:String(s.address||'').trim(),city:String(s.city||'').trim(),lat:s.lat,lon:s.lon};
+}
+function guidanceStationFavorite(book,s){
+ const station=guidanceStationIdentity(s),next=structuredClone(book);
+ const saved=next.stations.some(item=>item.id===station.id);
+ if(saved)next.stations=next.stations.filter(item=>item.id!==station.id);
+ else{
+  if(next.stations.length>=100)throw Error('100 stations favorites déjà enregistrées. Libérer une place dans le profil.');
+  next.stations.push(station);
+ }
+ return {next,added:!saved};
+}
+function guidanceStationEntry(book,s,input,stamp,uuid){
+ const station=guidanceStationIdentity(s),next=structuredClone(book);
+ const matches=next.addresses.filter(a=>a.stationId===station.id);
+ if(matches.length>1)throw Error('Plusieurs adresses liées à cette station. Les gérer dans le profil.');
+ const prior=matches[0];
+ if((prior?.id||null)!==input.editId)throw Error('Adresse modifiée. Rouvrir le carnet.');
+ if(!prior&&next.addresses.length>=50)throw Error('50 adresses déjà enregistrées. Libérer une place dans le profil.');
+ const name=input.name.trim();
+ if(!name||name.length>80)throw Error('Choisir un nom de 1 à 80 caractères.');
+ let folderId=input.folderId;
+ if(input.create){
+  const folder=input.folder.trim();
+  if(!folder||folder.length>60)throw Error('Choisir un nom de dossier de 1 à 60 caractères.');
+  if(next.folders.some(f=>addressKey(f.name)===addressKey(folder)))throw Error('Ce dossier existe déjà. Le sélectionner dans la liste.');
+  if(next.folders.length>=20)throw Error('20 dossiers déjà créés. Choisir un dossier existant.');
+  folderId=uuid();
+  next.folders.push({id:folderId,name:folder});
+ }else if(folderId&&!next.folders.some(f=>f.id===folderId))throw Error('Dossier introuvable. Rouvrir le carnet.');
+ let entry=prior;
+ if(!entry){
+  const value=station.address;
+  if(!value||value.length>250||temporaryAddress(value))throw Error('Adresse fixe absente ou trop longue. La station peut être ajoutée aux favoris.');
+  entry={id:uuid(),value,stationId:station.id,place:{lat:station.lat,lon:station.lon,label:value,source:'dgccrf',resolvedAt:stamp}};
+ }
+ entry.name=name;
+ if(folderId)entry.folderId=folderId;else delete entry.folderId;
+ const duplicates=duplicateAddresses(entry,next.addresses);
+ if(duplicates.length)throw Error('Adresse ou nom déjà enregistré dans le carnet (« '+duplicates[0].name+' »). Aucun remplacement.');
+ if(!prior)next.addresses.push(entry);
+ return next;
+}
+function guidanceLocalPlaces(book){
+ const linked=new Set(),places=[];
+ for(const a of book.addresses){
+  const folder=book.folders.find(f=>f.id===a.folderId)?.name||'';
+  if(a.stationId&&a.place?.source==='dgccrf')linked.add(a.stationId);
+  places.push({...a,folder,stationLabel:a.stationId?'Station':''});
+ }
+ for(const s of book.stations){
+  if(linked.has(s.id))continue;
+  const title=s.city?'Station · '+s.city:'Station favorite';
+  places.push({name:title,value:s.address||title,stationLabel:'Station',localStation:s});
+ }
+ return places;
+}
+function guidanceLocalChoice(item,stamp){
+ const s=item.localStation;
+ if(!s)return item;
+ return {name:item.name,value:item.value,place:{lat:s.lat,lon:s.lon,label:item.value,source:'dgccrf',resolvedAt:stamp}};
+}
+// END GUIDANCE BOOK MODEL
+
+function guidanceStationSelected(){
+ const g=guidance,f=g?.fuel;
+ return f&&g.paused&&!f.busy&&f.selected&&guidanceFuelCurrent(g,f)&&f.key===guidanceFuelOptionsKey()?f.selected:null;
+}
+function guidanceBookClose(restore=true){
+ const dialog=$('fuelBookDialog');
+ if(!dialog.open)return;
+ dialog.close();
+ $('fuelBookForm').reset();
+ $('fuelBookFolders').replaceChildren();
+ $('fuelBookAddress').textContent='';
+ $('fuelBookError').textContent='';
+ if(guidance?.fuel)guidance.fuel.bookDraft=null;
+ if(restore&&guidanceStationSelected())$('fuelBookOpen').focus();
+}
+function guidanceBookRender(f){
+ const station=f.selected,star=$('fuelFavorite'),book=$('fuelBookOpen');
+ if(f.bookDraft&&(station!==f.bookDraft.station||f.busy))guidanceBookClose(false);
+ if(f.bookStation!==station){
+  f.bookStation=station;
+  $('fuelBookMessage').textContent='';
+ }
+ if(!station)return;
+ const favorite=profile.stations.some(item=>item.id===station.id);
+ const address=profile.addresses.find(a=>a.stationId===station.id);
+ const folder=profile.folders.find(row=>row.id===address?.folderId);
+ star.disabled=book.disabled=f.busy;
+ star.setAttribute('aria-pressed',String(favorite));
+ star.querySelector('span').textContent=favorite?'★':'☆';
+ star.title=favorite?'Retirer cette station des favoris':'Ajouter cette station aux favoris';
+ book.title=address?'Modifier le nom ou le dossier':'Enregistrer dans le carnet d’adresses';
+ $('fuelBookSummary').textContent=address?address.name+' · '+(folder?.name||'Sans dossier'):'';
+}
+function guidanceBookMessage(message){
+ $('fuelBookMessage').textContent=message;
+}
+function guidanceBookFolderMode(create){
+ $('fuelBookListLabel').hidden=create;
+ $('fuelBookFolders').disabled=create;
+ $('fuelBookFolderLabel').hidden=!create;
+ $('fuelBookFolderName').disabled=!create;
+ $('fuelBookNewFolder').textContent=create?'Choisir dans la liste':'+ Nouveau dossier';
+ $('fuelBookNewFolder').setAttribute('aria-expanded',String(create));
+}
+function guidanceBookOpen(){
+ const station=guidanceStationSelected();
+ if(!station||$('fuelBookDialog').open)return;
+ const addresses=profile.addresses.filter(a=>a.stationId===station.id);
+ if(addresses.length>1){guidanceBookMessage('Plusieurs adresses liées à cette station. Les gérer dans le profil.');return}
+ const prior=addresses[0];
+ guidance.fuel.bookDraft={station,editId:prior?.id||null};
+ $('fuelBookForm').reset();
+ $('fuelBookAddress').textContent=prior?.value||station.address||'Adresse non renseignée';
+ $('fuelBookName').value=prior?.name||('Station · '+(station.address||station.city||station.id)).slice(0,80);
+ $('fuelBookFolders').replaceChildren(new Option('Sans dossier',''),...profile.folders.map(f=>new Option(f.name,f.id)));
+ $('fuelBookFolders').value=prior?.folderId||'';
+ guidanceBookFolderMode(false);
+ $('fuelBookSave').textContent=prior?'Mettre à jour l’adresse':'Enregistrer l’adresse';
+ $('fuelBookError').textContent='';
+ $('fuelBookDialog').showModal();
+ $('fuelBookTitle').focus();
+}
+function bindGuidanceBook(){
+ $('fuelFavorite').addEventListener('click',()=>{
+  const station=guidanceStationSelected();
+  if(!station||$('fuelBookDialog').open)return;
+  try{
+   const {next,added}=guidanceStationFavorite(profile,station);
+   if(!saveProfile(next)){guidanceBookMessage($('stationMessage').textContent);return}
+   guidanceBookRender(guidance.fuel);
+   guidanceBookMessage(added?'Station ajoutée aux favoris de ce navigateur.':'Station retirée des favoris.');
+  }catch(e){guidanceBookMessage(e.message)}
+ });
+ $('fuelBookOpen').addEventListener('click',guidanceBookOpen);
+ $('fuelBookCancel').addEventListener('click',()=>guidanceBookClose());
+ $('fuelBookDialog').addEventListener('cancel',e=>{e.preventDefault();guidanceBookClose()});
+ $('fuelBookNewFolder').addEventListener('click',()=>{
+  const create=$('fuelBookFolderName').disabled;
+  guidanceBookFolderMode(create);
+  $('fuelBookError').textContent='';
+  $(create?'fuelBookFolderName':'fuelBookFolders').focus();
+ });
+ $('fuelBookForm').addEventListener('submit',e=>{
+  e.preventDefault();
+  const station=guidanceStationSelected(),draft=guidance?.fuel?.bookDraft;
+  if(!$('fuelBookDialog').open||!draft||!station||station!==draft.station){guidanceBookClose(false);return}
+  try{
+   const next=guidanceStationEntry(profile,station,{
+    editId:draft.editId,name:$('fuelBookName').value,folderId:$('fuelBookFolders').value,
+    create:!$('fuelBookFolderName').disabled,folder:$('fuelBookFolderName').value
+   },new Date().toISOString(),()=>crypto.randomUUID());
+   if(!saveProfile(next))throw Error($('stationMessage').textContent);
+   guidanceBookClose();
+   guidanceFuelRender(guidance,guidance.fuel);
+   guidanceBookMessage(draft.editId?'Adresse mise à jour.':'Adresse enregistrée dans ce navigateur.');
+  }catch(err){
+   $('fuelBookError').textContent=err.message;
+   $('fuelBookError').focus();
+  }
+ });
+}
+
 function guidanceReviewRender(f,filtered){
+ guidanceBookRender(f);
  const apply=$('guidanceFuelApply'),notice=$('fuelReviewStatus'),refresh=$('fuelReviewRefresh'),cancel=$('fuelReviewCancel');
  const available=!!f.selected&&filtered.rows.some(s=>s.id===f.selected.id);
  const invalid=!!f.selected&&!available;
@@ -9876,6 +10049,7 @@ async function guidanceFuelApply(){
 }
 
 function bindGuidanceFuel(){
+ bindGuidanceBook();
  bindFuelGroups();
  $('fuelReviewCancel').addEventListener('click',()=>guidance?.fuel?.controller?.abort());
  $('fuelReviewRefresh').addEventListener('click',()=>{
@@ -10161,11 +10335,13 @@ function resetQuickPoi(){
 function quickCancel(){quickJob?.abort();quickJob=null;$('quickPoiSearch').disabled=false;$('quickSearchCancel').hidden=true;$('quickSearchForm').querySelector('button').disabled=false}
 function quickPlaceButton(a,target,{remember=false}={}){
  const button=document.createElement('button');button.type='button';button.className='ghost quick-place';
- const name=document.createElement('strong'),value=document.createElement('span');name.textContent=a.name;value.textContent=a.value;button.append(name,value);button.disabled=temporaryAddress(a.value);
- button.addEventListener('click',()=>{if(applyBookAddress(a,'end')){if(remember)quickRemember(a);quickCancel();$('quickSearchDialog').close();$('end').focus();$('end').scrollIntoView({block:'center'});if(quickStorageNotice)setStatus(quickStorageNotice,true)}});target.append(button);
+ const name=document.createElement('strong'),value=document.createElement('span');name.textContent=(a.stationLabel?'⛽ ':'')+a.name;value.textContent=a.value;button.append(name,value);
+ if(a.folder){const tag=document.createElement('small');tag.textContent=a.folder;button.append(tag)}
+ button.disabled=temporaryAddress(a.value);
+ button.addEventListener('click',()=>{if(applyBookAddress(guidanceLocalChoice(a,new Date().toISOString()),'end')){if(remember)quickRemember(a);quickCancel();$('quickSearchDialog').close();$('end').focus();$('end').scrollIntoView({block:'center'});if(quickStorageNotice)setStatus(quickStorageNotice,true)}});target.append(button);
 }
 function quickRenderLocal(){
- const q=addressKey($('quickSearchInput').value);for(const [id,rows]of [['quickFavoriteList',profile.addresses],['quickRecentList',quickRecents]]){const target=$(id);target.replaceChildren();const visible=rows.filter(a=>addressKey(a.name+' '+a.value).includes(q));for(const a of visible)quickPlaceButton(a,target);if(!visible.length){const p=document.createElement('p');p.className='note';p.textContent=rows.length?'Aucune adresse correspondante.':id==='quickFavoriteList'?'Aucune adresse favorite.':'Aucune adresse récente.';target.append(p)}}$('quickClearRecents').disabled=!quickRecents.length&&!quickStorageNotice;
+ const q=addressKey($('quickSearchInput').value);for(const [id,rows]of [['quickFavoriteList',guidanceLocalPlaces(profile)],['quickRecentList',quickRecents]]){const target=$(id);target.replaceChildren();const visible=rows.filter(a=>addressKey([a.name,a.value,a.folder,a.stationLabel].join(' ')).includes(q));for(const a of visible)quickPlaceButton(a,target);if(!visible.length){const p=document.createElement('p');p.className='note';p.textContent=rows.length?'Aucune adresse correspondante.':id==='quickFavoriteList'?'Aucune adresse favorite.':'Aucune adresse récente.';target.append(p)}}$('quickClearRecents').disabled=!quickRecents.length&&!quickStorageNotice;
 }
 function openQuickSearch(){
  if(busy||guidance)return;quickCancel();readQuickRecents();$('quickSearchInput').value='';$('quickSearchStatus').textContent=quickStorageNotice;$('quickSearchResults').replaceChildren();resetQuickPoi();quickRenderLocal();$('quickSearchDialog').showModal();$('quickSearchInput').focus();
