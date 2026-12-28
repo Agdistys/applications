@@ -8417,9 +8417,10 @@ function guidanceModel(route,provider,nodes){
    const at=meters,stepIndex=steps.length,distances=p.slice(1).map((v,i)=>guidanceMeters(p[i],v)),length=distances.reduce((a,b)=>a+b,0);
    if(Math.abs(length-s.distance)>Math.max(8,s.distance*.06))throw Error('Distance des instructions incohérente avec le tracé.');
    for(let i=1;i<p.length;i++){const length=distances[i-1];if(length>.05){segments.push({a:p[i-1],b:p[i],at:meters,length,leg:li,step:stepIndex});meters+=length;}}
-   const instruction=guidanceInstruction(m,provider==='ign'?s.attributes?.name:s.name,li===legs.length-1);
+   const road=provider==='ign'?s.attributes?.name:s.name;
+   const instruction=guidanceInstruction(m,road,li===legs.length-1);
    const text=m.type==='arrive'&&li<legs.length-1&&nodes[li+1].kind==='station'?'Station à proximité':instruction;
-   steps.push({type:m.type,modifier:m.modifier,text,at,end:meters,duration:s.duration,leg:li,point:p[0]});for(const point of p)all.push(point);previous=p.at(-1);legMeters+=s.distance;legSeconds+=s.duration;
+   steps.push({type:m.type,modifier:m.modifier,exit:m.exit,road:typeof road==='string'?road:'',text,at,end:meters,duration:s.duration,leg:li,point:p[0]});for(const point of p)all.push(point);previous=p.at(-1);legMeters+=s.distance;legSeconds+=s.duration;
   }
   if(guidanceMeters(previous,[nodes[li+1].point[1],nodes[li+1].point[0]])>100)throw Error('Accès à une étape non vérifié pour le guidage.');
   if([leg.distance,leg.duration].some(n=>!Number.isFinite(n)||n<0)||Math.abs(legMeters-leg.distance)>Math.max(2,leg.steps.length*.15)||Math.abs(legSeconds-leg.duration)>Math.max(2,leg.steps.length*.15))throw Error('Totaux des manœuvres incohérents.');
@@ -8483,6 +8484,63 @@ function guidanceCheckBranch(prior,fix,projection){
 // the arrival. Never announce this phantom turn instead of the stop.
 function guidanceStepVisible(model,step){
  return step.type==='depart'||step.type==='arrive'||model.ends[step.leg].at-step.at>.05;
+}
+// Only the validated maneuver and its road label supply spoken directions.
+// The display keeps the full label. Omit long names instead of cutting them.
+function guidanceSpokenRoad(value){
+ if(typeof value!=='string')return '';
+ const name=value.replace(/[·;|]+/g,', ').replace(/\s+,/gu,',').replace(/\s+/gu,' ').trim().replace(/[.,]+$/,'')
+  .replace(/^(AV|BD|RTE)\.? /iu,(_,abbr)=>({AV:'avenue',BD:'boulevard',RTE:'route'})[abbr.toUpperCase()]+' ')
+  .replace(/^([ADN])(\d+)$/u,'$1 $2');
+ if(!name||name.length>42||name.split(' ').length>7)return '';
+ return name.replace(/^(Rue|Avenue|Place|Boulevard|Route|Chemin|Quai|Allée|Impasse|Cours)\b/u,word=>word.toLowerCase());
+}
+function guidanceSpokenAction(step){
+ const side=GUIDANCE_MODIFIERS[step.modifier];
+ switch(step.type){
+  case 'roundabout':case 'rotary':return 'au rond-point, prenez la sortie numéro '+step.exit;
+  case 'exit roundabout':case 'exit rotary':return 'sortez du rond-point'+(side?' '+side:'');
+  case 'notification':case 'new name':return 'continuez '+(side||'tout droit');
+ }
+ if(step.modifier==='uturn')return 'faites demi-tour';
+ if(step.type==='turn'&&step.modifier==='straight')return 'continuez tout droit';
+ const verbs={turn:'tournez',continue:'continuez',merge:'rejoignez la voie','on ramp':'prenez la bretelle','off ramp':'prenez la sortie',fork:'à la bifurcation, restez','end of road':'au bout de la route, tournez','roundabout turn':'au rond-point, tournez'};
+ return verbs[step.type]+' '+side;
+}
+function guidancePair(model,state){
+ const {index,distance}=state.next,first=model.steps[index],second=model.steps[index+1];
+ // Never join across stops, a ramp, a roundabout, or an unverified turn.
+ const plain=s=>s?.type==='turn'&&['left','right'].includes(s.modifier)&&guidanceStepVisible(model,s);
+ if(first.leg!==second?.leg||!plain(first)||!plain(second))return '';
+ const gap=second.at-first.at;
+ if(gap<15||gap>80||distance<60||distance>120)return '';
+ const speed=state.last.speed;
+ if(!Number.isFinite(speed)||speed<0||distance<speed*6)return '';
+ return ', puis '+(first.modifier===second.modifier?'encore ':'')+GUIDANCE_MODIFIERS[second.modifier]+' '+Math.round(gap/10)*10+' mètres plus loin';
+}
+function guidanceCue(model,state,previous){
+ if(state?.status!=='active'||!state.next||!state.last||state.fork)return null;
+ const {index,distance}=state.next,step=model.steps[index],at=state.last.at;
+ if(!step||step.leg!==state.leg||step.type==='depart'||!guidanceStepVisible(model,step)||!Number.isFinite(distance)||distance<0||distance>500)return null;
+ const band=distance<=25?'now':distance<=120?'near':'far';
+ const same=previous?.index===index;
+ if(same&&(previous.band===band||previous.band==='now'))return null;
+ // Only a new fix can prompt a reminder. No delayed queue after a pause.
+ if(same&&band==='near'&&(at-previous.at<5000||previous.distance-distance<30))return null;
+ const meters=Math.round(distance/10)*10+' mètres';
+ let text;
+ if(step.type==='arrive'){
+  const last=step.leg===model.ends.length-1,station=!last&&model.ends[step.leg].node.kind==='station';
+  const subject=last?'Destination':station?'Station':'Étape';
+  text=distance<20?subject+' à proximité':(station?'Station-service':subject)+' dans '+meters;
+ }else{
+  const pair=guidancePair(model,state);
+  const road=!same&&!pair?guidanceSpokenRoad(step.road):'';
+  const action=guidanceSpokenAction(step);
+  const main=distance<20?action[0].toUpperCase()+action.slice(1):'Dans '+meters+', '+action;
+  text=main+pair+(road?', '+road:'');
+ }
+ return {index,band,at,distance,text:text+'.'};
 }
 function guidanceTrack(model,state,raw,now,confirmRefuel=false){
  let prior={leg:0,progress:0,last:null,offSince:null,offCount:0,nearSince:null,...state};
@@ -8829,7 +8887,7 @@ function guidanceVoiceControls(){
  const voices=guidanceVoices(),select=$('guidanceVoiceSelect');select.replaceChildren(new Option('Voix locale recommandée',''));
  for(const v of voices)select.add(new Option(v.name+' · '+v.lang,guidanceVoiceKey(v)));
  if(guidanceAudio.voice&&!voices.some(v=>guidanceVoiceKey(v)===guidanceAudio.voice))select.add(new Option('Voix choisie indisponible',guidanceAudio.voice));
- select.value=guidanceAudio.voice;select.disabled=!voices.length;$('guidanceVoiceRate').value=String(guidanceAudio.rate);
+ select.value=guidanceAudio.voice;select.disabled=!voices.length;$('guidanceVoiceSample').disabled=!guidanceVoice();$('guidanceVoiceRate').value=String(guidanceAudio.rate);
  const voice=guidanceVoice();$('guidanceAudioAlert').hidden=!!voice;$('guidanceAudioAlert').textContent=voice?'':'Voix indisponible · guidage visuel.';$('guidanceVoice').disabled=!voice;$('guidanceVoiceTest').disabled=!voice;if(!voice){$('guidanceVoice').checked=false;guidanceSilence()}
  $('guidanceVoiceNote').textContent=voice?'Voix locale disponible. Choisir la voix et le débit, puis tester à l’arrêt. La fluidité dépend des voix installées sur le téléphone.':'Voix française locale indisponible : guidage visuel uniquement sur cet appareil.';
 }
@@ -8853,14 +8911,22 @@ function guidanceSpeak(g,text,test=false){
   $('guidanceAudioAlert').hidden=true;window.speechSynthesis.speak(u);
  }catch{failed()}
 }
-function guidanceSay(g,text,key){
- if(!guidanceCurrent(g)||!$('guidanceVoice').checked||g.spoken===key)return;
- g.spoken=key;guidanceSpeak(g,text);
+function guidanceSay(g){
+ if(!guidanceCurrent(g)||!$('guidanceVoice').checked||document.hidden)return;
+ const cue=guidanceCue(g.model,g.state,g.spoken);
+ if(cue){g.spoken=cue;guidanceSpeak(g,cue.text)}
+ else if(g.spoken&&g.state.next.index!==g.spoken.index){
+  // The next instruction may be more than 500 m away. Drop the old one.
+  g.spoken=null;guidanceSilence(g);
+ }
 }
 function guidanceTestVoice(){
  const g=guidance;if(!g||!guidanceCurrent(g)||!guidanceVoice()||document.hidden)return;
  if(!g.paused||g.loading)guidancePause('Guidage en pause pendant l’essai vocal. Reprendre volontairement à l’arrêt.');
- guidanceSpeak(g,'Dans deux cents mètres, tournez à droite. Puis continuez tout droit.',true);
+ const samples={turn:'Dans deux cents mètres, tournez à droite. Puis continuez tout droit.',
+  pair:'Dans 100 mètres, tournez à gauche, puis à droite 50 mètres plus loin.',
+  station:'Station-service dans 90 mètres.',destination:'Destination à proximité.'};
+ guidanceSpeak(g,samples[$('guidanceVoiceSample').value]||samples.turn,true);
 }
 function guidanceReleaseWatch(g){
  g.watchEpoch++;g.wakeEpoch++;if(g.watch!==null){navigator.geolocation?.clearWatch(g.watch);g.watch=null}guidanceSilence(g);
@@ -9023,8 +9089,9 @@ function guidanceRender(g){
  guidanceTargetRender(g,next);
  const step=next?g.model.steps[next.index]:null;
  const stationApproach=step?.type==='arrive'&&g.model.ends[s.leg].node.kind==='station'&&s.leg<g.model.ends.length-1;
- $('guidanceDistance').textContent=next?(next.distance<20?'À proximité':next.distance<1000?'Dans '+Math.round(next.distance/10)*10+' m':'Dans '+fmt(next.distance/1000,1)+' km'):'';
- $('guidanceInstruction').textContent=stationApproach?'Accès à la station':next?next.text:g.recalculation?'Recalcul en cours…':g.loading?'Préparation des indications…':s?.status==='arrived'?'Arrivée':s?.status==='stop'?'Arrêt à l’étape':g.paused?(g.model?'Guidage en pause':'Prêt à partir'):s?.status==='recalculation-error'?'Trajet à recalculer':s?.fork&&s.status==='uncertain'?'Position à confirmer':'Recherche GPS…';
+ const approachingEnd=step?.type==='arrive'&&!stationApproach;
+ $('guidanceDistance').textContent=next&&!(approachingEnd&&next.distance<20)?(next.distance<20?'À proximité':next.distance<1000?'Dans '+Math.round(next.distance/10)*10+' m':'Dans '+fmt(next.distance/1000,1)+' km'):'';
+ $('guidanceInstruction').textContent=stationApproach?'Accès à la station':approachingEnd&&next.distance>=20?(s.leg===g.model.ends.length-1?'Destination':'Étape'):next?next.text:g.recalculation?'Recalcul en cours…':g.loading?'Préparation des indications…':s?.status==='arrived'?'Arrivée':s?.status==='stop'?'Arrêt à l’étape':g.paused?(g.model?'Guidage en pause':'Prêt à partir'):s?.status==='recalculation-error'?'Trajet à recalculer':s?.fork&&s.status==='uncertain'?'Position à confirmer':'Recherche GPS…';
  const message=g.recalculation?'Suivi GPS maintenu pendant le calcul.':g.loading?'Recherche des instructions du trajet…':s?.message||'Le GPS n’est pas activé.';if($('guidanceStatus').textContent!==message)$('guidanceStatus').textContent=message;
  // Show a directional symbol only for a currently qualified instruction.
  $('guidanceArrow').textContent=stationApproach?'⛽':step?guidanceSymbol(step):g.loading?'…':s?.status==='arrived'?'⚑':s?.status==='stop'?'⏸':g.paused&&g.model?'⏸':'⌖';
@@ -9035,13 +9102,7 @@ function guidanceRender(g){
  $('guidanceKilometers').textContent=next&&Number.isFinite(s.remaining)?fmt(s.remaining/1000,1)+' km':'';
  $('guidanceGps').textContent=s?.last?'Dernière position : '+new Date(s.last.at).toLocaleTimeString('fr-FR')+' · précision annoncée ±'+Math.ceil(s.last.accuracy)+' m.':'';
  $('guidanceRemaining').textContent=next&&Number.isFinite(s.remaining)?fmt(s.remaining/1000,1)+' km restants · environ '+Math.ceil(s.seconds/60)+' min de conduite, hors trafic et pauses.':'';
- if(next){
-  const threshold=next.distance<=25?'now':next.distance<=120?'near':next.distance<=500?'far':null;
-  if(threshold){
-   const distance=next.distance<20?'À proximité':next.distance<1000?'Dans '+Math.round(next.distance/10)*10+' mètres':'Dans '+fmt(next.distance/1000,1)+' kilomètres';
-   guidanceSay(g,stationApproach?(next.distance<20?'Station à proximité':distance+', station-service'):distance+', '+next.text,next.index+':'+threshold);
-  }
- }
+ if(next&&guidanceLocation(s,g.lastRaw,Date.now())?.mode==='route')guidanceSay(g);
  else{g.spoken=null;guidanceSilence(g);}guidanceMapDraw(g);
 }
 function guidanceCancelRecalculation(g){
@@ -9148,6 +9209,12 @@ function bindGuidance(){
  });
  $('guidanceVoice').addEventListener('change',()=>{guidanceSilence();if(guidance)guidance.spoken=null;});
  $('guidanceVoiceTest').addEventListener('click',guidanceTestVoice);
+ $('guidanceVoiceSample').addEventListener('change',()=>{
+  if(guidance?.paused){
+   guidanceSilence();
+   $('guidanceVoiceNote').textContent='Exemple sélectionné. Lancer l’essai à l’arrêt.';
+  }
+ });
  $('guidanceVoiceSelect').addEventListener('change',guidanceAudioChange);$('guidanceVoiceRate').addEventListener('change',guidanceAudioChange);
  $('guidanceAwake').addEventListener('change',()=>{const g=guidance;if(!g)return;if(!$('guidanceAwake').checked){g.wakeEpoch++;const lock=g.wake;g.wake=null;lock?.release().catch(()=>{});$('guidanceScreenNote').textContent='Maintien de l’écran désactivé.'}else if(!g.paused)guidanceWake(g)});
  window.speechSynthesis?.addEventListener('voiceschanged',guidanceVoiceControls);

@@ -542,6 +542,13 @@
   <label class="check-label"><input id="guidanceAwake" type="checkbox" checked> Garder l’écran allumé si l’appareil l’autorise</label>
  </div>
  <div class="two-fields"><div><label for="guidanceVoiceSelect">Voix française sur cet appareil</label><select id="guidanceVoiceSelect"></select></div><div><label for="guidanceVoiceRate">Débit de la voix</label><select id="guidanceVoiceRate"><option value="0.9">Plus posé</option><option value="1" selected>Normal</option><option value="1.1">Plus rapide</option></select></div></div>
+ <label for="guidanceVoiceSample">Phrase d’essai</label>
+ <select id="guidanceVoiceSample">
+  <option value="turn">Un virage</option>
+  <option value="pair">Deux virages rapprochés</option>
+  <option value="station">Une station</option>
+  <option value="destination">La destination</option>
+ </select>
  <button id="guidanceVoiceTest" type="button" class="ghost">Tester la voix à l’arrêt</button>
  <p id="guidanceVoiceNote" class="note" role="status"></p><p id="guidanceScreenNote" class="note"></p>
  </details>
