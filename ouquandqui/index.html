@@ -515,7 +515,9 @@
   <div class="preview-plan"><strong id="previewMetrics"></strong><ol id="previewPlaces" aria-label="Lieux du parcours"></ol><span id="previewClock"></span><small id="previewDetails"></small></div>
  </section>
  <p id="guidanceStationOpening" class="opening-readout" role="status" hidden></p>
+ <p id="stopSheetNotice" role="status" hidden></p>
  <div class="station-guidance-actions">
+  <button id="stopSheetOpen" class="ghost" type="button" aria-haspopup="dialog" aria-controls="stopSheet" hidden>⛽ Ma station</button>
   <button id="guidanceStationReview" class="ghost" type="button" hidden>Revoir l’arrêt</button>
   <button id="guidanceSkip" class="ghost" type="button" hidden>Sans cet arrêt…</button>
  </div>
@@ -620,6 +622,22 @@
  <div class="two-fields"><div><label for="addressBookFolder">Dossier</label><select id="addressBookFolder"></select></div><div><label for="addressBookTarget">Utiliser comme</label><select id="addressBookTarget"><option value="end">Arrivée</option><option value="start">Départ</option></select></div></div>
  <p id="addressBookStatus" class="note" role="status"></p><div id="addressBookList"></div>
  <button id="addressBookManage" class="ghost" type="button">＋ Gérer les adresses et dossiers</button>
+</dialog>
+<dialog id="stopSheet" aria-labelledby="stopSheetTitle">
+ <div class="dialog-heading">
+  <h2 id="stopSheetTitle" tabindex="-1">⛽ Ma station</h2>
+  <button id="stopSheetClose" class="icon-btn" type="button" aria-label="Fermer la fiche et rester en pause">×</button>
+ </div>
+ <p id="stopSheetName" dir="auto"></p>
+ <p id="stopSheetStatus" role="status"></p>
+ <div class="stop-sheet-actions">
+  <button id="stopSheetRefresh" class="ghost" type="button">↻ Actualiser</button>
+  <button id="stopSheetChange" type="button" class="ghost" aria-label="Changer de station" hidden>Changer</button>
+ </div>
+ <div id="stopSheetBody"></div>
+ <details id="stopSheetHours"><summary>Horaires et services</summary><div id="stopSheetServices"></div></details>
+ <p class="note">Guidage en pause. L’actualisation interroge la DGCCRF avec le numéro de la station. Le trajet et son budget restent inchangés.</p>
+ <button id="stopSheetBack" type="button" class="primary">Retour au guidage</button>
 </dialog>
 <dialog id="skipDialog" aria-labelledby="skipTitle">
  <div class="dialog-heading"><h2 id="skipTitle" tabindex="-1">Sans cet arrêt</h2><button id="skipClose" class="icon-btn" type="button" aria-label="Fermer sans modifier le guidage">×</button></div>

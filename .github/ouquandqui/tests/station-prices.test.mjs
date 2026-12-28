@@ -52,3 +52,36 @@ test('fiche prix • la réception ne date jamais un prix incomplet ou futur',()
   assert.equal(status({e85_prix:.877,e85_maj:date}),'undated');
  }
 });
+
+vm.runInContext(source.split('// BEGIN PAUSED STATION MODEL\n')[1].split('// END PAUSED STATION MODEL')[0],model);
+test('station prévue • seul un numéro de station explicite permet une requête',()=>{
+ const lookup=node=>model.stopSheetIdentifier({kind:'station',...node});
+ assert.equal(lookup({stationId:25115001}),'25115001');
+ assert.equal(lookup({id:'station:124127'}),'124127');
+ for(const id of ['','gare','0','null','undefined','27 01','1 or true','1&where=1','-1','19.5','9999999999999999',[123],{}]){
+  assert.equal(lookup({stationId:id}),null);
+ }
+ assert.equal(lookup({id:'1234'}),null);
+ assert.equal(lookup({id:'station:126',kind:'pickup'}),null);
+});
+test('station prévue • résultat unique et de même identité',()=>{
+ const r={id:123},read=o=>model.stopSheetRecord(o,'123');
+ assert.equal(read({results:[r],total_count:1}),r);
+ for(const bad of [{},{results:[null]},{results:[]},{results:[r,r]},{results:[{id:124}]},{results:[r],total_count:2},
+  {results:[{id:[123]}]},{results:[r],total_count:true}]){
+  assert.throws(()=>read(bad),/non identifiée/);
+ }
+});
+test('station prévue • une rupture sur un autre carburant ne bloque pas la sélection',()=>{
+ const s={quotes:model.stationQuotes({e10_prix:1.75,e85_rupture_type:'temporaire'}),fuel:'E10',services:[]};
+ assert.equal(model.stopSheetStatus(null,s).warning,'');
+ assert.match(model.stopSheetStatus(null,{...s,fuel:'E85'}).warning,/E85 signalé indisponible/);
+});
+test('station prévue • horaires et services modifiés, service absent ou incomplet',()=>{
+ const s={fuel:'E10',quotes:[],services:['Toilettes'],hours:'{}',automate:'Non'};
+ const before={...s,automate:'Oui'};
+ const changed=model.stopSheetStatus(before,s,['Toilettes','Aire de lavage']);
+ assert.equal(changed.servicesMissing,true);
+ assert.match(changed.warning,/Horaires ou automate modifiés/);
+ assert.equal(model.stopSheetStatus(s,s,['Toilettes']).servicesMissing,false);
+});
