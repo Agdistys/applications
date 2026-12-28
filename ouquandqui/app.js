@@ -9692,6 +9692,23 @@ function guidanceTarget(model,leg){
  const offset=guidanceMeters(end.point,[node.point[1],node.point[0]]);
  return {kind,label,name:name||label,point:end.point,at:end.at,offset};
 }
+// A confirmed stop can have two distinct places: a road end (lon,lat)
+// and the requested point (stored as lat,lon). Neither is a GPS fix.
+function guidancePlace(model,state){
+ const leg=state?.leg,end=model?.ends?.[leg];
+ if(!Number.isInteger(leg)||!end||state.status!==(leg===model.ends.length-1?'arrived':'stop'))return null;
+ const [lat,lon]=end.node?.point||[],[x,y]=end.point||[];
+ if(![lat,lon,y,x].every(Number.isFinite)||Math.max(Math.abs(lat),Math.abs(y))>90||
+    Math.max(Math.abs(lon),Math.abs(x))>180)return null;
+ const point=[lon,lat],offset=guidanceMeters(end.point,point);
+ if(!(offset>25&&offset<=100))return null;
+ // North is up. Use local east/north displacements for these short distances.
+ const east=((lon-x+540)%360-180)*Math.cos((lat+y)*Math.PI/360),north=lat-y;
+ const bearing=Math.atan2(east,north);
+ const direction=['nord','nord-est','est','sud-est','sud','sud-ouest','ouest','nord-ouest'][(Math.round(bearing*4/Math.PI)+8)%8];
+ return {point,offset,kind:leg===model.ends.length-1?'end':end.node.kind,direction,
+  x:30*Math.sin(bearing),y:-30*Math.cos(bearing)};
+}
 function guidanceTargets(model,leg){
  const next=guidanceTarget(model,leg);
  if(!next)return [];
@@ -10650,14 +10667,16 @@ function guidanceLoadTiles(g,retry=false){
  }
  watchMapTiles(g,status=>{if(status!=='pending')guidanceMapNotice(status)},retry,()=>guidance===g);
 }
-// Both renderers use a single non-interactive ring, independent of zoom.
-// Use the actual SVG transform, including letterboxing on a tall phone.
-function guidanceDrawTurn(g,project){
- const ring=$('guidanceTurnPoint');
- ring.hidden=true;
- if(guidance!==g||!g.model||g.paused||g.invalid||g.loading||g.recalculation||
-    g.stationHold||g.panning||document.hidden||guidanceLocation(g.state,g.lastRaw,Date.now())?.mode!=='route')return;
- const point=guidanceTurnPoint(g.model,g.state);
+// Shared projection for a turn in motion or a requested place at rest.
+// Omit the pin when it would cover a symbol or control. Never move it.
+function guidanceDrawPins(g,project){
+ const turn=$('guidanceTurnPoint'),place=$('guidancePlacePin');
+ turn.hidden=true;place.hidden=true;
+ if(guidance!==g||!g.model||g.invalid||g.loading||g.recalculation||g.stationHold||g.panning||document.hidden)return;
+ const stopped=guidanceStoppedPlace(g);
+ if(!stopped&&(g.paused||guidanceLocation(g.state,g.lastRaw,Date.now())?.mode!=='route'))return;
+ const point=stopped?stopped.point:guidanceTurnPoint(g.model,g.state);
+ const ring=stopped?place:turn;
  if(!point)return;
  const host=$(project?'guidanceFallback':'guidanceMap'),view=host.getBoundingClientRect();
  let x,y;
@@ -10679,7 +10698,7 @@ function guidanceDrawTurn(g,project){
  ring.hidden=false;
 }
 function guidanceRemoveMap(g){
- $('guidanceTurnPoint').hidden=true;g.panning=false;
+ $('guidanceTurnPoint').hidden=true;$('guidancePlacePin').hidden=true;g.panning=false;
  removeMapTiles(g);
  g.observer?.disconnect();g.map?.remove();
  g.map=null;g.marker=null;g.waypoints=null;g.line=null;g.outline=null;g.tollLayer=null;
@@ -10709,18 +10728,18 @@ function guidanceOpenMap(g){
  m.attributionControl.addAttribution('© OpenStreetMap contributors');
  m.on('dragstart movestart zoomstart',()=>{
   if(g.adjustingCamera||g.map!==m)return;
-  g.panning=true;$('guidanceTurnPoint').hidden=true;
+  g.panning=true;$('guidanceTurnPoint').hidden=true;$('guidancePlacePin').hidden=true;
   g.follow=false;$('guidanceFollow').hidden=false;$('guidanceFollow').setAttribute('aria-pressed','false');
  });
  m.on('moveend',()=>{
   if(g.map!==m||g.adjustingCamera)return;
   g.panning=false;
-  guidanceDrawTurn(g);
+  guidanceDrawPins(g);
  });
  g.observer=new ResizeObserver(()=>{
   if(g.map!==m)return;
   guidanceCamera(g,()=>m.invalidateSize());
-  guidanceDrawTurn(g);
+  guidanceDrawPins(g);
  });
  g.observer.observe($('guidanceMap'));
 }
@@ -10750,7 +10769,7 @@ function guidanceMapDraw(g,fit=false){
    guidanceCamera(g,()=>g.map.setView([lat,lon],Math.max(15,g.map.getZoom()),{animate:false}));
   }
   if(fresh)guidanceLoadTiles(g);
-  guidanceDrawTurn(g);
+  guidanceDrawPins(g);
   return;
  }catch{guidanceShowSketch(g,false)}}
  if(!g.sketch)guidanceShowSketch(g,false);
@@ -10758,12 +10777,12 @@ function guidanceMapDraw(g,fit=false){
  const canvas=$('guidanceFallback');
  const height=Math.max(300,Math.min(900,Math.round(600*canvas.clientHeight/Math.max(1,canvas.clientWidth))));
  const top=gpsOnly?Math.min(112,Math.max(56,Math.ceil(33000/Math.max(1,canvas.clientWidth)))):32;
- const project=guidanceSketchProjection(g.model.points,location,height,top);
+ const project=guidanceSketchProjection(g.model.points,location||guidanceStoppedPlace(g),height,top);
  const line=g.model.points.map(p=>project(p).map(n=>n.toFixed(1)).join(',')).join(' ');
  const paid=g.tollSections?.paid?.coordinates.map(p=>project(p).map(n=>n.toFixed(1)).join(',')).join(' '),landmarks=['entry','exit'].map(key=>{const mark=g.tollSections?.[key];if(!mark)return '';const p=project(mark.point),letter=key==='entry'?'D':'F';return '<g aria-label="'+(key==='entry'?'Début':'Fin')+' de la portion payante"><circle cx="'+p[0]+'" cy="'+p[1]+'" r="12" fill="#18181d" stroke="#fff"/><text x="'+p[0]+'" y="'+(p[1]+5)+'" text-anchor="middle" fill="#fff" font-size="15">'+letter+'</text></g>'}).join('');
  canvas.innerHTML='<svg viewBox="0 0 600 '+height+'" role="img" aria-label="Tracé du guidage sans fond de carte"><polyline points="'+line+'" fill="none" stroke="#fff" stroke-width="9"/><polyline points="'+line+'" fill="none" stroke="#82baff" stroke-width="5"/>'+(paid?'<polyline class="guidance-paid-line" points="'+paid+'" fill="none" stroke="#f2c66d" stroke-width="4" stroke-dasharray="8 5"/>':'')+landmarks+'</svg>';
  guidanceWaypointSketch(g,project);guidanceLocateOnSketch(location,project);
- guidanceDrawTurn(g,project);
+ guidanceDrawPins(g,project);
 }
 // The route fetched with instructions may have a different ETA even if the
 // geometry is unchanged. Check before fetching and again before watchPosition.
@@ -10914,7 +10933,50 @@ function guidanceConnectivity(){
   guidanceNetworkNotice(g);
  }else guidanceRender(g);
 }
+function guidanceStoppedPlace(g){
+ if(!g?.paused||g.invalid||g.loading||g.recalculation||g.stationHold)return null;
+ return guidancePlace(g.model,g.state);
+}
+function guidancePlaceReset(){
+ const d=$('guidancePlaceDialog');
+ if(d.open)d.close();
+ $('guidancePlaceOpen').hidden=true;$('guidancePlacePin').hidden=true;
+ $('guidancePlaceBearing').textContent='';
+ $('guidancePlaceRoad').textContent='';
+ $('guidancePlaceRoadKey').textContent='';
+ $('guidancePlaceLabel').textContent='';
+ delete $('guidancePlacePlan').dataset.kind;
+ $('guidancePlaceKey').textContent='';
+ $('guidancePlacePlan').style.removeProperty('--east');
+ $('guidancePlacePlan').style.removeProperty('--south');
+}
+function guidancePlaceRender(g){
+ const place=guidanceStoppedPlace(g);
+ if(!place){
+  if(!$('guidancePlaceOpen').hidden||$('guidancePlaceDialog').open)guidancePlaceReset();
+  return;
+ }
+ const station=place.kind==='station',target=station?'la station':place.kind==='end'?'la destination':'le lieu';
+ const label='Situer '+target;
+ if($('guidancePlaceLabel').textContent!==label)$('guidancePlaceLabel').textContent=label;
+ $('guidancePlaceOpen').hidden=false;
+}
+function guidancePlaceOpen(){
+ const g=guidance,place=guidanceStoppedPlace(g);
+ if(!place||!guidanceCurrent(g)||document.hidden)return;
+ const road=$('guidancePlaceRoad'),plan=$('guidancePlacePlan'),dialog=$('guidancePlaceDialog');
+ // A local comparison only. Never change the camera, route, or tile requests.
+ road.textContent=guidanceWaypointSymbol(place);
+ plan.dataset.kind=place.kind;
+ $('guidancePlaceRoadKey').textContent=road.textContent;
+ $('guidancePlaceKey').textContent=place.kind==='station'?'Station':place.kind==='end'?'Destination':'Lieu demandé';
+ $('guidancePlaceBearing').textContent='Environ '+Math.round(place.offset)+' m '+(['est','ouest'].includes(place.direction)?'à l’':'au ')+place.direction+' du point routier, à vol d’oiseau.';
+ plan.style.setProperty('--east',place.x+'%');
+ plan.style.setProperty('--south',place.y+'%');
+ dialog.showModal();dialog.scrollTop=0;
+}
 function guidanceArrivalRender(g,next){
+ guidancePlaceRender(g);
  const box=$('guidanceEndNote'),state=g.state;
  const ended=state?.status==='arrived'||state?.status==='stop';
  const approaching=next&&g.model.steps[next.index].type==='arrive'&&next.distance<=200&&
@@ -11112,6 +11174,7 @@ async function guidanceRecalculate(){
  finally{if(ownsJob()){g.recalculation=null;g.loading=false;g.controller=null;guidanceRender(g);}}
 }
 function guidanceClose(){
+ guidancePlaceReset();
  routeBookClose(false);stopSheetClose(false);skipClose(false);
  if($('roadInfoDialog').open)$('roadInfoDialog').close();
  guidanceRangeClose(false);guidanceFuelClose(false);const g=guidance;if(!g)return;guidance=null;g.epoch++;g.controller?.abort();guidanceReleaseWatch(g);clearInterval(g.timer);guidanceRemoveMap(g);guidanceMapNotice('ready');
@@ -11516,6 +11579,8 @@ function bindGuidance(){
    try{guidanceLoadTiles(g,true)}catch{guidanceShowSketch(g,false);guidanceMapDraw(g)}
   }
  });
+ $('guidancePlaceOpen').addEventListener('click',guidancePlaceOpen);
+ $('guidancePlaceClose').addEventListener('click',()=>$('guidancePlaceDialog').close());
  $('guidanceFollow').addEventListener('click',()=>{
   const g=guidance;if(!g||!g.map)return;
   g.map.stop();g.panning=false;g.follow=true;
