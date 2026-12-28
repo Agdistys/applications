@@ -23,7 +23,13 @@
     <section id="multiActiveBody" class="multi-active" aria-label="Parcours adopté à plusieurs arrêts" hidden></section>
     <section id="mapArea" class="map-area" aria-labelledby="mapHeading">
       <div class="map-navigation">
-        <h2 id="mapHeading" tabindex="-1">🗺️ Ma carte</h2>
+        <div class="map-heading-row">
+          <h2 id="mapHeading" tabindex="-1">🗺️ Ma carte</h2>
+          <div class="background-notice" id="routeMapNotice" hidden>
+          <span id="routeMapMessage" role="status"></span>
+          <button type="button" class="ghost" id="routeMapRetry" aria-label="Réessayer le fond de carte du trajet" title="Réessayer le fond de carte"><span aria-hidden="true">↻</span><span class="retry-label"> Réessayer</span></button>
+        </div>
+        </div>
         <button id="homeSearch" class="ghost home-search" type="button" aria-haspopup="dialog">🔍 Rechercher une adresse ou un arrêt</button>
         <label class="sr-only" for="homeSection">Ouvrir une rubrique</label><select id="homeSection"><option value="">Ouvrir une rubrique…</option><option value="trip">🛣️ Trajet</option><option value="stations">⛽ Station</option><option value="rides">👥 Covoiturage</option><option value="book">📓 Adresses</option><option value="road">⚠️ Infos route</option><option value="profile">👤 Profil</option></select><p id="homeNotice" role="status" class="note" hidden></p>
         <nav class="preparation-links" aria-label="Carte et résultats"><button id="mapReturn" class="ghost" type="button">Préparer le trajet</button><button id="mapOverview" class="ghost" type="button" disabled>Vue d’ensemble</button></nav>
@@ -37,6 +43,7 @@
         </svg>
         <div id="fallbackLabel" class="map-label">Chargement de la carte…</div>
       </div>
+      <div id="mapEmpty"><span aria-hidden="true">🗺️</span>La recherche et la préparation du trajet restent accessibles.</div>
       <div id="stationMapTools" class="map-station-tools" hidden><button id="mapStationsBtn" class="ghost" type="button" aria-haspopup="dialog" aria-controls="stationPickerDialog">⛽ <span id="mapStationCount">0</span></button></div>
     </div>
     <div id="mapTimeBand" class="map-time-band" aria-label="Heure et arrivée"><span>🕒 <time id="mapClock">—</time></span><span id="mapArrival">Arrivée —</span><button id="mapNightToggle" class="ghost" type="button" aria-label="Activer le mode nuit" aria-pressed="false">🌙</button></div><details class="map-time-info explanation"><summary aria-label="Informations sur les horaires de la carte">ⓘ</summary><p id="mapTimeInfo" class="note">Heure de Paris. L’arrivée dépend du départ prévu et du trajet calculé, hors trafic en direct.</p></details>
@@ -708,6 +715,10 @@
     <label class="check-label"><input id="stationPreviewReference" type="checkbox" checked> Afficher aussi le trajet actuel en bleu clair pointillé</label>
     <div id="stationPreviewMap" role="region" aria-label="Carte de comparaison des trajets" hidden></div>
     <svg id="stationPreviewSvg" viewBox="0 0 600 360" role="img" aria-label="Schéma comparant le trajet actuel et la proposition avec station"></svg>
+    <div class="background-notice" id="previewMapNotice" hidden>
+          <span id="previewMapMessage" role="status"></span>
+          <button type="button" class="ghost" id="previewMapRetry" aria-label="Réessayer le fond de carte du détour" title="Réessayer le fond de carte"><span aria-hidden="true">↻</span><span class="retry-label"> Réessayer</span></button>
+        </div>
     <p id="stationPreviewMapNote" class="note"></p>
     <details><summary>Étapes du trajet proposé</summary><ol id="stationPreviewSteps"></ol></details>
     <div id="stationPreviewMetrics"></div><p id="stationPreviewCosts" class="note"></p>
@@ -1181,6 +1192,10 @@
  <button id="guidanceFuelResultsLink" class="ghost" type="button" aria-controls="guidanceFuelCards" hidden>Voir les stations</button>
  <p id="guidanceFuelCoverage" class="note"></p>
  <div id="guidanceFuelMap" class="guidance-fuel-map" aria-label="Carte des stations comparées" hidden></div>
+    <div class="background-notice" id="fuelMapNotice" hidden>
+          <span id="fuelMapMessage" role="status"></span>
+          <button type="button" class="ghost" id="fuelMapRetry" aria-label="Réessayer le fond de carte des stations" title="Réessayer le fond de carte"><span aria-hidden="true">↻</span><span class="retry-label"> Réessayer</span></button>
+        </div>
  <div id="guidanceFuelResultsHeading" class="guidance-fuel-results-heading" hidden><h3 id="guidanceFuelResultsTitle" tabindex="-1">Stations comparées</h3><button id="guidanceFuelEdit" class="ghost" type="button">Modifier la recherche</button></div>
  <div id="guidanceFuelCards" class="guidance-fuel-cards" aria-labelledby="guidanceFuelResultsTitle"></div>
  <details id="guidanceFuelPrevious" hidden><summary id="guidanceFuelPreviousTitle">Résultats précédents</summary><p id="guidanceFuelPreviousNote" class="note"></p><div id="guidanceFuelPreviousCards"></div></details>
