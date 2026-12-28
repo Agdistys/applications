@@ -9794,7 +9794,7 @@ function rememberGuidanceStation(g,node,s,strict,source,previous=null,options=nu
  const snapshot=s.receivedAt||s.hours||s.automate||s.services?.length?{
   quotes:s.quotes,receivedAt:s.receivedAt,services:s.services,hours,automate,fuel
  }:null;
- g.stationRules.set(key,{station:{postalCode,lat,lon,hours,automate,fuel},snapshot,strict,source,previous,options:criteria});
+ g.stationRules.set(key,{place:stopSheetPlace(node,s),station:{postalCode,lat,lon,hours,automate,fuel},snapshot,strict,source,previous,options:criteria});
 }
 function seedGuidanceStations(g){
  g.stationRules=new Map();
@@ -10103,6 +10103,17 @@ function stopSheetIdentifier(node){
  // must never become part of this lookup.
  return (typeof id==='string'||typeof id==='number')&&/^[1-9]\d{0,14}$/.test(String(id))?String(id):null;
 }
+// Do not use a route label, the GPS fix, a snapped road point or a price
+// as the identity of a saved station. Keep the point actually selected.
+function stopSheetPlace(node,s){
+ const id=stopSheetIdentifier(node),p=node?.point;
+ if(!id||!s||stopSheetIdentifier({kind:'station',stationId:s.id})!==id||
+    !Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)||
+    Math.abs(p[0])>90||Math.abs(p[1])>180||p[0]!==s.lat||p[1]!==s.lon)return null;
+ const address=typeof s.address==='string'?s.address.trim():'',city=typeof s.city==='string'?s.city.trim():'';
+ if(!address||address.length>300||city.length>100)return null;
+ return {id,address,city,lat:p[0],lon:p[1]};
+}
 function stopSheetRecord(response,id){
  const rows=response?.results;
  if(!id||!Array.isArray(rows)||rows.length!==1||stopSheetIdentifier({kind:'station',stationId:rows[0]?.id})!==id||
@@ -10153,6 +10164,13 @@ function stopSheetRender(job){
  status.dataset.state=warning||rule?.refreshFailed?'alert':'info';
  $('stopSheetRefresh').hidden=!job.id;
  $('stopSheetRefresh').disabled=busy;
+ job.selected=rule?.place||null;
+ job.busy=busy;
+ $('stationBook').hidden=!job.selected;
+ const missing=$('stopSheetNoPlace');
+ missing.hidden=!!job.selected;
+ missing.textContent=job.selected?'':job.id?'Adresse non vérifiée. Actualiser avant d’enregistrer ce lieu.':'Enregistrement indisponible sans numéro vérifié.';
+ guidanceBookRender(job);
  $('stopSheetBody').innerHTML=s?stationFuelList(s):'';
  $('stopSheetHours').hidden=!s;
  $('stopSheetServices').innerHTML=s?stationCounterInfo(s)+'<p><strong>Services déclarés</strong></p><p>'+
@@ -10164,7 +10182,9 @@ function stopSheetOpen(){
  const key=guidanceStationKey(node);
  const job=g.sheet={node,key,id:stopSheetIdentifier(node),rule:g.stationRules.get(key),epoch:g.epoch,model:g.model};
  $('stopSheetName').textContent=node.name||'Station prévue';
- $('stopSheetHours').open=false;
+ $('stopSheetHours').open=$('stopSheetHelp').open=false;
+ // A single set of controls and one editor, shared with the comparison.
+ $('stopSheetBook').append($('stationBook'));
  $('stopSheetChange').hidden=!skipAvailable(g);
  stopSheetRender(job);
  $('stopSheet').showModal();$('stopSheet').scrollTop=0;$('stopSheetTitle').focus({preventScroll:true});
@@ -10172,14 +10192,18 @@ function stopSheetOpen(){
 function stopSheetClose(restore=true){
  const g=guidance,job=g?.sheet;
  if(!job)return;
+ guidanceBookClose(false);
  g.sheet=null;job.controller?.abort();
+ $('guidanceFuelRangeWarning').before($('stationBook'));
+ $('stationBook').hidden=false;
+ $('fuelBookSummary').textContent=$('fuelBookMessage').textContent='';
  if($('stopSheet').open)$('stopSheet').close();
  for(const id of ['stopSheetBody','stopSheetServices','stopSheetStatus','stopSheetName'])$(id).replaceChildren();
  if(restore&&guidanceCurrent(g)&&!$('stopSheetOpen').hidden)$('stopSheetOpen').focus();
 }
 async function stopSheetRefresh(){
  const g=guidance,job=g?.sheet;
- if(!job?.id||job.controller||!stopSheetCurrent(g,job))return;
+ if(!job?.id||job.controller||job.bookDraft||!stopSheetCurrent(g,job))return;
  const controller=job.controller=new AbortController();
  const current=()=>stopSheetCurrent(g,job)&&job.controller===controller&&!controller.signal.aborted;
  stopSheetRender(job);
@@ -10189,6 +10213,17 @@ async function stopSheetRefresh(){
   const response=await getJSON(C.fuelApi+'?'+params,'Fiche station',16000,controller.signal,null,'fuel');
   if(!current())return;
   const row=stopSheetRecord(response,job.id);
+  // A multi-stop selection may have only a label. A matching public
+  // record can complete the place, but never silently move it.
+  if(row.geom!=null){
+   const point=geomPoint(row.geom);
+   if(!point||!point.every(Number.isFinite)||Math.abs(point[0])>90||Math.abs(point[1])>180||
+      multiNear(point,job.node.point)>1)throw Error('Position source modifiée.');
+   if(!rule.place&&(typeof row.adresse==='string'&&row.adresse.trim()||typeof row.ville==='string'&&row.ville.trim())){
+    const address=[row.adresse,row.cp,row.ville].filter(v=>typeof v==='string'&&v.trim()).join(', ');
+    rule.place=stopSheetPlace(job.node,{id:row.id,address,city:row.ville,lat:job.node.point[0],lon:job.node.point[1]});
+   }
+  }
   const fuel=rule.station.fuel,s={...stationInfo(row),fuel};
   const change=stopSheetStatus(rule.snapshot,s,rule.options?.services);
   Object.assign(rule,change,{refreshed:true,refreshFailed:false,snapshot:s,
@@ -10949,8 +10984,10 @@ function guidanceLocalChoice(item,stamp){
 }
 // END GUIDANCE BOOK MODEL
 
+function guidanceBookContext(){return guidance?.sheet||guidance?.fuel}
 function guidanceStationSelected(){
- const g=guidance,f=g?.fuel;
+ const g=guidance,f=guidanceBookContext();
+ if(g?.sheet)return !f.busy&&stopSheetCurrent(g,f)&&f.selected===f.rule?.place?f.selected:null;
  return f&&g.paused&&!f.busy&&f.selected&&guidanceFuelCurrent(g,f)&&f.key===guidanceFuelOptionsKey()?f.selected:null;
 }
 function guidanceBookClose(restore=true){
@@ -10961,7 +10998,8 @@ function guidanceBookClose(restore=true){
  $('fuelBookFolders').replaceChildren();
  $('fuelBookAddress').textContent='';
  $('fuelBookError').textContent='';
- if(guidance?.fuel)guidance.fuel.bookDraft=null;
+ const context=guidanceBookContext();
+ if(context)context.bookDraft=null;
  if(restore&&guidanceStationSelected())$('fuelBookOpen').focus();
 }
 function guidanceBookRender(f){
@@ -10999,7 +11037,7 @@ function guidanceBookOpen(){
  const addresses=profile.addresses.filter(a=>a.stationId===station.id);
  if(addresses.length>1){guidanceBookMessage('Plusieurs adresses liées à cette station. Les gérer dans le profil.');return}
  const prior=addresses[0];
- guidance.fuel.bookDraft={station,editId:prior?.id||null};
+ guidanceBookContext().bookDraft={station,editId:prior?.id||null};
  $('fuelBookForm').reset();
  $('fuelBookAddress').textContent=prior?.value||station.address||'Adresse non renseignée';
  $('fuelBookName').value=prior?.name||('Station · '+(station.address||station.city||station.id)).slice(0,80);
@@ -11018,7 +11056,7 @@ function bindGuidanceBook(){
   try{
    const {next,added}=guidanceStationFavorite(profile,station);
    if(!saveProfile(next)){guidanceBookMessage($('stationMessage').textContent);return}
-   guidanceBookRender(guidance.fuel);
+   guidanceBookRender(guidanceBookContext());
    guidanceBookMessage(added?'Station ajoutée aux favoris de ce navigateur.':'Station retirée des favoris.');
   }catch(e){guidanceBookMessage(e.message)}
  });
@@ -11033,7 +11071,7 @@ function bindGuidanceBook(){
  });
  $('fuelBookForm').addEventListener('submit',e=>{
   e.preventDefault();
-  const station=guidanceStationSelected(),draft=guidance?.fuel?.bookDraft;
+  const station=guidanceStationSelected(),draft=guidanceBookContext()?.bookDraft;
   if(!$('fuelBookDialog').open||!draft||!station||station!==draft.station){guidanceBookClose(false);return}
   try{
    const next=guidanceStationEntry(profile,station,{
@@ -11042,7 +11080,8 @@ function bindGuidanceBook(){
    },new Date().toISOString(),()=>crypto.randomUUID());
    if(!saveProfile(next))throw Error($('stationMessage').textContent);
    guidanceBookClose();
-   guidanceFuelRender(guidance,guidance.fuel);
+   if(guidance.sheet)guidanceBookRender(guidance.sheet);
+   else guidanceFuelRender(guidance,guidance.fuel);
    guidanceBookMessage(draft.editId?'Adresse mise à jour.':'Adresse enregistrée dans ce navigateur.');
   }catch(err){
    $('fuelBookError').textContent=err.message;

@@ -85,3 +85,23 @@ test('station prévue • horaires et services modifiés, service absent ou inco
  assert.match(changed.warning,/Horaires ou automate modifiés/);
  assert.equal(model.stopSheetStatus(s,s,['Toilettes']).servicesMissing,false);
 });
+const node={kind:'station',stationId:'123',name:'Libellé du trajet',point:[45,5]};
+const place={id:123,address:'Rue des tests',city:'Test',lat:45,lon:5};
+test('lieu de la fiche • conserver le point et la source sans prix, état ou détail du trajet',()=>{
+ const s={...place,price:1.75,services:['Eau'],updated:'hier',path:[0,1],fuel:'E10'};
+ const saved=model.stopSheetPlace(node,s);
+ assert.deepEqual({...saved},{...place,id:'123'});
+ s.lon=6;assert.equal(saved.lon,5);
+});
+test('lieu de la fiche • identité vérifiée même sur plusieurs étapes',()=>{
+ const multi={kind:'station',id:'station:123',point:[45,5]};
+ assert.equal(model.stopSheetPlace(multi,place).id,'123');
+ for(const n of [{...node,stationId:124},{...multi,id:'123'},{...node,kind:'pickup'},{...node,point:null},{...node,point:[5,45]}])
+  assert.equal(model.stopSheetPlace(n,place),null);
+});
+test('lieu de la fiche • ne jamais compléter avec un libellé de guidage ou une position manquante',()=>{
+ for(const part of [{address:''},{address:1},{address:' '.repeat(2)},{id:'null'},{id:[123]},{lon:NaN},{lat:null},{lat:45.1}]){
+  assert.equal(model.stopSheetPlace(node,{...place,...part}),null);
+ }
+ assert.equal(model.stopSheetPlace({...node,point:[92,5]},{...place,lat:92}),null);
+});

@@ -634,9 +634,14 @@
   <button id="stopSheetRefresh" class="ghost" type="button">↻ Actualiser</button>
   <button id="stopSheetChange" type="button" class="ghost" aria-label="Changer de station" hidden>Changer</button>
  </div>
+ <div id="stopSheetBook"></div>
+ <p id="stopSheetNoPlace" class="note" hidden></p>
  <div id="stopSheetBody"></div>
  <details id="stopSheetHours"><summary>Horaires et services</summary><div id="stopSheetServices"></div></details>
- <p class="note">Guidage en pause. L’actualisation interroge la DGCCRF avec le numéro de la station. Le trajet et son budget restent inchangés.</p>
+ <details class="note" id="stopSheetHelp"><summary>ⓘ Données et enregistrement</summary>
+  <p>La fiche utilise le relevé en mémoire. « Actualiser » interroge la DGCCRF avec le numéro de la station. Le guidage reste en pause, le trajet et son budget sont conservés.</p>
+  <p>Les favoris et le carnet conservent le lieu dans ce navigateur. Les prix et disponibilités restent à vérifier à chaque visite. Retirer l’étoile conserve l’adresse du carnet.</p>
+ </details>
  <button id="stopSheetBack" type="button" class="primary">Retour au guidage</button>
 </dialog>
 <dialog id="skipDialog" aria-labelledby="skipTitle">
@@ -1306,12 +1311,14 @@
     <ol id="fuelRouteLegs"></ol>
    </details>
   </section>
+  <div id="stationBook">
   <div class="fuel-book-actions">
    <button id="fuelFavorite" class="ghost" type="button" aria-pressed="false"><span aria-hidden="true">☆</span> Favori</button>
    <button id="fuelBookOpen" class="ghost" type="button" aria-haspopup="dialog" aria-controls="fuelBookDialog"><span aria-hidden="true">📁</span> Carnet</button>
   </div>
   <p id="fuelBookSummary"></p>
   <p id="fuelBookMessage" role="status"></p>
+  </div>
   <label id="guidanceFuelRangeWarning" class="check-label" hidden><input id="guidanceFuelRangeConsent" type="checkbox"> <span id="fuelRangeConfirm"></span></label>
   <p id="fuelReviewStatus" role="status" tabindex="-1" hidden></p>
   <button id="fuelReviewCancel" class="ghost" type="button" hidden>Interrompre la vérification</button>

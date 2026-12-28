@@ -600,14 +600,26 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 }
 #stopSheet{width:min(520px,calc(100% - 20px));overflow-wrap:anywhere;scroll-padding-block:5rem 12px}
 #stopSheetTitle{color:var(--gold);font-size:1.15rem}
-#stopSheetName{font-weight:700;font-size:1rem}
+#stopSheetName{font-weight:700;font-size:1rem;margin-block:8px}
+#stopSheet .dialog-heading{margin-bottom:4px;padding-block:4px}
+#stopSheetBack{margin-top:0}
+#stopSheet #stopSheetBody .station-quotes{margin-block:10px}
+@media(max-height:480px){
+ :is(#fuelBookDialog,#stopSheet) .dialog-heading{position:static}
+ :is(#fuelBookDialog,#stopSheet){scroll-padding-block:12px}
+}
 #stopSheetStatus,#stopSheetNotice{padding:9px 10px;border-inline-start:3px solid var(--gold);background:var(--panel);margin-block:8px}
 #stopSheetNotice{overflow-wrap:anywhere}
 #stopSheetStatus[data-state=alert]{border-color:var(--red)}
 #stopSheetBack,.stop-sheet-actions button{width:100%;min-height:46px;line-height:1.35;white-space:normal;overflow-wrap:anywhere}
 #stopSheetRefresh{color:var(--gold)}
-#stopSheetHours summary{padding:12px 0;min-height:46px;color:var(--gold);font-weight:650;cursor:pointer}
-#stopSheetHours{border-block:1px solid var(--line);margin-block:10px}
+#stopSheetHelp summary,#stopSheetHours summary{padding:12px 0;min-height:46px;color:var(--gold);font-weight:650;cursor:pointer}
+#stopSheetHours{border-block:1px solid var(--line);margin-top:10px}
+#stopSheetHelp{margin:0 0 8px}
+#stopSheetHelp summary{color:inherit}
+#stopSheet .fuel-book-actions{margin-block:8px;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr))}
+#stopSheet .fuel-book-actions button{min-height:46px}
+#stopSheet #fuelBookMessage{font-size:.92rem}
 #stopSheetServices ul{padding-inline-start:20px}
 .stop-sheet-actions{display:flex;gap:8px;flex-wrap:wrap}
 .stop-sheet-actions button{flex:1 1 8rem}
