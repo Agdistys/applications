@@ -482,7 +482,15 @@
   <p id="preparedImportMessage" class="note" role="status"></p><button id="preparedImportApply" class="primary" type="button" disabled>Confirmer le remplacement</button>
 </dialog>
 <dialog id="guidanceDialog" class="guidance-dialog" aria-labelledby="guidanceTitle">
- <div class="dialog-heading"><h2 id="guidanceTitle">Guidage</h2><button id="guidanceClose" class="icon-btn" type="button" aria-label="Arrêter et fermer le guidage">×</button></div>
+ <div class="dialog-heading"><h2 id="guidanceTitle">Guidage</h2>
+ <details id="guidanceTarget" hidden>
+  <summary><span><strong id="guidanceTargetTitle"></strong><span id="guidanceTargetDistance"></span></span><span id="guidanceTargetName" dir="auto"></span></summary>
+  <div id="guidanceTargetDetails">
+   <p id="guidanceTargetAccess"></p>
+   <ol id="guidanceTargetUpcoming" aria-label="Ensuite"></ol>
+  </div>
+ </details>
+ <button id="guidanceClose" class="icon-btn" type="button" aria-label="Arrêter et fermer le guidage">×</button></div>
  <div class="guidance-instruction"><span id="guidanceArrow" class="guidance-arrow" aria-hidden="true">⌖</span><div><p id="guidanceDistance"></p><h3 id="guidanceInstruction">Prêt à partir</h3></div></div>
  <p id="guidanceStatus" class="app-notice" role="status">Le GPS n’est pas activé.</p>
  <div id="guidanceToll" class="guidance-toll" aria-label="Portion payante du trajet" hidden><strong id="guidanceTollTitle"></strong><span id="guidanceTollDistance"></span></div>

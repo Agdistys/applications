@@ -420,3 +420,23 @@ button.primary,button.primary:disabled,button.primary span,button.primary strong
 #roadTrialList article{border-top:1px solid var(--line);margin-top:16px;padding:16px 0 0}
 #roadTrialList p{margin:6px 0}
 @container(max-width:265px){.trial-grid,.trial-road{grid-template-columns:1fr}}
+
+/* Le prochain point routier partage le bandeau du guidage. */
+#guidanceTarget{flex:1;min-width:0;margin:0;padding:0;border:0;background:transparent}
+#guidanceTarget summary{display:grid;grid-template-columns:minmax(0,1fr) 24px;gap:2px 6px;min-height:44px;align-items:center;padding:0;cursor:pointer;list-style:none;color:var(--text);line-height:1.25}
+#guidanceTarget summary::-webkit-details-marker{display:none}
+#guidanceTarget summary::after{content:'⌄';grid-column:2;grid-row:1/3;justify-self:center;font-size:1.3rem}
+#guidanceTarget[open] summary::after{transform:rotate(180deg)}
+#guidanceTarget summary>span{grid-column:1;min-width:0}
+#guidanceTarget summary>span:first-child{color:#a7d6ff;font-size:1.05rem;font-weight:700}
+#guidanceTarget[data-kind=station] summary>span:first-child{color:#ffd06a}
+#guidanceTargetName{font-size:.94rem;font-weight:500;overflow-wrap:anywhere;line-height:1.3}
+#guidanceTarget:not([open]) #guidanceTargetName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#guidanceTarget[open]{max-height:36dvh;overflow:auto;overscroll-behavior:contain}
+#guidanceTargetDetails{font-size:.95rem;line-height:1.35;color:var(--muted)}
+#guidanceTargetDetails p,#guidanceTargetDetails ol{margin:8px 0}
+#guidanceTargetUpcoming{padding-inline-start:1.4rem}
+.guidance-pin{pointer-events:none}
+.guidance-pin .guidance-waypoint{box-sizing:border-box;display:grid;place-items:center;position:relative;width:32px;height:32px;font:700 20px/1 system-ui;background:white;border:2px solid #101521;color:#101521;border-radius:50%;box-shadow:0 2px 4px #0005}
+.guidance-pin .guidance-waypoint[data-kind=station]{background:#ffd06a;font-size:17px}
+.guidance-pin .guidance-waypoint::after{content:'';position:absolute;bottom:-10px;left:8px;border:6px solid transparent;border-top:9px solid #101521;border-bottom:0}
