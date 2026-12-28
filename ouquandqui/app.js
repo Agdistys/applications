@@ -1117,7 +1117,37 @@ function bindSources(){
 }
 
 
+// BEGIN STATION FUELS MODEL
 const fuelField={E10:"e10",Gazole:"gazole",SP98:"sp98",SP95:"sp95",E85:"e85",GPLc:"gplc"};
+// One projection per existing sample. The location and the chosen fuel still
+// determine the query, irrespective of which other prices a card displays.
+const stationFields=['id','adresse','cp','ville','geom','horaires','horaires_automate_24_24','services_service','carburants_indisponibles',
+ ...Object.values(fuelField).flatMap(f=>['prix','maj','rupture_type','rupture_debut'].map(k=>f+'_'+k))].join(',');
+function stationQuotes(row){
+ const unavailable=row.carburants_indisponibles;
+ const names=Array.isArray(unavailable)?unavailable:typeof unavailable==='string'?unavailable.split(/[,;|]/):[];
+ const blocked=new Set(names.filter(v=>typeof v==='string').map(v=>v.trim().toLowerCase()));
+ return Object.entries(fuelField).map(([fuel,key])=>{
+  const raw=row[key+'_prix'];
+  const n=typeof raw==='number'||typeof raw==='string'&&/^\d+(?:\.\d+)?$/.test(raw.trim())?Number(raw):NaN;
+  const price=n>.2&&n<4?n:null;
+  const type=String(row[key+'_rupture_type']??'').trim().toLowerCase().replaceAll('é','e');
+  const flag=type!==''&&type!=='null';
+  const since=row[key+'_rupture_debut'];
+  const outage=type==='temporaire'?'temporary':type==='definitive'?'permanent':
+   (flag||blocked.has(key)||since!=null&&since!=='')?'reported':null;
+  const updated=row[key+'_maj'];
+  return {fuel,price:outage?null:price,invalid:!outage&&price===null&&raw!=null&&raw!=='',
+   updated:typeof updated==='string'?updated:null,outage,since:typeof since==='string'?since:null};
+ });
+}
+function stationQuoteStatus(quote,receivedAt,now=Date.now()){
+ if(quote.outage)return quote.outage;
+ if(quote.price===null)return quote.invalid?'invalid':'missing';
+ const age=priceFreshness(quote.updated,now,receivedAt);
+ return age.reason?'undated':age.state;
+}
+// END STATION FUELS MODEL
 const log=[];
 let map=null, routeLayer=null, markerLayer=null, currentPos=null, activeAbort=null, deferredInstall=null;
 let trip=null, compared=[], busy=false,stationSearch=null,stationJob=null;
@@ -2808,8 +2838,8 @@ function bindPreparedTrips(){
  $('preparedDialog').addEventListener('close',()=>{preparedSequence++;preparedImport=null;preparedDraft=null});
 }
 
-function stationInfo(r){
-  return {postalCode:typeof r.cp==="string"?r.cp:null,hours:r.horaires??null,automate:r.horaires_automate_24_24??null,services:Array.isArray(r.services_service)?r.services_service.filter(s=>typeof s==="string").map(s=>s.trim()).filter(Boolean).slice(0,50):[],receivedAt:new Date().toISOString()};
+function stationInfo(r,quotes=stationQuotes(r)){
+  return {quotes,postalCode:typeof r.cp==="string"?r.cp:null,hours:r.horaires??null,automate:r.horaires_automate_24_24??null,services:Array.isArray(r.services_service)?r.services_service.filter(s=>typeof s==="string").map(s=>s.trim()).filter(Boolean).slice(0,50):[],receivedAt:new Date().toISOString()};
 }
 function hoursRows(raw){
   try{
@@ -2823,13 +2853,48 @@ function hoursRows(raw){
     });
   }catch{return []}
 }
+function stationParisDate(value){
+ const t=priceInstant(value);
+ return t===null?'':new Date(t).toLocaleString('fr-FR',{timeZone:'Europe/Paris',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
+}
+function stationFuelList(s,expired=false){
+ if(!s.quotes?.length)return '';
+ const now=Date.now(),received=stationParisDate(s.receivedAt),missing=[],rows=[];
+ const labels={recent:'Déclaré le',warning:'À vérifier · plus de 48 h',old:'Ancien · plus de 7 jours',undated:'Date absente ou non vérifiable',
+  temporary:'Rupture temporaire déclarée',permanent:'Rupture définitive déclarée',reported:'Indisponibilité signalée',invalid:'Prix non vérifiable'};
+ for(const q of s.quotes){
+  const state=stationQuoteStatus(q,s.receivedAt,now);
+  if(state==='missing'){missing.push(q.fuel);continue}
+  const when=state==='undated'?'':stationParisDate(q.outage?q.since:q.updated);
+  const date=when&&q.outage&&priceInstant(q.since)>now?'':when;
+  const note=labels[state]+(date?(q.outage?' depuis le ':state==='recent'?' ':' · ')+date:'');
+  const main=s.fuel===q.fuel;
+  const line='<div data-fuel-line="'+escapeHtml(q.fuel)+'" data-quote="'+state+'"><dt>'+escapeHtml(q.fuel)+(main?' <small>choisi</small>':'')+'</dt><dd>'+
+   (q.price===null?'':'<strong>'+fmt(q.price,3)+' €/L</strong>')+'<span>'+escapeHtml(note)+'</span></dd></div>';
+  if(main)rows.unshift(line);else rows.push(line);
+ }
+ return '<div class="station-quotes"><strong>Carburants et prix déclarés</strong>'+
+  (expired?'<p>Comparaison à actualiser. Prix du relevé précédent.</p>':'')+
+  (rows.length?'<dl>'+rows.join('')+'</dl>':'')+
+  (missing.length?'<p>Prix non renseigné · '+escapeHtml(missing.join(', '))+'</p>':'')+
+  '<p>DGCCRF · '+(received?'Données reçues le '+received+' (heures de Paris).':'Réception non datée.')+
+  ' Disponibilité à confirmer sur place.</p></div>';
+}
+function stationCounterInfo(s){
+ const schedule=stationSchedule(s.hours,s.automate),rows=hoursRows(s.hours);
+ const auto=schedule.conflict?'Indications contradictoires':schedule.automate==='yes'?'Oui':schedule.automate==='no'?'Non':'Non renseigné';
+ return '<p><strong>Horaires déclarés du guichet</strong></p>'+
+  (rows.length?'<ul>'+rows.map(h=>'<li>'+escapeHtml(h)+'</li>').join('')+'</ul>':'<p>Horaires non renseignés.</p>')+
+  '<p><strong>Automate 24 h/24</strong> · '+auto+'. Carburants accessibles à l’automate non précisés.</p>'+
+  '<p>Boutique · horaires non renseignés. Jours fériés et fermetures exceptionnelles à vérifier.</p>';
+}
 function renderStationDetails(s){
-  const rows=hoursRows(s.hours);
   $("stationTitle").textContent=s.city?`Station à ${s.city}`:"Station";
   $("stationDetails").innerHTML=`<p class="detail-address">${escapeHtml(s.address)}</p><p>${Number.isFinite(s.price)?`${escapeHtml(s.fuel)} : ${fmt(s.price,3)} €/L · ${escapeHtml(stationPriceText(s))}`:"Prix actuel non renseigné pour le carburant choisi."}</p>${Number.isFinite(s.distanceFromStart)?`<p>${fmt(s.distanceFromStart,1)} km depuis le départ · ${escapeHtml(stationRangeText(s.distanceFromStart))}</p>`:""}
-    <section class="detail-section"><h3>Horaires habituels à l’arrivée</h3><p class="station-opening" data-opening="${stationOpening(s).state}">${escapeHtml(openingText(s))}</p><p class="note">Départ + durée routière jusqu’à cette station, sans pauses ni trafic en direct. Jours fériés, fermetures exceptionnelles et disponibilité du carburant non vérifiés. L’automate déclaré ne précise pas les carburants accessibles.</p><h3>Horaires déclarés du guichet</h3><p class="note">Automate 24 h/24 : ${["Oui","Non"].includes(s.automate)?s.automate:"non renseigné"}. Le guichet, la boutique et l’automate sont distincts.</p>${rows.length?`<ul>${rows.map(row=>`<li>${escapeHtml(row)}</li>`).join("")}</ul>`:"<p>Horaires non renseignés.</p>"}</section>
+    <section class="detail-section"><h3>Horaires habituels à l’arrivée</h3><p class="station-opening" data-opening="${stationOpening(s).state}">${escapeHtml(openingText(s))}</p><p class="note">Départ + durée routière jusqu’à cette station, sans pauses ni trafic en direct.</p>${stationCounterInfo(s)}</section>
+    ${stationFuelList(s)}
     <section class="detail-section"><h3>Services déclarés</h3>${s.services?.length?`<ul>${s.services.map(service=>`<li>${escapeHtml(service)}</li>`).join("")}</ul>`:"<p>Services non renseignés.</p>"}</section>
-    <p class="note">Source DGCCRF : horaires déclaratifs, sans date de mise à jour des horaires. La date du prix ne date pas les horaires. Ouverture et disponibilité à confirmer sur place.${s.receivedAt?` Données reçues le ${escapeHtml(new Date(s.receivedAt).toLocaleString("fr-FR"))}.`:""}</p><a class="detail-source" href="https://data.economie.gouv.fr/explore/dataset/prix-des-carburants-en-france-flux-instantane-v2/" target="_blank" rel="noopener noreferrer">Source : données officielles des carburants ↗</a>`;
+    <p class="note">Source DGCCRF : horaires déclaratifs, sans date de mise à jour des horaires. La date du prix ne date pas les horaires. Ouverture à confirmer sur place.</p><a class="detail-source" href="https://data.economie.gouv.fr/explore/dataset/prix-des-carburants-en-france-flux-instantane-v2/" target="_blank" rel="noopener noreferrer">Source : données officielles des carburants ↗</a>`;
 }
 async function openStation(id){
   if(busy)return;
@@ -3443,22 +3508,18 @@ function geomPoint(g){
   return null;
 }
 function stationFrom(r,fuel){
-  const f=fuelField[fuel],p=geomPoint(r.geom),price=Number(r[`${f}_prix`]);
-  if(!p||!(price>.2&&price<4))return null;
-  const rupture=String(r[`${f}_rupture_type`]??"").trim().toLowerCase();
-  if(rupture && rupture!=="null")return null;
+  const p=geomPoint(r.geom),quotes=stationQuotes(r),selected=quotes.find(item=>item.fuel===fuel);
+  if(!p||!Number.isFinite(selected?.price))return null;
   return {
-    id:String(r.id),lat:p[0],lon:p[1],price,
-    updated:r[`${f}_maj`]||null,
+    id:String(r.id),lat:p[0],lon:p[1],price:selected.price,updated:selected.updated,
     address:[r.adresse,r.cp,r.ville].filter(Boolean).join(", "),
-    city:r.ville||"",...stationInfo(r),fuel
+    city:r.ville||"",...stationInfo(r,quotes),fuel
   };
 }
 async function stationsAround(p,fuel,radius=C.corridorRadiusKm,signal=activeAbort?.signal){
   const f=fuelField[fuel],[lat,lon]=p;
   const where=`within_distance(geom, geom'POINT(${lon} ${lat})', ${radius} km) and ${f}_prix is not null`;
-  const select=`id,adresse,cp,ville,geom,horaires,horaires_automate_24_24,services_service,${f}_prix,${f}_maj,${f}_rupture_type`;
-  const q=new URLSearchParams({limit:"100",where,select});
+  const q=new URLSearchParams({limit:"100",where,select:stationFields});
   const d=await getJSON(`${C.fuelApi}?${q}`,"Carburants",18000,signal,null,"fuel");
   const rows=Array.isArray(d.results)?d.results:[];
   return {stations:rows.map(r=>stationFrom(r,fuel)).filter(Boolean),limited:rows.length>=100||Number(d.total_count)>rows.length};
@@ -10503,19 +10564,23 @@ function guidanceFuelDescribe(s,f,view=fuelMarginView(s,f)){
  const localArrival=Number.isFinite(opening.arrival)?parisLocal(opening.arrival):null;
  const eta=localArrival?'Arrivée vers '+localArrival.slice(11,16)+' le '+localArrival.slice(8,10)+'/'+localArrival.slice(5,7)+' (Paris). ':'';
  const openingNote=s.pausesUnknown?'Arrivée et compatibilité des horaires inconnues : pauses aux étapes précédentes non renseignées.':opening.reason,openingShort=s.pausesUnknown?'Pauses précédentes inconnues':opening.state==='compatible'?opening.reason:opening.state==='outside'?'Hors horaires déclarés':'Horaires à confirmer';
- const date=value=>Number.isFinite(Date.parse(value))?new Date(value).toLocaleString('fr-FR'):'non renseignée';
  return '<div class="guidance-station-title"><strong><span aria-hidden="true">⛽ </span>Station '+s.number+'</strong><p>'+escapeHtml(s.address)+'</p></div>'+
  '<div class="guidance-station-prices"><div><strong>'+fmt(s.price,3)+' <small>€/L</small></strong><span>'+escapeHtml(f.options.fuel)+'</span></div><div><strong>'+money(s.real)+'</strong><span>Achat + détour</span></div></div><p class="guidance-station-price-note">'+escapeHtml(stationPriceText(s))+' · hors péages et autres frais</p>'+
  '<dl class="guidance-station-metrics"><div><dt><span aria-hidden="true">📍 </span>Jusqu’à la station</dt><dd>'+fuelAccessText(s.distanceFromStart)+' · environ '+Math.ceil(s.accessSeconds/60)+' min</dd></div><div><dt><span aria-hidden="true">↗ </span>Détour ajouté</dt><dd>+'+fmt(s.extraKm,1)+' km · +'+fmt(s.extraMin,1)+' min</dd></div></dl>'+
  '<ul class="guidance-station-alerts"><li data-margin="'+view.state+'">'+escapeHtml(view.text)+'</li><li>'+escapeHtml(openingShort)+'</li></ul>'+
- '<details class="guidance-station-info" data-guidance-info="'+escapeHtml(s.id)+'"><summary><span aria-hidden="true">ⓘ </span>Détails, horaires et services</summary><p class="fuel-range-detail">'+escapeHtml(view.detail)+'</p><p>Depuis la position relevée le '+new Date(f.origin.at).toLocaleString('fr-FR')+'. Insertion avant '+escapeHtml(next?.name||'l’étape suivante')+'. Temps de conduite estimé, hors pauses et trafic.</p><p>'+money(s.real)+' : achat '+money(s.purchase)+' + carburant du détour '+money(s.detourFuelCost)+'. Péages, stationnement et autres frais non compris.</p><p>'+escapeHtml(eta+openingNote)+'</p><p><strong>Horaires déclarés</strong></p>'+(hoursRows(s.hours).length?'<ul>'+hoursRows(s.hours).map(h=>'<li>'+escapeHtml(h)+'</li>').join('')+'</ul>':'<p>Horaires non renseignés.</p>')+'<p><strong>Services déclarés</strong></p><p>'+escapeHtml(s.services?.length?s.services.join(' · '):'Services non renseignés')+'</p><p>Horaires habituels, disponibilité et accès physique non vérifiés.</p><p>Prix déclaré : '+escapeHtml(date(s.updated))+'. Données reçues : '+escapeHtml(date(s.receivedAt))+'.</p></details>';
+ '<details class="guidance-station-info" data-guidance-info="'+escapeHtml(s.id)+'"><summary><span aria-hidden="true">ⓘ </span>Horaires, services et prix</summary><p class="fuel-range-detail">'+escapeHtml(view.detail)+'</p><p>Depuis la position relevée le '+new Date(f.origin.at).toLocaleString('fr-FR')+'. Insertion avant '+escapeHtml(next?.name||'l’étape suivante')+'. Temps de conduite estimé, hors pauses et trafic.</p><p>'+money(s.real)+' : achat '+money(s.purchase)+' + carburant du détour '+money(s.detourFuelCost)+'. Péages, stationnement et autres frais non compris.</p><p>'+escapeHtml(eta+openingNote)+'</p>'+
+ stationCounterInfo(s)+'<p><strong>Services déclarés</strong></p><p>'+escapeHtml(s.services?.length?s.services.join(' · '):'Services non renseignés')+'</p>'+
+ stationFuelList(s,view.state==='stale')+'</details>';
 }
 function guidanceFuelContent(id,html){
  const root=$(id),open=[...root.querySelectorAll('details[data-guidance-info][open]')].map(d=>d.dataset.guidanceInfo),active=document.activeElement,focus=root.contains(active)&&active.matches('summary')?active.parentElement.dataset.guidanceInfo:null;
  root.innerHTML=html;for(const d of root.querySelectorAll('details[data-guidance-info]')){d.open=open.includes(d.dataset.guidanceInfo);if(focus===d.dataset.guidanceInfo)d.querySelector('summary').focus({preventScroll:true})}
 }
 function guidanceFuelRenew(g,f){return !!(f.origin&&guidanceFuelNeedsPosition(f.origin.at,!!g.owner.toll)||!f.origin&&f.previous);}
-function guidanceFuelViewKey(g,f){const prices=rows=>(rows||[]).map(s=>priceFreshness(s.updated,Date.now(),s.receivedAt).state);return JSON.stringify([prices(f.rows),prices(f.previous?.rows),guidanceFuelRenew(g,f),f.origin&&guidanceFuelNeedsPosition(f.origin.at),f.previous&&guidanceFuelNeedsPosition(f.previous.origin.at)]);}
+function guidanceFuelViewKey(g,f){
+ const now=Date.now();
+ const prices=rows=>(rows||[]).map(s=>s.quotes.map(q=>stationQuoteStatus(q,s.receivedAt,now)));
+ return JSON.stringify([prices(f.rows),prices(f.previous?.rows),guidanceFuelRenew(g,f),f.origin&&guidanceFuelNeedsPosition(f.origin.at),f.previous&&guidanceFuelNeedsPosition(f.previous.origin.at)]);}
 function guidanceFuelOrderView(f,rows){
  const key=$('fuelOrderKey'),reverse=$('fuelOrderReverse'),choice=$('fuelOrderChoice');
  const active=f.sort,desc=!!active?.descending;
@@ -10661,7 +10726,7 @@ async function guidanceFuelSearch(more=false){
    const window=guidanceFuelWindow(options,baseline,f.replacing);if(!window.valid)throw Error(window.error+' Longueur restante : '+fmt(window.length,1)+' km.');
    f.origin=origin;f.nodes=nodes;f.baseline=baseline;f.basePath=guidanceFuelPath(baseline);f.window=window;const settings={radius:12,spacing:30,maxPoints:Math.min(24,C.maxFuelSamples),scope:'window'},section=stationCollectionSection(baseline.model.points.map(p=>[p[1],p[0]]),window,'window'),plan={...stationSampling(section.coords,30,settings.maxPoints),section};
    $('guidanceFuelOrigin').textContent='Position relevée le '+new Date(origin.at).toLocaleString('fr-FR')+' · précision ±'+Math.ceil(origin.accuracy)+' m. Recherche de '+fmt(window.min,1)+' à '+fmt(window.max,1)+' km sur la suite du trajet ; '+f.remaining.length+' étape(s) conservée(s).';
-   $('guidanceFuelStatus').textContent='Consultation des stations sur la portion choisie…';const found=await collectStations(section.coords,options.fuel,settings,plan,current,controller.signal);if(!current())return;f.found=found;const receivedAt=new Date().toISOString();const candidates=guidanceFuelCandidates(found.stations.map(s=>({...s,receivedAt})),baseline.model,nodes,window,f.replacing);f.queue=candidates.rows;f.geographicExcluded=candidates.excluded;
+   $('guidanceFuelStatus').textContent='Consultation des stations sur la portion choisie…';const found=await collectStations(section.coords,options.fuel,settings,plan,current,controller.signal);if(!current())return;f.found=found;const candidates=guidanceFuelCandidates(found.stations,baseline.model,nodes,window,f.replacing);f.queue=candidates.rows;f.geographicExcluded=candidates.excluded;
    const services=[...new Set([...options.services,...found.stations.flatMap(s=>s.services||[])])].sort((a,b)=>a.localeCompare(b,'fr'));$('guidanceFuelServices').innerHTML=services.map(x=>'<label class="check-label"><input type="checkbox" data-guidance-service value="'+escapeHtml(x)+'" '+(options.services.includes(x)?'checked':'')+'> '+escapeHtml(x)+'</label>').join('');
   }
   const end=Math.min(f.cursor+(g.owner.toll?1:20),f.queue.length);

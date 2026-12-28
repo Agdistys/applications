@@ -363,6 +363,16 @@ html[data-map-theme=night] .leaflet-control-attribution{background:#18181de8!imp
 .guidance-fuel-previous-card{border-top:1px solid var(--line);padding-block:12px;overflow-wrap:anywhere}#guidanceFuelPrevious{margin-block:16px}#guidanceFuelPrevious summary{color:var(--gold)}#fuelStatus:focus,#guidanceFuelStatus:focus{outline:2px solid var(--gold);outline-offset:4px}
 
 /* Guided station comparisons: essential figures first, source details on demand. */
+.station-quotes{border-top:1px solid var(--line);margin-block:14px;padding-block-start:12px;font-size:.88rem;overflow-wrap:anywhere}
+.station-quotes dl{margin:8px 0;font-variant-numeric:tabular-nums}
+.station-quotes dl>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+.station-quotes dt{font-weight:700}
+.station-quotes dd{margin:0;text-align:end}
+.station-quotes small,.station-quotes dd span{display:block;font-size:.82rem}
+.station-quotes p,.station-quotes dd span{color:var(--muted)}
+.station-quotes small,.station-quotes [data-quote]:not([data-quote=recent]) dd span{color:var(--gold)}
+.station-quotes :is([data-quote=reported],[data-quote=temporary],[data-quote=permanent]) dd span{font-weight:700}
+@container (max-width:17rem){.station-quotes dl>div{display:block}.station-quotes dt small{display:inline}.station-quotes dd{text-align:start}}
 .guidance-station-alerts [data-margin]{font-variant-numeric:tabular-nums}
 .guidance-station-alerts :is([data-margin=limit],[data-margin=low],[data-margin=reserve],[data-margin=empty],[data-margin=short]){font-weight:700;color:var(--gold)}
 .fuel-range-detail{border-inline-start:3px solid var(--gold);padding-inline-start:10px}
