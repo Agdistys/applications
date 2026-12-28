@@ -506,7 +506,18 @@
  </details>
  <button id="guidanceScreenAlert" type="button" class="ghost" hidden aria-controls="guidanceSettings" aria-label="Veille possible · voir les réglages de l’écran"><span aria-hidden="true">☾</span> Veille possible</button>
  <button id="guidanceClose" class="icon-btn" type="button" aria-label="Arrêter et fermer le guidage">×</button></div>
- <div class="guidance-instruction"><span id="guidanceArrow" class="guidance-arrow" aria-hidden="true">⌖</span><div><p id="guidanceDistance"></p><h3 id="guidanceInstruction">Prêt à partir</h3></div></div>
+ <div class="guidance-instruction">
+  <span id="guidanceArrow" class="guidance-arrow" aria-hidden="true">⌖</span>
+  <span id="guidanceRoundabout" aria-hidden="true" hidden>
+   <svg viewBox="0 0 56 56" fill="none" focusable="false">
+    <path d="M37 49.17A23 23 0 1 0 16 47.62" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+    <path d="M15 39 23 51 8 51Z" fill="currentColor"/>
+   </svg>
+   <strong id="guidanceExitNumber"></strong>
+  </span>
+  <div><p id="guidanceDistance"></p><h3 id="guidanceInstruction">Prêt à partir</h3><span class="sr-only" id="guidanceExitLabel"></span></div>
+  <div id="guidanceThen" hidden><span>Puis <span id="guidanceThenArrow" aria-hidden="true"></span></span> <span id="guidanceThenLabel"></span></div>
+ </div>
  <p id="guidanceNetwork" role="status" aria-atomic="true" hidden></p>
  <p id="guidanceStatus" class="app-notice" role="status">Le GPS n’est pas activé.</p>
  <section id="guidancePreview" aria-label="Parcours avant le départ" hidden>

@@ -9452,16 +9452,36 @@ function guidanceSpokenAction(step){
  const verbs={turn:'tournez',continue:'continuez',merge:'rejoignez la voie','on ramp':'prenez la bretelle','off ramp':'prenez la sortie',fork:'à la bifurcation, restez','end of road':'au bout de la route, tournez','roundabout turn':'au rond-point, tournez'};
  return verbs[step.type]+' '+side;
 }
-function guidancePair(model,state){
+// A second turn on screen describes the gap BETWEEN turns. Neither the
+// spoken nor the visual instruction can skip over a stop or another step.
+function guidanceTurnPair(model,state){
+ if(state?.status!=='active'||!state.next||!state.last||state.fork)return null;
  const {index,distance}=state.next,first=model.steps[index],second=model.steps[index+1];
- // Never join across stops, a ramp, a roundabout, or an unverified turn.
- const plain=s=>s?.type==='turn'&&['left','right'].includes(s.modifier)&&guidanceStepVisible(model,s);
- if(first.leg!==second?.leg||!plain(first)||!plain(second))return '';
+ if(!Number.isFinite(distance)||distance<0||distance>120||first?.leg!==state.leg||second?.leg!==state.leg)return null;
+ const plain=s=>s.type==='turn'&&['left','right'].includes(s.modifier)&&guidanceStepVisible(model,s);
+ if(!plain(first)||!plain(second)||guidancePastTurn(model,state))return null;
  const gap=second.at-first.at;
- if(gap<15||gap>80||distance<60||distance>120)return '';
- const speed=state.last.speed;
- if(!Number.isFinite(speed)||speed<0||distance<speed*6)return '';
- return ', puis '+(first.modifier===second.modifier?'encore ':'')+GUIDANCE_MODIFIERS[second.modifier]+' '+Math.round(gap/10)*10+' mètres plus loin';
+ if(!Number.isFinite(gap)||gap<15||gap>80)return null;
+ return {modifier:second.modifier,repeat:first.modifier===second.modifier,meters:Math.round(gap/10)*10};
+}
+// An exit instruction on its own does not identify an entry or a numbered
+// exit. Keep the numeral inside the junction only when both steps agree.
+function guidanceExitNumber(model,state){
+ if(state?.status!=='active'||!state.next||!state.last||state.fork)return null;
+ const {index}=state.next,step=model.steps[index];
+ if(!step||step.leg!==state.leg||!guidanceStepVisible(model,step)||
+    !Number.isInteger(step.exit)||step.exit<1||step.exit>99)return null;
+ if(step.type==='roundabout'||step.type==='rotary')return step.exit;
+ if(step.type!=='exit roundabout'&&step.type!=='exit rotary')return null;
+ const prior=model.steps[index-1];
+ return prior&&prior.leg===step.leg&&step.type==='exit '+prior.type&&prior.exit===step.exit?step.exit:null;
+}
+function guidancePair(model,state){
+ const pair=guidanceTurnPair(model,state);
+ if(!pair)return '';
+ const speed=state.last.speed,distance=state.next.distance;
+ if(distance<60||!Number.isFinite(speed)||speed<0||distance<speed*6)return '';
+ return ', puis '+(pair.repeat?'encore ':'')+GUIDANCE_MODIFIERS[pair.modifier]+' '+pair.meters+' mètres plus loin';
 }
 // Speed changes only the timing of the voice, never the projected route.
 // High-frequency callbacks share an anchor until there is enough movement
@@ -10811,6 +10831,24 @@ function guidanceConnectivity(){
   guidanceNetworkNotice(g);
  }else guidanceRender(g);
 }
+function guidanceLandmarks(g,next){
+ const s=next&&!g.invalid&&!g.recalculation&&!g.stationHold&&guidanceLocation(g.state,g.lastRaw,Date.now())?.mode==='route'?g.state:null;
+ const pair=guidanceTurnPair(g.model,s),exit=guidanceExitNumber(g.model,s);
+ const row=$('guidanceThen'),arrow=$('guidanceThenArrow'),label=$('guidanceThenLabel');
+ const symbol=pair?guidanceSymbol({type:'turn',modifier:pair.modifier}):'';
+ const detail=pair?(pair.repeat?'encore ':'')+GUIDANCE_MODIFIERS[pair.modifier]+' '+pair.meters+'\u00a0m plus loin':'';
+ if(arrow.textContent!==symbol)arrow.textContent=symbol;
+ if(label.textContent!==detail)label.textContent=detail;
+ row.hidden=!pair;
+ const ring=$('guidanceRoundabout'),number=$('guidanceExitNumber');
+ const value=exit===null?'':String(exit);
+ if(number.textContent!==value)number.textContent=value;
+ ring.hidden=exit===null;
+ $('guidanceArrow').hidden=exit!==null;
+ // The entry heading already includes its number.
+ const hint=exit!==null&&g.model.steps[next.index].type.startsWith('exit ')?'Sortie numéro '+value:'';
+ if($('guidanceExitLabel').textContent!==hint)$('guidanceExitLabel').textContent=hint;
+}
 function guidanceRender(g){
  if(guidance!==g||checkGuidanceStation(g,Date.now()))return;
  guidanceRangeRender(g);selectedTollGuidanceRender(g);const s=g.state;
@@ -10848,6 +10886,7 @@ function guidanceRender(g){
  $('guidanceArrow').textContent=stationApproach?'⛽':step?guidanceSymbol(step):g.loading?'…':s?.status==='arrived'?'⚑':s?.status==='stop'?'⏸':g.paused&&g.model?'⏸':'⌖';
  $('guidanceSkip').hidden=!skipAvailable(g);
  if(g.model)liveStationReadout(g);else guidanceStationReadout(g);
+ guidanceLandmarks(g,next);
  stopSheetControls(g);
  $('guidanceStatus').dataset.quiet=String(s?.status==='active'&&!g.paused&&!g.loading);
  $('guidanceTripStats').hidden=!next||!Number.isFinite(s.remaining)||!Number.isFinite(s.seconds);

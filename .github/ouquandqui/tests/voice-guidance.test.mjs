@@ -209,3 +209,72 @@ test('retour court vérifié sur cinq secondes avant tout recalcul',()=>{
   assert.equal(final.status,'offroute');assert.equal(final.phrase,undefined);
  }
 });
+
+// Screen and speech use the same validated pair of adjacent turns.
+function display({first={},second={},distance=100,speed=10,change={}}={}){
+ const a={...turn,...first},b={...turn,at:150,modifier:'right',...second};
+ const model={steps:[a,b],ends:[{at:500,node:{}},{at:700,node:{}}]};
+ const state={status:'active',leg:0,next:{index:0,distance},last:{at:10000,speed},progress:a.at-distance,...change};
+ return {model,state,then:m.guidanceTurnPair(model,state),voice:m.guidanceCue(model,state,null)?.text};
+}
+test('écran • la seconde direction correspond aux deux virages annoncés',()=>{
+ const {then,voice}=display();
+ assert.equal(then.modifier,'right');assert.equal(then.meters,50);assert.equal(then.repeat,false);
+ assert.equal(voice,'Dans 100 mètres, tournez à gauche, puis à droite 50 mètres plus loin.');
+ const same=display({second:{modifier:'left'}});
+ assert.equal(same.then.repeat,true);assert.match(same.voice,/puis encore à gauche/);
+});
+test('écran • deux virages proches même sans vitesse, aucun ajout à la voix',()=>{
+ for(const args of [{distance:20},{speed:null},{speed:26},{distance:0}]){
+  const {then,voice}=display(args);
+  assert.equal(then.meters,50);assert.doesNotMatch(voice,/puis/);
+ }
+});
+test('écran • portée bornée et distances arrondies comme la voix',()=>{
+ assert.equal(display({second:{at:115}}).then.meters,20);
+ assert.equal(display({distance:120,second:{at:180}}).then.meters,80);
+ for(const args of [{distance:121},{distance:-1},{distance:NaN},{second:{at:114.9}},{second:{at:180.1}},{second:{at:NaN}},
+  {change:{progress:101}},{change:{leg:1}},{change:{fork:{}}},{change:{last:null}},{change:{next:null}}])
+  assert.equal(display(args).then,null);
+});
+test('écran • ni double indication ambiguë, ni anticipation à travers un arrêt',()=>{
+ for(const invalid of [{type:'arrive'},{type:'fork'},{type:'continue'},{type:'roundabout',exit:3},{type:'off ramp'},
+  {type:'rotary',exit:2},{type:'exit rotary'},{modifier:'uturn'},{modifier:'straight'},{modifier:'slight left'},
+  {modifier:'sharp right'},{leg:1},{at:500}]){
+  assert.equal(display({first:invalid}).then,null);
+  assert.equal(display({second:invalid}).then,null);
+ }
+ for(const status of ['waiting','uncertain','paused','stop','arrived','offroute','recalculation-error'])
+  assert.equal(display({change:{status}}).then,null);
+});
+test('rond-point • maintenir le numéro confirmé à la sortie du même carrefour',()=>{
+ for(const type of ['rotary','roundabout']){
+  const {model,state}=display({first:{type,exit:3},second:{type:'exit '+type,exit:3}});
+  assert.equal(m.guidanceExitNumber(model,state),3);
+  assert.equal(m.guidanceExitNumber(model,{...state,next:{index:1,distance:36}}),3);
+  assert.equal(m.guidanceExitNumber(model,{...state,fork:{}}),null);
+  for(const status of ['arrived','uncertain','paused','offroute','stop'])
+   assert.equal(m.guidanceExitNumber(model,{...state,status}),null);
+ }
+});
+test('rond-point • pas de numéro déduit du nom ou d’une autre manœuvre',()=>{
+ for(const exit of [0,100,-2,NaN,null,undefined,3.5,'3']){
+  const {model,state}=display({first:{type:'roundabout',exit}});
+  assert.equal(m.guidanceExitNumber(model,state),null);
+ }
+ for(const first of [{type:'turn',exit:2},{type:'roundabout turn',exit:2},{type:'exit rotary',exit:2}]){
+  const {model,state}=display({first});assert.equal(m.guidanceExitNumber(model,state),null);
+ }
+ for(const second of [{exit:1},{exit:undefined},{leg:1},{type:'exit roundabout'},{type:'turn'}]){
+  const {model,state}=display({first:{type:'rotary',exit:2},second:{type:'exit rotary',exit:2,...second}});
+  assert.equal(m.guidanceExitNumber(model,{...state,next:{index:1,distance:12}}),null);
+ }
+});
+test('écran • jamais de numéro ni de paire repris de la manœuvre précédente',()=>{
+ const {model,state}=display({first:{type:'roundabout',exit:2},second:{type:'turn'}});
+ const next={...state,next:{index:1,distance:45}};
+ assert.equal(m.guidanceExitNumber(model,next),null);
+ assert.equal(m.guidanceTurnPair(model,next),null);
+ assert.equal(m.guidanceExitNumber(model,{...state,leg:1}),null);
+ assert.equal(m.guidanceExitNumber(model,{...state,next:null}),null);
+});
