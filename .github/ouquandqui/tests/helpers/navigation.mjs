@@ -15,13 +15,13 @@ export function reply(url){
  const u=new URL(url),p=u.searchParams,ign=u.pathname.includes('itineraire'),nodes=ign?[p.get('start'),...(p.get('intermediates')?.split('|')||[]),p.get('end')].map(x=>x.split(',').map(Number)):u.pathname.split('/').at(-1).split(';').map(x=>x.split(',').map(Number)),r=road(nodes,ign?'ign':'osrm');
  return ign?{...r,resource:'bdtopo-osrm',resourceVersion:'test',profile:p.get('profile'),optimization:p.get('optimization'),crs:'EPSG:4326',distanceUnit:'meter',timeUnit:'second',portions:r.legs,constraints:p.has('constraints')?[{type:'banned',key:'waytype',operator:'=',value:'autoroute'}]:[]}:{code:'Ok',routes:[r],waypoints:nodes.map(location=>({location}))};
 }
-export async function fixture(page,{ign=false,leaflet=false}={}){
+export async function fixture(page,{ign=false,leaflet=false,routeReply=reply}={}){
  await mockDragonRoute(page);
  await page.route('**/applications/ouquandqui/app.js',async r=>{const response=await r.fetch();const source=await response.text();await r.fulfill({response,body:source.replace('// END GUIDANCE CONTROLLER',`window.navTest={route:()=>JSON.stringify(trip.base),multi:(route,points)=>{multiActive={plan:{route,routing:structuredClone(trip.routing),nodes:points.map((p,i)=>({point:[p[1],p[0]],kind:i===0?'start':i===points.length-1?'end':'station',name:'Point public '+i})),name:'Parcours public'}}},station:(via,p)=>{selectedStop={station:{id:'public',address:'Station publique',lat:p[1],lon:p[0]},via,confirmedAt:Date.now()}}};\n// END GUIDANCE CONTROLLER`)})});
  const calls=[],errors=[],control={};page.on('pageerror',e=>errors.push(e.message));
  if(leaflet){await page.route('https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js',r=>r.fulfill({path:'node_modules/leaflet/dist/leaflet.js',contentType:'application/javascript'}));await page.route('https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css',r=>r.fulfill({path:'node_modules/leaflet/dist/leaflet.css',contentType:'text/css'}));}
  await page.route(geocodingPattern,r=>{const b=new URL(r.request().url()).searchParams.get('q').includes('Valence');return r.fulfill({json:placesResponse(addressFeature(...(b?end:start),b?'Arrivée publique':'Départ public'))})});
- for(const pattern of ['https://router.project-osrm.org/route/v1/driving/**','https://data.geopf.fr/navigation/itineraire?**'])await page.route(pattern,r=>{calls.push(r.request().url());return control.reply?control.reply(r):r.fulfill({json:reply(r.request().url())})});
+ for(const pattern of ['https://router.project-osrm.org/route/v1/driving/**','https://data.geopf.fr/navigation/itineraire?**'])await page.route(pattern,r=>{calls.push(r.request().url());return control.reply?control.reply(r):r.fulfill({json:routeReply(r.request().url())})});
  await page.addInitScript(()=>{
   window.gpsTest={watches:[],cleared:[],callbacks:[],spoken:[],cancelled:0,wakes:[],released:0};
   Object.defineProperty(navigator,'geolocation',{configurable:true,value:{watchPosition(ok,fail,options){const id=gpsTest.watches.length;gpsTest.watches.push({id,options});gpsTest.callbacks.push({ok,fail});return id},clearWatch(id){gpsTest.cleared.push(id)}}});

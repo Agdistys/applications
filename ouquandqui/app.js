@@ -8441,31 +8441,76 @@ function guidanceProjection(p,s){
 function guidanceNextLeg(model,state){
  if(state?.status!=='stop'||!Number.isInteger(state.leg)||state.leg<0||state.leg>=model.ends.length-1)throw Error('Étape intermédiaire atteinte requise pour reprendre.');
  const end=model.ends[state.leg],leg=state.leg+1;
- return {...state,leg,progress:end.at,status:'waiting',last:null,nearSince:null,entry:{leg,at:end.at,point:end.point}};
+ return {...state,leg,fork:null,progress:end.at,status:'waiting',last:null,nearSince:null,entry:{leg,at:end.at,point:end.point}};
 }
-function guidanceUncertain(state,message){return {...state,status:'uncertain',message,next:null,remaining:null,nearSince:null,offSince:null,offCount:0};}
+function guidanceUncertain(state,message){
+ // Keep the accepted fix for continuity, never a partial recovery or arrival.
+ const fork=state.fork?{observedAt:state.fork.observedAt,candidate:null}:null;
+ return {...state,fork,status:'uncertain',message,next:null,remaining:null,seconds:null,nearSince:null,offSince:null,offCount:0};
+}
+function guidanceObservedAt(state){
+ return Math.max(state?.last?.at??-Infinity,state?.fork?.observedAt??-Infinity);
+}
+function guidanceDifferentBranch(best,other){
+ const gap=Math.abs(best.at-other.at);
+ // Two projections can be a short distance apart on the map yet separated
+ // by a hairpin on the route. Adjacent samples on an ordinary bend are fine.
+ if(gap>100)return true;
+ return gap>24&&gap>12+1.75*guidanceMeters(best.point,other.point);
+}
+function guidanceHoldBranch(prior,fix,candidate=null){
+ const message=candidate?'Confirmation de la position en cours.':'Routes proches. Indications suspendues.';
+ return {...guidanceUncertain(prior,message),fork:{observedAt:fix.at,candidate}};
+}
+function guidanceCheckBranch(prior,fix,projection){
+ const previous=prior.fork.candidate;
+ const next={at:fix.at,progress:projection.at,point:fix.point,accuracy:fix.accuracy};
+ if(!previous||fix.at-previous.at>8000)return guidanceHoldBranch(prior,fix,next);
+ const dt=(fix.at-previous.at)/1000;
+ const delta=projection.at-previous.progress;
+ const slack=Math.min(25,previous.accuracy+fix.accuracy);
+ const direct=guidanceMeters(previous.point,fix.point);
+ // A different exit, a jump or a reversal restarts the pair. Closely spaced
+ // readings cannot confirm a branch merely by increasing the callback count.
+ if(delta < -Math.max(6,slack)||delta>direct+slack+15||direct>dt*55+slack+10){
+  return guidanceHoldBranch(prior,fix,next);
+ }
+ if(dt<1)return guidanceHoldBranch(prior,fix,previous);
+ return null;
+}
 function guidanceTrack(model,state,raw,now){
  let prior={leg:0,progress:0,last:null,offSince:null,offCount:0,nearSince:null,...state};
  let fix;try{fix=guidanceFix(raw,now)}catch(e){return guidanceUncertain(prior,e.message);}
- if(prior.last&&fix.at<=prior.last.at)return {...prior,ignored:true};
+ const observedAt=guidanceObservedAt(prior);
+ if(fix.at<=observedAt)return {...prior,ignored:true};
+ if(prior.ignored)delete prior.ignored;
  // An interrupted sequence cannot confirm arrival or an off-route event.
  // Retain progress/last for jump detection even if the watchdog did not run.
- if(prior.last&&fix.at-prior.last.at>15000)prior=guidanceUncertain(prior,'Nouvelle réception GPS après interruption.');
+ if(Number.isFinite(observedAt)&&fix.at-observedAt>15000)prior=guidanceUncertain(prior,'Nouvelle réception GPS après interruption.');
  const candidates=model.segments.filter(s=>s.leg===prior.leg).map(s=>guidanceProjection(fix.point,s)).sort((a,b)=>a.offset-b.offset);
  const cutoff=Math.max(40,fix.accuracy*2),nearest=candidates[0];
- if(!nearest||nearest.offset>cutoff){const offSince=prior.offSince??fix.at,offCount=(prior.offCount||0)+1,confirmed=offCount>=3&&fix.at-offSince>=5000;return {...prior,last:fix,offSince,offCount,nearSince:null,status:confirmed?'offroute':'uncertain',message:confirmed?'Écart au trajet confirmé. Recalculer depuis la position actuelle.':'Position éloignée du trajet : vérification en cours.',next:null,remaining:null};}
+ if(!nearest||nearest.offset>cutoff){const offSince=prior.offSince??fix.at,offCount=(prior.offCount||0)+1,confirmed=offCount>=3&&fix.at-offSince>=5000;return {...prior,last:fix,fork:prior.fork?{observedAt:fix.at,candidate:null}:null,offSince,offCount,nearSince:null,status:confirmed?'offroute':'uncertain',message:confirmed?'Écart au trajet confirmé. Recalculer depuis la position actuelle.':'Position éloignée du trajet : vérification en cours.',next:null,remaining:null};}
  const elapsed=prior.last?Math.max(0,(fix.at-prior.last.at)/1000):null;
  const nearby=candidates.filter(p=>p.offset<=nearest.offset+Math.max(8,Math.min(20,fix.accuracy))&&p.offset<=cutoff);
  const entry=prior.entry,endOfPrevious=model.ends[prior.leg-1],atEntry=!prior.last&&entry?.leg===prior.leg&&endOfPrevious&&entry.at===endOfPrevious.at&&guidanceMeters(entry.point,endOfPrevious.point)<.01&&guidanceMeters(fix.point,endOfPrevious.point)<=50;
- const reachable=prior.last?nearby.filter(p=>p.at>=prior.progress-50&&p.at<=prior.progress+Math.max(120,elapsed*70+2*fix.accuracy)):atEntry?nearby.filter(p=>p.at>=entry.at&&p.at<=entry.at+100):nearby;
- if(!reachable.length&&nearest.at<prior.progress-60){const offSince=prior.offSince??fix.at,offCount=(prior.offCount||0)+1,confirmed=offCount>=3&&fix.at-offSince>=5000;return {...prior,last:fix,offSince,offCount,nearSince:null,status:confirmed?'offroute':'uncertain',message:confirmed?'Retour en arrière confirmé. Recalculer depuis la position actuelle.':'Progression en arrière : vérification en cours.',next:null,remaining:null};}
+ // Pausing discards the speed anchor, not the progress already confirmed.
+ const reachable=nearby.filter(p=>{
+  if(atEntry)return p.at>=entry.at&&p.at<=entry.at+100;
+  if(p.at<prior.progress-50)return false;
+  return !prior.last||p.at<=prior.progress+Math.max(120,elapsed*70+2*fix.accuracy);
+ });
+ if(!reachable.length&&nearest.at<prior.progress-60){const offSince=prior.offSince??fix.at,offCount=(prior.offCount||0)+1,confirmed=offCount>=3&&fix.at-offSince>=5000;return {...prior,last:fix,fork:prior.fork?{observedAt:fix.at,candidate:null}:null,offSince,offCount,nearSince:null,status:confirmed?'offroute':'uncertain',message:confirmed?'Retour en arrière confirmé. Recalculer depuis la position actuelle.':'Progression en arrière : vérification en cours.',next:null,remaining:null};}
  if(!reachable.length)return guidanceUncertain(prior,'Saut de position non confirmé : indications suspendues.');
  const best=reachable.sort((a,b)=>a.offset-b.offset)[0];
- if(reachable.some(p=>Math.abs(p.at-best.at)>100))return guidanceUncertain(prior,'Plusieurs portions proches : position sur le trajet à confirmer.');
+ if(reachable.some(p=>guidanceDifferentBranch(best,p)))return guidanceHoldBranch(prior,fix);
+ if(prior.fork){
+  const hold=guidanceCheckBranch(prior,fix,best);
+  if(hold)return hold;
+ }
  const progress=Math.max(prior.progress,best.at),end=model.ends[prior.leg],near=end.at-progress<25&&guidanceMeters(fix.point,end.point)<=Math.max(15,Math.min(35,fix.accuracy*1.5)),nearSince=near?(prior.nearSince??fix.at):null;
  const reached=near&&fix.at-nearSince>=2000,final=prior.leg===model.ends.length-1,next=model.steps.find(s=>s.leg===prior.leg&&s.type!=='depart'&&s.at>=progress-8)||model.steps.findLast(s=>s.leg===prior.leg);
  const remaining=model.meters-progress,seconds=model.steps.reduce((n,s)=>n+(s.end>progress?s.duration*Math.min(1,(s.end-progress)/Math.max(.01,s.end-s.at)):0),0);
- return {...prior,last:fix,progress,entry:null,offCount:0,offSince:null,nearSince,status:reached?(final?'arrived':'stop'):'active',message:reached?(final?'Destination atteinte à proximité du point calculé.':'Étape atteinte : reprendre le guidage après l’arrêt.'):'Position suivie sur le trajet.',next:reached?null:{text:next.text,distance:Math.max(0,next.at-progress),index:model.steps.indexOf(next)},remaining,seconds,snapped:best.point,ignored:false};
+ return {...prior,last:fix,fork:null,progress,entry:null,offCount:0,offSince:null,nearSince,status:reached?(final?'arrived':'stop'):'active',message:reached?(final?'Destination atteinte à proximité du point calculé.':'Étape atteinte : reprendre le guidage après l’arrêt.'):'Position suivie sur le trajet.',next:reached?null:{text:next.text,distance:Math.max(0,next.at-progress),index:model.steps.indexOf(next)},remaining,seconds,snapped:best.point,ignored:false};
 }
 // END GUIDANCE MODEL
 
@@ -8797,7 +8842,7 @@ function guidanceRender(g){
  $('guidanceFollow').hidden=!g.model||g.follow;$('guidanceFollow').setAttribute('aria-pressed',String(g.follow));
  const next=!g.paused&&!g.loading&&s?.status==='active'?s.next:null;
  $('guidanceDistance').textContent=next?(next.distance<20?'À proximité':next.distance<1000?'Dans '+Math.round(next.distance/10)*10+' m':'Dans '+fmt(next.distance/1000,1)+' km'):'';
- $('guidanceInstruction').textContent=next?next.text:g.loading?'Préparation des indications…':s?.status==='arrived'?'Arrivée':s?.status==='stop'?'Arrêt à l’étape':g.paused?(g.model?'Guidage en pause':'Prêt à partir'):'Recherche GPS…';
+ $('guidanceInstruction').textContent=next?next.text:g.loading?'Préparation des indications…':s?.status==='arrived'?'Arrivée':s?.status==='stop'?'Arrêt à l’étape':g.paused?(g.model?'Guidage en pause':'Prêt à partir'):s?.fork&&s.status==='uncertain'?'Position à confirmer':'Recherche GPS…';
  const message=g.loading?'Recherche des instructions du trajet…':s?.message||'Le GPS n’est pas activé.';if($('guidanceStatus').textContent!==message)$('guidanceStatus').textContent=message;
  // Show a directional symbol only for a currently qualified instruction.
  const step=next?g.model.steps[next.index]:null;
@@ -8814,10 +8859,10 @@ function guidanceRender(g){
 }
 function guidanceWatch(g){
  if(!guidanceCurrent(g)||!g.model||document.hidden||['stop','arrived'].includes(g.state?.status))return;if(!navigator.geolocation){guidancePause('Géolocalisation indisponible sur cet appareil.');return}
- g.paused=false;g.state={leg:0,progress:0,...g.state,status:'waiting',last:null,next:null,nearSince:null,offSince:null,offCount:0,message:'Recherche de la position GPS…'};const epoch=++g.watchEpoch;
+ g.paused=false;g.state={leg:0,progress:0,...g.state,fork:g.state?.fork?{observedAt:g.state.fork.observedAt,candidate:null}:null,status:'waiting',last:null,next:null,nearSince:null,offSince:null,offCount:0,message:'Recherche de la position GPS…'};const epoch=++g.watchEpoch;
  try{const watch=navigator.geolocation.watchPosition(raw=>{
-  if(!guidanceCurrent(g)||g.paused||g.watchEpoch!==epoch)return;g.lastRaw=raw;
-  const s=guidanceTrack(g.model,g.state,raw,Date.now());if(s.ignored)return;g.range=guidanceRangeAdvance(g.range,s,g.rangeRevision||0,Date.now());g.state=s;
+  if(!guidanceCurrent(g)||g.paused||g.watchEpoch!==epoch)return;
+  const s=guidanceTrack(g.model,g.state,raw,Date.now());if(s.ignored)return;g.lastRaw=raw;g.range=guidanceRangeAdvance(g.range,s,g.rangeRevision||0,Date.now());g.state=s;
   try{selectedTollObserve(g,s)}catch(e){g.state={...s,status:'uncertain',next:null,message:e.message};guidanceRender(g);return}
   if(s.status==='arrived'||s.status==='stop'){g.paused=true;g.epoch++;g.controller?.abort();g.controller=null;g.loading=false;guidanceReleaseWatch(g);}
   guidanceRender(g);
@@ -8857,7 +8902,8 @@ function guidanceOpen(){
   if(g.fuel&&!g.fuel.busy){const f=g.fuel,key=guidanceFuelViewKey(g,f);if(f.priceKey!==key)guidanceFuelRender(g,f)}
   if(g.fuel&&g.fuel.origin&&(Date.now()<g.fuel.origin.at||Date.now()-g.fuel.origin.at>300000)&&!g.fuel.expiryShown){g.fuel.expiryShown=true;g.fuel.controller?.abort();g.fuel.busy=false;guidanceFuelRender(g,g.fuel);}
 if(!guidanceCurrent(g)&&!g.invalid){g.invalid=true;guidancePause('Trajet ou paramètres modifiés. Fermer puis préparer à nouveau le guidage.');return}
-  if(!g.paused&&g.state?.last&&Date.now()-g.state.last.at>15000){g.state=guidanceUncertain(g.state,'Position GPS trop ancienne : indications suspendues.');guidanceRender(g);}
+  const observedAt=guidanceObservedAt(g.state);
+  if(!g.paused&&Number.isFinite(observedAt)&&Date.now()-observedAt>15000){g.state=guidanceUncertain(g.state,'Position GPS trop ancienne : indications suspendues.');guidanceRender(g);}
  },1000);
 }
 function bindGuidance(){
