@@ -19,3 +19,25 @@ test('délai du service en secondes ou date, minimum et valeur de repli',()=>{
  assert.equal(ctx.quickPoiRetryDelay('0',now),5000);
  for(const value of [null,'','indisponible','-1'])assert.equal(ctx.quickPoiRetryDelay(value,now),60000);
 });
+
+test('zones de guidage • prochaine étape, arrivée et carte sans conversion en position GPS',()=>{
+ const nodes=[{point:[45,5]},{kind:'station',point:[45.00123,5.00056]},{point:[45.01,5.01]}];
+ const zones=ctx.routeNearZones(nodes,0,[45.234567,5.123456]);
+ assert.deepEqual(Array.from(zones,x=>x.key),['next','end','map','start']);
+ assert.deepEqual(Array.from(zones[0].center),[45.001,5.001]);
+ assert.deepEqual(Array.from(zones[2].center),[45.235,5.123]);
+ assert.deepEqual(nodes[1].point,[45.00123,5.00056]);
+ assert.deepEqual(Array.from(ctx.routeNearZones(nodes,1,[Infinity,5]),x=>x.key),['end','start']);
+});
+test('lieu choisi • un lieu sans adresse conserve son point et sa source sans inventer des horaires',()=>{
+ const entry=ctx.quickPoiRows({elements:[row(1,{amenity:'atm',name:'   '})]},'atm',center)[0];
+ const a=ctx.quickPoiItem(entry,'2026-12-28T00:00:00Z');
+ assert.match(a.value,/45.76100/);assert.equal(a.name,'Distributeur de billets');
+ assert.equal(a.place.source,'osm');assert.equal(a.place.lat,45.761);
+ assert.ok(ctx.quickPoiFacts(entry).every(([,v])=>v===''));
+});
+test('eau • déclarations contradictoires ou douteuses et accès privé ne sont pas retenus',()=>{
+ const water={amenity:'drinking_water'};
+ const elements=[row(1,{...water,drinking_water:'conditional'}),row(2,{...water,access:' Private '}),row(3,{...water,drinking_water:'unknown'}),row(4,{...water,drinking_water:'yes'})];
+ assert.deepEqual(Array.from(ctx.quickPoiRows({elements},'water',center),x=>x.id),['node/4']);
+});

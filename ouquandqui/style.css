@@ -411,6 +411,16 @@ html[data-map-theme=night] .leaflet-control-attribution{background:#18181de8!imp
 #routeSearchStatus:not(:empty){font-weight:600;color:var(--gold)}
 #routeSearchOnline{border-bottom:1px solid var(--line);padding-bottom:8px}
 #routeSearchResults small{font-variant-numeric:tabular-nums}
+#routeNearShortcuts,.route-near-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#routeNearShortcuts button{font-size:.92rem;min-width:0;text-align:left;padding:7px;margin:0}
+#routeNearTitle,#routeNearStatus{color:var(--gold)}
+.route-near-fields{grid-template-columns:minmax(0,2fr) minmax(5.5rem,1fr)}
+#routeNearGo,#routeNearCancel{width:100%}
+#routeNearGo{background:var(--gold);color:#09090e}
+#routeNearDetails summary{min-height:44px;padding-block:12px}
+#routeNearDetails p{overflow-wrap:anywhere}
+#routeNearSource{margin-bottom:10px}
+@media(max-width:21rem){#routeNearShortcuts,.route-near-fields{grid-template-columns:minmax(0,1fr)}}
 #routeBookClose{flex:none;min-width:46px}
 #routeBookName{font-size:1.24rem;margin:16px 0 6px;color:var(--gold)}
 #routeBookPoint{color:var(--green);font-variant-numeric:tabular-nums}

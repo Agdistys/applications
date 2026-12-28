@@ -662,23 +662,54 @@
  </div>
  <p class="note" id="routeBookPause"></p>
  <div id="routeBookBrowse">
-  <form id="routeSearchForm">
-   <label id="routeSearchLabel" for="routeBookSearch">Rechercher dans le carnet</label>
-   <div class="route-search-row">
-    <input id="routeBookSearch" type="search" autocomplete="off" placeholder="Nom, dossier, station…">
-    <button class="primary" id="routeSearchGo" type="submit" hidden>Chercher</button>
+  <div id="routeAddressPane">
+   <form id="routeSearchForm">
+    <label id="routeSearchLabel" for="routeBookSearch">Rechercher dans le carnet</label>
+    <div class="route-search-row">
+     <input id="routeBookSearch" type="search" autocomplete="off" placeholder="Nom, dossier, station…">
+     <button class="primary" id="routeSearchGo" type="submit" hidden>Chercher</button>
+    </div>
+   </form>
+   <div id="routeSearchOnline" hidden>
+    <p class="note" id="routeSearchHint">« Chercher » envoie la saisie à l’IGN.</p>
+    <div id="routeNearShortcuts" role="group" aria-label="Recherches rapides">
+     <button type="button" class="ghost" data-near="supermarket">🛒 Supermarché</button>
+     <button type="button" class="ghost" data-near="water">🚰 Eau</button>
+     <button type="button" class="ghost" data-near="toilets">🚻 Toilettes</button>
+     <button type="button" class="ghost" data-near="atm">💳 Distributeur</button>
+    </div>
+    <p id="routeSearchStatus" role="status" tabindex="-1"></p>
+    <button id="routeSearchCancel" class="ghost" type="button" hidden>Annuler la recherche</button>
+    <div id="routeSearchResults" class="route-place-list"></div>
    </div>
-  </form>
-  <div id="routeSearchOnline" hidden>
-   <p class="note" id="routeSearchHint">« Chercher » envoie la saisie à l’IGN.</p>
-   <p id="routeSearchStatus" role="status" tabindex="-1"></p>
-   <button id="routeSearchCancel" class="ghost" type="button" hidden>Annuler la recherche</button>
-   <div id="routeSearchResults" class="route-place-list"></div>
+   <label for="routeBookFolder" id="routeFolderLabel">Dossier ou favoris</label>
+   <select id="routeBookFolder"></select>
+   <p id="routeBookCount" class="note" role="status"></p>
+   <div id="routeBookList" class="route-place-list"></div>
   </div>
-  <label for="routeBookFolder" id="routeFolderLabel">Dossier ou favoris</label>
-  <select id="routeBookFolder"></select>
-  <p id="routeBookCount" class="note" role="status"></p>
-  <div id="routeBookList" class="route-place-list"></div>
+  <div id="routeNear" hidden>
+   <button type="button" class="ghost" id="routeNearBack">← Retour à la recherche</button>
+   <div class="section-heading">
+    <h3 id="routeNearTitle" tabindex="-1"></h3>
+    <details class="section-info" id="routeNearInfo">
+     <summary aria-label="Informations sur la recherche de proximité">ⓘ</summary>
+     <p class="note">La recherche envoie à Overpass la catégorie, le rayon et le centre arrondi à trois décimales. Le service peut voir l’adresse IP. Cette demande ne contient ni le carnet, ni la saisie, ni le tracé. Les résultats peuvent être réutilisés pendant cinq minutes.</p>
+    </details>
+   </div>
+   <div class="route-near-fields">
+    <div><label for="routeNearArea">Autour de</label><select id="routeNearArea"></select></div>
+    <div><label for="routeNearRadius">Rayon</label><select id="routeNearRadius"><option value="1000">1 km</option><option value="3000">3 km</option></select></div>
+   </div>
+   <p id="routeNearCenter" class="note" dir="auto"></p>
+   <button type="button" id="routeNearGo" class="primary" aria-describedby="routeNearCenter">Chercher dans cette zone</button>
+   <button type="button" id="routeNearCancel" class="ghost" hidden>Annuler la recherche</button>
+   <p id="routeNearStatus" role="status" tabindex="-1"></p>
+   <div id="routeNearSource" hidden>
+    <p class="note"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a> · <span id="routeNearStamp"></span></p>
+    <p class="note">Distances à vol d’oiseau. Accès et ouverture à vérifier.</p>
+   </div>
+   <div id="routeNearList" class="route-place-list"></div>
+  </div>
  </div>
  <div id="routeBookReview" hidden>
   <button type="button" class="ghost" id="routeBookEdit">← Autres adresses</button>
@@ -686,6 +717,7 @@
   <p id="routeBookValue" dir="auto"></p>
   <p id="routeBookPoint"></p>
   <p id="routeBookSource" class="note" dir="auto"></p>
+  <details id="routeNearDetails" hidden><summary>Horaires et accès</summary><div id="routeNearFacts"></div></details>
   <div id="routeBookImpact">
    <strong>Changer d’arrivée ?</strong>
    <p id="routeBookOrigin"></p><p id="routeBookLoss"></p>

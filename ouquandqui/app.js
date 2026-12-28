@@ -2003,6 +2003,111 @@ function routeSearchRows(places,stamp){
 }
 // END ROUTE ADDRESS MODEL
 
+function routeNearReset(job){
+ const near=job.near;
+ if(near){
+  const request=near.request;
+  near.request=null;request?.abort();
+ }
+ $('routeNearList').replaceChildren();$('routeNearSource').hidden=true;
+ $('routeNearStatus').textContent='';$('routeNearStamp').textContent='';
+ $('routeNearGo').disabled=false;$('routeNearCancel').hidden=true;
+}
+function routeNearLeave(job,focus=false){
+ if(!job.near)return;
+ const button=job.near.opener;
+ routeNearReset(job);job.near=null;
+ $('routeNear').hidden=true;$('routeAddressPane').hidden=false;
+ $('routeNearArea').replaceChildren();$('routeNearCenter').textContent='';
+ $('routeNearInfo').open=false;
+ if(focus)button.focus();
+}
+function routeNearZone(job){
+ return job.near.zones.find(z=>z.key===$('routeNearArea').value);
+}
+function routeNearUpdate(job){
+ routeNearReset(job);
+ const zone=routeNearZone(job);
+ $('routeNearGo').disabled=!zone;
+ $('routeNearCenter').textContent=zone?[zone.name,'Centre arrondi · '+zone.center.map(v=>v.toFixed(3)).join(' / ')].filter(Boolean).join(' · '):'Zone indisponible.';
+}
+function routeNearOpen(button){
+ const job=guidance?.bookPanel;
+ if(!job?.search||job.chosen||job.near||!routeBookReady(job))return;
+ if(job.request)routeSearchCancel(job);
+ const category=button.dataset.near;
+ if(!Object.hasOwn(QUICK_POI_CATEGORIES,category))return;
+ let center;
+ try{const c=guidance.map?.getCenter();if(c)center=[c.lat,c.lng]}catch{}
+ const zones=routeNearZones(guidance.nodes,job.leg??0,center);
+ job.near={category,zones,opener:button};
+ $('routeAddressPane').hidden=true;$('routeNear').hidden=false;
+ $('routeNearTitle').textContent=QUICK_POI_CATEGORIES[category].label;
+ $('routeNearArea').replaceChildren(...zones.map(z=>new Option(z.label,z.key)));
+ $('routeNearRadius').value='1000';routeNearUpdate(job);
+ $('routeBookDialog').scrollTop=0;$('routeNearTitle').focus({preventScroll:true});
+}
+function routeNearRender(job,result,radius){
+ const {rows,receivedAt,baseDate,limited}=result;
+ const list=$('routeNearList');
+ for(const place of rows){
+  const item=quickPoiItem(place,receivedAt);
+  const meters=Math.round(place.distance);
+  const distance=(meters<1000?meters+' m':fmt(meters/1000,1)+' km')+' à vol d’oiseau';
+  const position=place.lat.toFixed(5)+' · '+place.lon.toFixed(5);
+  routeBookButton(job,{item,near:place,online:true,blocked:temporaryAddress(item.value),
+   group:distance,title:position},list);
+ }
+ const message=rows.length?rows.length+(rows.length===1?' lieu proposé.':' lieux proposés.'):
+  'Aucun lieu exploitable dans les données reçues.'+(radius===1000?' Essayer 3 km.':'');
+ $('routeNearStatus').textContent=message+(limited?' Liste limitée à 100 éléments.':'');
+ const date=new Date(receivedAt).toLocaleString('fr-FR');
+ $('routeNearStamp').textContent='Consulté le '+date+(Number.isFinite(Date.parse(baseDate))?' · Base du '+new Date(baseDate).toLocaleDateString('fr-FR'):' · Date de la base inconnue');
+ $('routeNearSource').hidden=false;
+}
+async function routeNearSearch(){
+ const job=guidance?.bookPanel,near=job?.near;
+ if(!near||near.request||job.chosen||!routeBookReady(job))return;
+ routeNearUpdate(job);
+ const zone=routeNearZone(job),radius=Number($('routeNearRadius').value);
+ if(!zone)return;
+ const request=near.request=new AbortController();
+ const current=()=>job.near===near&&near.request===request&&routeBookReady(job)&&!job.chosen&&
+  zone===routeNearZone(job)&&radius===Number($('routeNearRadius').value);
+ $('routeNearStatus').textContent='Recherche dans un rayon de '+radius/1000+' km…';
+ $('routeNearGo').disabled=true;$('routeNearCancel').hidden=false;
+ $('routeNearStatus').focus();
+ try{
+  const result=await lookupQuickPoi(near.category,zone.center,radius,request,current);
+  if(current())routeNearRender(job,result,radius);
+ }catch(err){
+  if(current())$('routeNearStatus').textContent=quickPoiError(err,request);
+ }finally{
+  if(near.request===request){
+   near.request=null;$('routeNearGo').disabled=false;$('routeNearCancel').hidden=true;
+  }
+ }
+}
+function bindRouteNear(){
+ for(const button of $('routeNearShortcuts').querySelectorAll('button')){
+  button.addEventListener('click',()=>routeNearOpen(button));
+ }
+ for(const id of ['routeNearArea','routeNearRadius'])$(id).addEventListener('change',()=>{
+  const job=guidance?.bookPanel;
+  if(!job?.near||job.chosen||!routeBookReady(job))return;
+  routeNearUpdate(job);
+ });
+ $('routeNearGo').addEventListener('click',routeNearSearch);
+ $('routeNearCancel').addEventListener('click',()=>{
+  const job=guidance?.bookPanel;
+  if(!job?.near?.request||!routeBookReady(job))return;
+  routeNearReset(job);$('routeNearStatus').textContent='Recherche annulée.';$('routeNearGo').focus();
+ });
+ $('routeNearBack').addEventListener('click',()=>{
+  const job=guidance?.bookPanel;
+  if(job?.near&&!job.chosen&&routeBookReady(job))routeNearLeave(job,true);
+ });
+}
 function routeSearchCancel(job,clear=true){
  const request=job.request;
  job.request=null;request?.abort();
@@ -2012,7 +2117,7 @@ function routeSearchCancel(job,clear=true){
 async function routeSearchSubmit(event){
  event.preventDefault();
  const job=guidance?.bookPanel;
- if(!job?.search||job.chosen||job.request||!routeBookReady(job))return;
+ if(!job?.search||job.near||job.chosen||job.request||!routeBookReady(job))return;
  const field=$('routeBookSearch'),status=$('routeSearchStatus'),raw=field.value;
  const query=raw.trim().replace(/\s+/g,' ');
  routeSearchCancel(job);
@@ -2040,13 +2145,14 @@ async function routeSearchSubmit(event){
 }
 function routeBookClearReview(){
  $('routeBookReview').hidden=true;$('routeBookConfirm').disabled=true;
+ $('routeNearDetails').open=false;$('routeNearDetails').hidden=true;$('routeNearFacts').replaceChildren();
  for(const id of ['Name','Value','Source','Point','Origin','Loss'])$('routeBook'+id).textContent='';
 }
 function routeBookClose(restore=true){
  const g=guidance;
  if(!g?.bookPanel)return;
  const opener=g.bookPanel.search?'guidanceDestination':'guidanceBook';
- routeSearchCancel(g.bookPanel);g.bookPanel=null;
+ routeNearLeave(g.bookPanel);routeSearchCancel(g.bookPanel);g.bookPanel=null;
  if($('routeBookDialog').open)$('routeBookDialog').close();
  routeBookClearReview();
  $('routeBookList').replaceChildren();$('routeBookFolder').replaceChildren();
@@ -2064,7 +2170,7 @@ function routeBookReady(job){
   if(!profileWriteBlocked&&profile===job.profile&&profileUnchanged()&&
      (!job.search||localStorage.getItem(QUICK_RECENTS_KEY)===job.history))return true;
  }catch{}
- job.stale=true;job.chosen=null;routeSearchCancel(job);
+ job.stale=true;job.chosen=null;routeNearLeave(job);routeSearchCancel(job);
  routeBookClearReview();$('routeBookList').replaceChildren();$('routeBookFolder').replaceChildren();
  $('routeBookSearch').value='';$('routeBookBrowse').hidden=true;
  $('routeBookAlert').hidden=false;
@@ -2097,7 +2203,7 @@ function routeBookList(){
  $('routeBookCount').textContent=count+(job.notice?' '+job.notice:'');
 }
 function routeBookChoose(job,row,button){
- if(!routeBookReady(job)||job.chosen||row.blocked||!button.isConnected)return;
+ if(!routeBookReady(job)||job.chosen||row.blocked||!button.isConnected||!!row.near!==!!job.near)return;
  const a=row.item,point=a.place||a.localStation;
  const origin=$('start').value.trim(),gps=temporaryAddress(origin);
  if(job.request)routeSearchCancel(job);
@@ -2108,7 +2214,22 @@ function routeBookChoose(job,row,button){
  $('routeBookPoint').dataset.known=String(!!point);
  $('routeBookPoint').textContent=point?'📍 '+point.lat.toFixed(5)+' · '+point.lon.toFixed(5):'Adresse à localiser au prochain calcul.';
  $('routeBookSource').textContent=a.place?placeDescription(a.place):a.localStation?'DGCCRF · Station favorite':'Carnet local · Texte seul';
- if(row.online)$('routeBookSource').textContent='IGN · France'+(job.notice?'':' · Ajout aux adresses récentes à la confirmation.');
+ if(row.online){
+  const source=$('routeBookSource');
+  source.replaceChildren(row.near?$('routeNearSource').querySelector('a').cloneNode(true):'IGN · France');
+  if(!job.notice)source.append(' · Ajout aux adresses récentes à la confirmation.');
+ }
+ if(row.near){
+  $('routeBookValue').textContent=row.group+' du centre choisi. Accès et ouverture à vérifier.';
+  const facts=$('routeNearFacts');
+  const labels={yes:'oui',no:'non',limited:'limité',customers:'clientèle',permissive:'autorisé sous conditions'};
+  for(const [key,val] of quickPoiFacts(row.near)){
+   const line=document.createElement('p');
+   const label=Object.hasOwn(labels,val)?labels[val]:val;
+   line.textContent=key+' · '+(label||'non renseigné');facts.append(line);
+  }
+  $('routeNearDetails').hidden=false;
+ }
  $('routeBookOrigin').textContent=gps?'Départ GPS à actualiser avant de repartir.':
   origin?'Départ conservé · '+origin:'Départ à renseigner.';
  const g=guidance;
@@ -2171,6 +2292,7 @@ function routeBookConfirm(){
  const field=$(gps?'start':'end');field.focus({preventScroll:true});field.scrollIntoView({block:'center'});
 }
 function bindRouteBook(){
+ bindRouteNear();
  $('guidanceBook').addEventListener('click',()=>routeBookOpen());
  $('guidanceDestination').addEventListener('click',()=>routeBookOpen(true));
  $('routeSearchForm').addEventListener('submit',routeSearchSubmit);
@@ -2188,7 +2310,11 @@ function bindRouteBook(){
  $('routeBookConfirm').addEventListener('click',routeBookConfirm);
  for(const id of ['routeBookClose','routeBookReturn'])$(id).addEventListener('click',()=>routeBookClose());
  $('routeBookDialog').addEventListener('cancel',e=>{
-  e.preventDefault();if(guidance?.bookPanel?.chosen)routeBookBack();else routeBookClose();
+  e.preventDefault();
+  const job=guidance?.bookPanel;
+  if(job?.chosen)routeBookBack();
+  else if(job?.near)routeNearLeave(job,true);
+  else routeBookClose();
  });
  $('routeBookDialog').addEventListener('close',()=>{if(!$('routeBookDialog').open)routeBookClose(false)});
  window.addEventListener('storage',e=>{if(guidance?.bookPanel&&(e.key===null||e.key===QUICK_RECENTS_KEY||PROFILE_SOURCES.some(s=>s.key===e.key)))routeBookReady(guidance.bookPanel)});
@@ -11695,17 +11821,39 @@ function quickPoiQuery(category,point,radius=3000){
 function quickPoiRows(data,category,center,radius=3000){
  quickPoiQuery(category,center,radius);
  if(!data||data.remark||!Array.isArray(data.elements)||data.elements.length>100||!QUICK_POI_CATEGORIES[category])throw Error('Réponse incomplète du service. Réessayer plus tard.');
- const clean=v=>typeof v==='string'?v.slice(0,500):'',rows=[],seen=new Set();
+ const clean=v=>typeof v==='string'?v.trim().slice(0,500):'',rows=[],seen=new Set();
  for(const row of data.elements){
   if(!row||typeof row!=='object')continue;
   const t=row.tags||{},lat=row.lat??row.center?.lat,lon=row.lon??row.center?.lon;
   if(!['node','way','relation'].includes(row.type)||!Number.isSafeInteger(row.id)||row.id<1||!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)continue;
-  if((category==='supermarket'?t.shop!=='supermarket':t.amenity!==({water:'drinking_water',toilets:'toilets',atm:'atm'})[category])||['private','no'].includes(t.access)||category==='water'&&t.drinking_water==='no')continue;
+  if((category==='supermarket'?t.shop!=='supermarket':t.amenity!==({water:'drinking_water',toilets:'toilets',atm:'atm'})[category])||['private','no'].includes(clean(t.access).toLowerCase())||
+     category==='water'&&t.drinking_water!==undefined&&clean(t.drinking_water).toLowerCase()!=='yes')continue;
   const r=Math.PI/180,a=Math.sin((lat-center[0])*r/2)**2+Math.cos(lat*r)*Math.cos(center[0]*r)*Math.sin((lon-center[1])*r/2)**2,distance=12742000*Math.asin(Math.min(1,Math.sqrt(a)));
   if(distance>radius)continue;const id=row.type+'/'+row.id;if(seen.has(id))continue;seen.add(id);
   rows.push({id,lat,lon,name:clean(t.name)||QUICK_POI_CATEGORIES[category].label,address:[t['addr:housenumber'],t['addr:street'],t['addr:postcode'],t['addr:city']].map(clean).filter(Boolean).join(' ').slice(0,250),distance,hours:clean(t.opening_hours),access:clean(t.access),fee:clean(t.fee),wheelchair:clean(t.wheelchair)});
  }
  return rows.sort((a,b)=>a.distance-b.distance||a.id.localeCompare(b.id));
+}
+function routeNearZones(nodes,leg,mapCenter){
+ const zones=[];
+ function add(key,label,point,name=''){
+  if(!Array.isArray(point)||point.length!==2||!point.every(Number.isFinite)||Math.abs(point[0])>90||Math.abs(point[1])>180)return;
+  zones.push({key,label,name,center:point.map(v=>Number(v.toFixed(3)))});
+ }
+ const next=nodes[leg+1],end=nodes.at(-1);
+ if(leg>=0&&leg+1<nodes.length-1)add('next',next.kind==='station'?'Station prévue':'Étape prévue',next.point,next.name);
+ if(end)add('end','Arrivée',end.point,end.name);
+ if(mapCenter)add('map','Centre de la carte',mapCenter);
+ if(nodes[0])add('start','Départ du tracé',nodes[0].point,nodes[0].name);
+ return zones;
+}
+function quickPoiItem(row,receivedAt){
+ const name=row.name.trim(),coords=row.lat.toFixed(5)+', '+row.lon.toFixed(5);
+ const value=(row.address||name+' · '+coords).slice(0,250).trim();
+ return {name:name.slice(0,80),value,place:{lat:row.lat,lon:row.lon,label:(name+' · '+(row.address||'point OpenStreetMap')).slice(0,1000),source:'osm',resolvedAt:receivedAt}};
+}
+function quickPoiFacts(row){
+ return [['Horaires déclarés',row.hours],['Accès déclaré',row.access],['Payant',row.fee],['Fauteuil roulant',row.wheelchair]];
 }
 // END QUICK POI MODEL
 let quickPoiCategory=null,quickPoiWait=0,quickPoiMarker=null;
@@ -11721,39 +11869,30 @@ function quickSavePlace(a){
 function renderQuickPoi(rows,receivedAt,baseDate,limited,radius){
  const list=$('quickSearchResults');list.replaceChildren();
  for(const row of rows){const article=document.createElement('article');article.className='saved-row';const title=document.createElement('h3'),meta=document.createElement('p');title.textContent=row.name;meta.className='note';meta.textContent=`${fmt(row.distance/1000,1)} km à vol d’oiseau${row.address?' · '+row.address:''}`;article.append(title,meta);
-  const a={name:row.name.slice(0,80),value:(row.address||row.name+' · '+row.lat.toFixed(5)+', '+row.lon.toFixed(5)).slice(0,250),place:{lat:row.lat,lon:row.lon,label:(row.name+' · '+(row.address||'point OpenStreetMap')).slice(0,1000),source:'osm',resolvedAt:receivedAt}};
+  const a=quickPoiItem(row,receivedAt);
   const choose=document.createElement('div');quickPlaceButton(a,choose,{remember:true});choose.querySelector('strong').textContent='Choisir comme arrivée';article.append(choose);
   const save=document.createElement('button');save.type='button';save.className='ghost';save.textContent='📌 Enregistrer dans mes adresses';save.addEventListener('click',()=>quickSavePlace(a));article.append(save);
   const locate=document.createElement('button');locate.type='button';locate.className='ghost';locate.textContent='🗺️ Voir sur la carte';locate.disabled=!map;locate.addEventListener('click',()=>{if(!map)return;$('quickSearchDialog').close();quickPoiMarker?.remove();quickPoiMarker=L.marker([row.lat,row.lon],{title:row.name}).addTo(map);const text=document.createElement('span');text.textContent=row.name;quickPoiMarker.bindPopup(text).openPopup();map.setView([row.lat,row.lon],16);mapFocus()});article.append(locate);
-  const info=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Horaires et accès';info.append(summary);for(const [label,value]of [['Horaires déclarés',row.hours],['Accès déclaré',row.access],['Payant',row.fee],['Fauteuil roulant',row.wheelchair]]){const p=document.createElement('p');p.className='note';p.textContent=label+' : '+(value||'non renseigné');info.append(p)}article.append(info);list.append(article);
+  const info=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Horaires et accès';info.append(summary);for(const [label,value]of quickPoiFacts(row)){const p=document.createElement('p');p.className='note';p.textContent=label+' : '+(value||'non renseigné');info.append(p)}article.append(info);list.append(article);
  }
  const p=document.createElement('p');p.className='note';p.textContent=`Consulté le ${new Date(receivedAt).toLocaleString('fr-FR')}. Base OSM : ${Number.isFinite(Date.parse(baseDate))?new Date(baseDate).toLocaleString('fr-FR'):'date non renseignée'}. Ouverture, accès et état actuel non vérifiés. `;const a=document.createElement('a');a.textContent='© OpenStreetMap contributors · ODbL';a.href='https://www.openstreetmap.org/copyright';a.target='_blank';a.rel='noopener noreferrer';p.append(a);list.append(p);
  const count=rows.length===1?'1 lieu proposé.':rows.length+' lieux proposés.';
  const empty='Aucun lieu exploitable dans les données reçues.'+(radius===1000?' Essayer 3 km.':'');
  $('quickSearchStatus').textContent=(rows.length?count:empty)+(limited?' Liste limitée aux 100 éléments reçus.':'');
 }
-async function searchQuickPoi(){
- if(busy||guidance||!quickPoiCategory)return;
- quickCancel();
- const job=quickJob=new AbortController();
- const current=()=>quickJob===job&&!job.signal.aborted&&$('quickSearchDialog').open;
+// Home and guidance share the same bounded cache, retry delay and transport.
+async function lookupQuickPoi(category,center,radius,job,current){
+ const query=quickPoiQuery(category,center,radius),now=Date.now();
+ for(const [key,item] of quickPoiCache)if(now<item.at||now-item.at>=300000)quickPoiCache.delete(key);
+ const cached=quickPoiCache.get(query);
+ if(cached)return cached;
+ if(now<quickPoiWait)throw Error('Service en attente. Réessayer dans '+Math.ceil((quickPoiWait-now)/1000)+' s.');
+ quickPoiWait=now+5000;
  let timer;
  try{
-  const center=quickPoiCenter().map(value=>Number(value.toFixed(3)));
-  const category=quickPoiCategory,radius=Number($('quickPoiRadius').value);
-  const query=quickPoiQuery(category,center,radius),now=Date.now();
-  for(const [key,item] of quickPoiCache)if(now-item.at>=300000)quickPoiCache.delete(key);
-  const cached=quickPoiCache.get(query);
-  $('quickSearchResults').replaceChildren();
-  if(cached){renderQuickPoi(cached.rows,cached.receivedAt,cached.baseDate,cached.limited,radius);return}
-  if(now<quickPoiWait)throw Error('Service en attente. Réessayer dans '+Math.ceil((quickPoiWait-now)/1000)+' s.');
-  quickPoiWait=now+5000;
-  $('quickSearchStatus').textContent='Recherche dans un rayon de '+radius/1000+' km…';
-  $('quickSearchCancel').hidden=false;
-  $('quickPoiSearch').disabled=true;
   timer=setTimeout(()=>job.abort('timeout'),20000);
   const response=await fetch('https://overpass.private.coffee/api/interpreter',{method:'POST',body:new URLSearchParams({data:query}),signal:job.signal,credentials:'omit',referrerPolicy:'no-referrer',redirect:'error'});
-  if(!current())return;
+  if(!current()||job.signal.aborted)throw new DOMException("Recherche annulée.","AbortError");
   if(!response.ok){
    const busyService=[429,503,504].includes(response.status);
    const at=Date.now();
@@ -11762,11 +11901,34 @@ async function searchQuickPoi(){
    throw Error(busyService?'Service occupé. Réessayer dans '+Math.ceil((quickPoiWait-at)/1000)+' s.':'Service de recherche indisponible.');
   }
   const reader=response.body.getReader(),chunks=[];let size=0;try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.length;if(size>1500000){await reader.cancel();throw Error('Réponse trop volumineuse. Déplacer la carte et réessayer.')}chunks.push(value)}}finally{reader.releaseLock()}
-  const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length}const data=JSON.parse(new TextDecoder().decode(bytes));if(!current())return;
+  const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length}const data=JSON.parse(new TextDecoder().decode(bytes));if(!current()||job.signal.aborted)throw new DOMException("Recherche annulée.","AbortError");
   const rows=quickPoiRows(data,category,center,radius),receivedAt=new Date().toISOString(),baseDate=data.osm3s?.timestamp_osm_base,limited=data.elements.length===100;
-  if(quickPoiCache.size>=10)quickPoiCache.delete(quickPoiCache.keys().next().value);quickPoiCache.set(query,{rows,receivedAt,baseDate,limited,at:Date.now()});renderQuickPoi(rows,receivedAt,baseDate,limited,radius);
- }catch(err){if(quickJob===job&&$('quickSearchDialog').open)$('quickSearchStatus').textContent=job.signal.aborted?'Délai dépassé. Réessayer plus tard.':err instanceof SyntaxError?'Réponse illisible du service.':err instanceof TypeError?'Connexion au service impossible.':err.message}
- finally{clearTimeout(timer);if(quickJob===job)quickCancel()}
+  const result={rows,receivedAt,baseDate,limited,at:Date.now()};
+  if(quickPoiCache.size>=10)quickPoiCache.delete(quickPoiCache.keys().next().value);
+  quickPoiCache.set(query,result);
+  return result;
+ }finally{clearTimeout(timer)}
+}
+function quickPoiError(err,job){
+ return job.signal.aborted?'Délai dépassé. Réessayer plus tard.':err instanceof SyntaxError?'Réponse illisible du service.':err instanceof TypeError?'Connexion au service impossible.':err.message;
+}
+async function searchQuickPoi(){
+ if(busy||guidance||!quickPoiCategory)return;
+ quickCancel();
+ const job=quickJob=new AbortController();
+ const current=()=>quickJob===job&&!job.signal.aborted&&$('quickSearchDialog').open;
+ try{
+  const center=quickPoiCenter().map(value=>Number(value.toFixed(3)));
+  const category=quickPoiCategory,radius=Number($('quickPoiRadius').value);
+  $('quickSearchResults').replaceChildren();
+  $('quickSearchStatus').textContent='Recherche dans un rayon de '+radius/1000+' km…';
+  $('quickSearchCancel').hidden=false;
+  $('quickPoiSearch').disabled=true;
+  const result=await lookupQuickPoi(category,center,radius,job,current);
+  if(current())renderQuickPoi(result.rows,result.receivedAt,result.baseDate,result.limited,radius);
+ }catch(err){
+  if(quickJob===job&&$('quickSearchDialog').open)$('quickSearchStatus').textContent=quickPoiError(err,job);
+ }finally{if(quickJob===job)quickCancel()}
 }
 
 // Map-first entry points. Search is explicit; choosing a place never starts navigation.
