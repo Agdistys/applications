@@ -11090,6 +11090,7 @@ function guidanceFuelMode(g,replace){
 }
 function guidanceFuelClose(restore=true){
  guidanceBookClose(false);
+ $('fuelFindText').value='';$('fuelFindService').value='';$('fuelFindStatus').textContent='';
  const g=guidance,f=g?.fuel;if(!f)return;f.invalid=true;f.controller?.abort();disposeGuidanceFuelMap(f);fuelRouteClear();g.fuel=null;if($('guidanceFuelDialog').open)$('guidanceFuelDialog').close();$('guidanceFuelCards').replaceChildren();$('guidanceFuelChoiceBody').replaceChildren();if(restore&&guidanceCurrent(g)){guidanceRender(g);$('guidanceFuelOpen').focus()}
 }
 function fuelMapGroups(f){
@@ -11198,7 +11199,7 @@ function guidanceFuelBack(){
  if(fromMap&&f.pinGroups?.has(id)){openFuelPoint(f,id,true);return}
  const row=[...$('guidanceFuelCards').querySelectorAll('button[data-guidance-station]')].find(el=>el.dataset.guidanceStation===id);
  const scope=$('fuelMemoryFilters').querySelector('[aria-pressed=true]');
- (row||(!$('fuelMemory').hidden&&!$('fuelMemoryFilters').hidden&&scope)||$('guidanceFuelSearch')).focus();
+ (row||(!$('fuelFind').hidden&&f.memory.lookup.active&&$('fuelFindText'))||(!$('fuelMemory').hidden&&!$('fuelMemoryFilters').hidden&&scope)||$('guidanceFuelSearch')).focus();
 }
 
 function disposeGuidanceFuelMap(f){
@@ -11303,7 +11304,9 @@ function fuelMemoryLabel(item){
 }
 function fuelMemoryTag(f,s){
  const label=fuelMemoryLabel(f.memory?.byId.get(s.id));
- return label?'<span class="fuel-memory-tag" dir="auto">'+escapeHtml(label)+'</span>':'';
+ const hints=f.memory?.lookup?.hints.get(s.id);
+ return (label?'<span class="fuel-memory-tag" dir="auto">'+escapeHtml(label)+'</span>':'')+
+  (hints?'<span class="fuel-find-hint">Service'+(hints.length>1?'s déclarés':' déclaré')+' · '+escapeHtml(hints.join(' · '))+'</span>':'');
 }
 function fuelCoverage(f,filtered,current){
  const box=$('fuelCoverageInfo');
@@ -11323,15 +11326,75 @@ function fuelCoverage(f,filtered,current){
   count(filtered.rows.length,'comparée'),count(f.visible.length,'affichée'),
   f.rejected?count(f.rejected,'accès non comparable'):''
  ].filter(Boolean).join(' · ')+'.'+(excluded.length?' Exclusions · '+excluded.join(', ')+'.':'')+
-  ' Les badges portent sur toutes les stations comparées. Un lieu absent peut se trouver hors de la zone ou des critères.';
+  ' Les badges portent sur toutes les stations comparées. Un lieu absent peut se trouver hors de la zone ou des critères.'+
+  ' La loupe cherche dans les résultats par ville, adresse, nom, dossier, service ou numéro de repère (ex. #3). Le filtre de service exige une déclaration de la station.';
+}
+function fuelFindView(f,rows,ready){
+ const root=$('fuelFind'),field=$('fuelFindText'),pick=$('fuelFindService'),clear=$('fuelFindReset');
+ const {lookup,mode,matched,visible}=f.memory;
+ const {text='',service=''}=f.find||{};
+ const focused=root.contains(document.activeElement);
+ root.hidden=!ready||!rows.length;
+ $('fuelFindJump').disabled=f.busy||root.hidden;
+ if(field.value!==text)field.value=text;
+ const options=lookup.services.slice();
+ // If an eligible station disappears, keep the selected service strict.
+ if(service&&!options.includes(service))options.push(service);
+ const signature=JSON.stringify(options);
+ if(pick.dataset.options!==signature){
+  pick.replaceChildren(new Option(options.length?'Filtrer par service':'Services non renseignés',''),
+   ...options.map(name=>new Option(name,name)));
+  pick.dataset.options=signature;
+ }
+ pick.value=service;pick.dataset.active=String(!!service);
+ pick.disabled=f.busy||!options.length;
+ field.disabled=clear.disabled=f.busy;
+ clear.hidden=!text&&!service;
+ let status='';
+ if(lookup.active&&!root.hidden){
+  const n=visible.length;
+  status=n?(n===1?'1 station affichée':n+' stations affichées')+' sur '+rows.length+(rows.length===1?' comparée.':' comparées.'):
+   mode!=='all'&&matched.all?'Aucun résultat dans cette vue. Voir « Toutes ».':'Aucun résultat parmi les stations comparées.';
+  if(service.length>18)status+=' Service déclaré · '+service+'.';
+  if(service&&lookup.unknown)status+=' Services non renseignés pour '+lookup.unknown+' station'+(lookup.unknown===1?'':'s')+'.';
+ }
+ if($('fuelFindStatus').textContent!==status)$('fuelFindStatus').textContent=status;
+ if(root.hidden&&focused&&!f.busy)$('guidanceFuelSearch').focus();
+}
+function bindFuelFind(){
+ const field=$('fuelFindText'),pick=$('fuelFindService');
+ function update(reset){
+  const g=guidance,f=g?.fuel;
+  if(!f?.origin||f.busy||!guidanceFuelCurrent(g,f)||f.key!==guidanceFuelOptionsKey())return;
+  f.find=reset?null:{text:field.value,service:pick.value};
+  guidanceFuelRender(g,f);
+  if(reset&&!$('fuelFind').hidden)field.focus();
+ }
+ $('fuelFindJump').addEventListener('click',()=>{
+  field.focus({preventScroll:true});$('fuelFind').scrollIntoView({block:'start'});
+ });
+ field.addEventListener('input',()=>update(false));
+ pick.addEventListener('change',()=>update(false));
+ $('fuelFindReset').addEventListener('click',()=>update(true));
+ field.addEventListener('keydown',e=>{
+  if(e.isComposing)return;
+  if(e.key==='Escape'&&(field.value||pick.value)){
+   e.preventDefault();e.stopPropagation();update(true);
+  }else if(e.key==='Enter'){
+   e.preventDefault();guidanceFuelResults();
+  }
+ });
 }
 function fuelMemoryResults(f,rows,current){
  const ready=!!(current&&f.origin&&f.found);
  let book=null;
  if(ready)try{if(!profileWriteBlocked&&profileUnchanged())book=profile}catch{}
- const memory=f.memory=guidanceFuelMemory(book,rows,f.scope);
+ if(!ready||!rows.length||(!book&&!f.profileConflict))f.find=null;
+ f.profileConflict=ready&&!book;
+ const memory=f.memory=guidanceFuelMemory(book,rows,f.scope,f.find||{});
  const {totals,matched,mode,visible}=memory;
  f.scope=mode;f.visible=visible;
+ fuelFindView(f,rows,ready);
  const strip=$('fuelMemory'),buttons=$('fuelMemoryFilters');
  const active=mode!=='all';
  const conflict=ready&&!book;
@@ -11345,7 +11408,7 @@ function fuelMemoryResults(f,rows,current){
  }
  let note='';
  if(conflict)note='Profil modifié ou indisponible. Recharger après le guidage pour retrouver les favoris.';
- else if(active){
+ else if(active&&!memory.lookup.active){
   if(!totals[mode])note=mode==='stars'?'Aucune station favorite dans ce profil.':'Aucune station classée dans le carnet.';
   else if(!rows.length)note='Aucune station comparable avec ces critères.';
   else if(!visible.length)note=mode==='stars'?'Aucun favori parmi les stations comparées.':'Aucune station du carnet parmi les stations comparées.';
@@ -11355,7 +11418,7 @@ function fuelMemoryResults(f,rows,current){
  }
  if($('fuelMemoryNotice').textContent!==note)$('fuelMemoryNotice').textContent=note;
  const pending=$('fuelMemoryChoice');
- pending.hidden=!active||!f.selected||!rows.some(s=>s.id===f.selected.id)||visible.some(s=>s.id===f.selected.id);
+ pending.hidden=!f.selected||!rows.some(s=>s.id===f.selected.id)||visible.some(s=>s.id===f.selected.id);
  pending.disabled=!!f.busy;
  pending.textContent=pending.hidden?'':'Revoir la station '+f.selected.number+' · hors de cette vue';
 }
@@ -11484,7 +11547,9 @@ function guidanceFuelRender(g,f){
   $('guidanceFuelSearch').focus();
  }
  $('guidanceFuelResultsLink').hidden=!f.visible.length;$('guidanceFuelResultsLink').textContent=f.visible.length===1?'Voir la station':'Voir les '+f.visible.length+' stations';$('guidanceFuelResultsHeading').hidden=!f.visible.length;
- $('guidanceFuelResultsTitle').textContent=f.scope==='all'?filtered.rows.length+(filtered.rows.length>1?' stations comparées':' station comparée'):
+ $('guidanceFuelResultsTitle').textContent=f.memory.lookup.active?
+  (f.scope==='all'?'Résultats':f.scope==='stars'?'★ Favoris':'📓 Carnet')+' · '+f.visible.length+' sur '+filtered.rows.length:
+  f.scope==='all'?filtered.rows.length+(filtered.rows.length>1?' stations comparées':' station comparée'):
   (f.scope==='stars'?'★ Favoris':'📓 Carnet')+' · '+f.visible.length+' sur '+filtered.rows.length;
  $('guidanceFuelSearch').disabled=f.busy;$('guidanceFuelCancel').hidden=!f.busy;$('guidanceFuelMore').hidden=!current||f.busy||!renew&&(filtered.expired||!f.baseline||f.cursor>=f.queue.length);$('guidanceFuelMore').dataset.action=renew?'refresh':'more';$('guidanceFuelMore').textContent=renew?'Actualiser ma position et les stations':'Comparer les '+Math.min(g.owner.toll?1:20,f.queue.length-f.cursor)+' stations suivantes ('+(f.queue.length-f.cursor)+' restantes)';
  $('guidanceFuelRecovery').hidden=!renew;$('guidanceFuelRecovery').textContent=renew?(filtered.expired?'Comparaisons de plus de cinq minutes ou horloge incohérente : actualiser la position et les stations.':'Position à actualiser pour continuer. Les résultats datés restent consultables.'):'';
@@ -11625,7 +11690,40 @@ function guidanceLocalChoice(item,stamp){
 }
 // Match only station IDs. A saved price, a name or nearby coordinates never
 // provide evidence that a station belongs in the comparison.
-function guidanceFuelMemory(book,rows,requested='all'){
+// Free text narrows already eligible rows. A service requirement is always
+// checked against the actual, current declaration, even for known addresses.
+function guidanceFuelLookup(rows,byId,find={}){
+ const normalize=value=>String(value??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  .replace(/œ/g,'oe').replace(/æ/g,'ae').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+ const text=(find.text||'').trim(),service=find.service||'';
+ const number=text.match(/^#\s*(\d+)(?=\s|$)/);
+ const words=normalize(text.slice(number?.[0].length||0)).split(' ').filter(Boolean);
+ const services=new Set(),hints=new Map();
+ let unknown=0;
+ const matches=rows.filter(s=>{
+  const declared=Array.isArray(s.services)?s.services.filter(v=>typeof v==='string'&&v.trim()):[];
+  if(!declared.length)unknown++;
+  for(const name of declared)services.add(name);
+  if(service&&!declared.includes(service))return false;
+  if(number&&Number(number[1])!==s.number)return false;
+  if(text&&!number&&!words.length)return false;
+  if(words.length){
+   const names=byId.get(s.id)?.labels||[];
+   const address=normalize([s.address,s.city,s.postalCode,...names].join(' '));
+   const other=words.filter(w=>!address.includes(w));
+   if(other.length){
+    const labels=declared.map(normalize);
+    if(!other.every(w=>labels.some(label=>label.includes(w))))return false;
+    hints.set(s.id,declared.filter((_,i)=>other.some(w=>labels[i].includes(w))));
+   }
+  }
+  if(service)hints.set(s.id,[...new Set([service,...(hints.get(s.id)||[])])]);
+  return true;
+ });
+ return {active:!!(text||service),rows:text||service?matches:rows,hints,unknown,
+  services:[...services].sort((a,b)=>a.localeCompare(b,'fr'))};
+}
+function guidanceFuelMemory(book,rows,requested='all',find={}){
  const valid=id=>typeof id==='string'&&id.trim()===id&&id.length>0&&id.length<=80&&id!=='undefined'&&id!=='null';
  const stars=new Set(book?.stations.map(s=>s.id).filter(valid));
  const entries=new Map(),folders=new Map(book?.folders.map(f=>[f.id,f.name]));
@@ -11635,19 +11733,24 @@ function guidanceFuelMemory(book,rows,requested='all'){
   labels.push([a.name,folders.get(a.folderId)].filter(Boolean).join(' · '));
   entries.set(a.stationId,labels);
  }
- const byId=new Map(),matched={all:rows.length,stars:0,book:0};
+ const byId=new Map();
  for(const s of rows){
   if(byId.has(s.id))continue;
   const star=stars.has(s.id),labels=entries.get(s.id);
   if(!star&&!labels)continue;
   const name=labels?.length>1?labels.length+' adresses liées':labels?.[0]||'';
-  byId.set(s.id,{star,name});
-  if(star)matched.stars++;
-  if(name)matched.book++;
+  byId.set(s.id,{star,name,labels});
+ }
+ const lookup=guidanceFuelLookup(rows,byId,find);
+ const matched={all:lookup.rows.length,stars:0,book:0};
+ for(const s of lookup.rows){
+  const item=byId.get(s.id);
+  if(item?.star)matched.stars++;
+  if(item?.name)matched.book++;
  }
  const mode=book&&['stars','book'].includes(requested)?requested:'all';
- const visible=mode==='all'?rows:rows.filter(s=>mode==='stars'?byId.get(s.id)?.star:byId.get(s.id)?.name);
- return {byId,matched,mode,visible,totals:{stars:stars.size,book:entries.size}};
+ const visible=mode==='all'?lookup.rows:lookup.rows.filter(s=>mode==='stars'?byId.get(s.id)?.star:byId.get(s.id)?.name);
+ return {byId,matched,mode,visible,lookup,totals:{stars:stars.size,book:entries.size}};
 }
 // END GUIDANCE BOOK MODEL
 
@@ -11913,6 +12016,7 @@ function bindGuidanceFuel(){
  $('guidanceFuelForm').addEventListener('invalid',guidanceFuelInvalid,true);
  $('guidanceFuelResultsLink').addEventListener('click',guidanceFuelResults);
  bindFuelMemory();
+ bindFuelFind();
  $('fuelOrderKey').addEventListener('change',()=>guidanceFuelSort('change'));
  $('fuelOrderReverse').addEventListener('click',()=>guidanceFuelSort('reverse'));
  $('fuelOrderReset').addEventListener('click',()=>guidanceFuelSort('reset'));

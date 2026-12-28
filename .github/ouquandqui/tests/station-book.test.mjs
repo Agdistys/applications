@@ -195,3 +195,50 @@ test('stations connues • aucun favori ne contourne une exclusion, liste intact
  assert.equal(model.guidanceFuelMemory(null,rows,'book').visible,rows);
  assert.equal(model.guidanceFuelMemory(book,rows,'inconnu').mode,'all');
 });
+
+// Search is a view over the live comparison, never a new collection.
+const find=(rows,text='',service='',profile=empty(),scope='all')=>model.guidanceFuelMemory(profile,rows,scope,{text,service});
+test('recherche • code postal, ligatures, accents, ordre des mots, apostrophe et tiret',()=>{
+ const row={...station,address:'8, rue de l’Église',postalCode:'26120',city:'Crèvecœur-sur-Drôme'};
+ assert.equal(find([row],"Drome 26120 l'eglise CREVECOEUR").visible[0],row);
+ assert.equal(find([row],'26120 route').visible.length,0);
+ assert.equal(find([row],'[]').visible.length,0);
+});
+test('recherche • #1 ne correspond ni à la station 11 ni au numéro de rue',()=>{
+ const other={...station,id:'185',number:11,address:'1 place de la gare'};
+ const row={...station,number:1};
+ assert.deepEqual(find([row,other],'#1').visible,[row]);
+ assert.deepEqual(find([row,other],'#11 gare').visible,[other]);
+ assert.equal(find([row,other],'#1 gare').visible.length,0);
+});
+test('recherche • tous les noms liés et le dossier restent accessibles sans les anciennes données du profil',()=>{
+ const profile=save(empty(),{name:'Première',create:true,folder:'Week-end'});
+ profile.addresses.push({...profile.addresses[0],id:'deux',name:'Deuxième',value:'Nom ancien'});
+ const rows=[station];
+ assert.equal(find(rows,'deuxieme week', '',profile,'book').visible.length,1);
+ assert.equal(find(rows,'premiere', '',profile,'book').visible.length,1);
+ assert.equal(find(rows,'Nom ancien','',profile).visible.length,0);
+ assert.equal(find(rows,'deuxieme','',null).visible.length,0);
+});
+test('recherche • un mot dans une adresse ou une fiche incomplète ne valide jamais le service strict',()=>{
+ const unknown={...station,id:'5',address:'Rue du lavage',services:null};
+ const named={...unknown,id:'6',services:'Lavage'};
+ const distinct={...unknown,id:'7',services:['Lavage auto']};
+ const valid={...station,id:'8',services:['Lavage']};
+ const rows=[unknown,named,distinct,valid];
+ const hits=find(rows,'lavage');
+ assert.equal(hits.visible.length,4);assert.equal(hits.lookup.unknown,2);
+ assert.equal(hits.lookup.hints.has('5'),false);
+ assert.deepEqual(find(rows,'','Lavage').visible,[valid]);
+ assert.equal(find(rows,'','Absent').visible.length,0);
+});
+test('recherche • service déclaré, dossier et favori se croisent sans modifier les badges ni le profil',()=>{
+ const profile=model.guidanceStationFavorite(save(empty(),{name:'Escale'}),station).next;
+ const row=Object.freeze({...station,services:['Gonflage','Café'],badges:['Rapide']});
+ const before=JSON.stringify(profile);
+ const f=find(Object.freeze([row]),'escale cafe','Gonflage',profile,'stars');
+ assert.equal(f.visible[0],row);assert.equal(f.matched.stars,1);assert.equal(f.matched.book,1);
+ assert.deepEqual(Array.from(f.lookup.hints.get(row.id)),['Gonflage','Café']);
+ assert.equal(JSON.stringify(profile),before);
+ assert.equal(find([row],'','Eau',profile,'stars').visible.length,0);
+});

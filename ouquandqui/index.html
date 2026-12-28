@@ -1362,14 +1362,24 @@
    <button type="button" class="ghost" data-fuel-scope="book" aria-pressed="false" aria-controls="guidanceFuelCards guidanceFuelMap">📓 Carnet <span></span></button>
   </div>
   <p id="fuelMemoryNotice" role="status"></p>
-  <button type="button" class="ghost" id="fuelMemoryChoice" aria-controls="guidanceFuelChoice" hidden></button>
  </div>
+ <div id="fuelFind" role="search" aria-label="Dans les stations comparées" hidden>
+  <div class="fuel-find-fields">
+   <input id="fuelFindText" type="search" maxlength="100" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search"
+    aria-label="Ville, adresse, nom, dossier, service ou numéro précédé de #"
+    placeholder="🔎 Ville, adresse, nom, service…" aria-controls="guidanceFuelCards guidanceFuelMap">
+   <select id="fuelFindService" aria-label="Filtrer par service déclaré" aria-controls="guidanceFuelCards guidanceFuelMap"></select>
+   <button id="fuelFindReset" type="button" class="ghost" aria-label="Effacer le texte et le filtre de service" hidden>↺ Effacer</button>
+  </div>
+  <p id="fuelFindStatus" role="status" aria-atomic="true"></p>
+ </div>
+ <button type="button" class="ghost" id="fuelMemoryChoice" aria-controls="guidanceFuelChoice" hidden></button>
  <div id="guidanceFuelMap" class="guidance-fuel-map" aria-label="Carte des stations comparées" hidden></div>
     <div class="background-notice" id="fuelMapNotice" hidden>
           <span id="fuelMapMessage" role="status"></span>
           <button type="button" class="ghost" id="fuelMapRetry" aria-label="Réessayer le fond de carte des stations" title="Réessayer le fond de carte"><span aria-hidden="true">↻</span><span class="retry-label"> Réessayer</span></button>
         </div>
- <div id="guidanceFuelResultsHeading" class="guidance-fuel-results-heading" hidden><h3 id="guidanceFuelResultsTitle" tabindex="-1">Stations comparées</h3><button id="guidanceFuelEdit" class="ghost" type="button" aria-label="Critères · modifier la recherche">Critères</button></div>
+ <div id="guidanceFuelResultsHeading" class="guidance-fuel-results-heading" hidden><h3 id="guidanceFuelResultsTitle" tabindex="-1">Stations comparées</h3><div class="fuel-find-actions"><button type="button" id="fuelFindJump" class="ghost" aria-label="Rechercher dans les stations comparées" aria-controls="fuelFind" title="Rechercher dans les stations comparées">🔎</button><button id="guidanceFuelEdit" class="ghost" type="button" aria-label="Critères · modifier la recherche">Critères</button></div></div>
  <div id="fuelOrder" class="fuel-order" role="group" aria-label="Classement des stations" hidden>
   <details id="fuelOrderLeaders">
    <summary><span aria-hidden="true">🏅 </span>Recommandations</summary>
