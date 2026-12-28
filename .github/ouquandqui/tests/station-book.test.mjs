@@ -78,3 +78,26 @@ test('un même identifiant lie la station et le carnet, sans fusionner deux stat
  assert.equal(chosen.localStation,undefined);
  assert.ok(!JSON.stringify(chosen).includes('price'));
 });
+
+vm.runInContext(source.split('// BEGIN ROUTE ADDRESS MODEL\n')[1].split('// END ROUTE ADDRESS MODEL')[0],model);
+test('carnet en guidage • accents, nom de dossier et double appartenance à la liste des favoris',()=>{
+ const book=save(model.guidanceStationFavorite(empty(),station).next, {create:true,folder:'Été',name:'Détour'});
+ const list=(filter,q)=>Array.from(model.routeBookRows(book,filter,q),row=>row.item.name);
+ for(const q of ['','ete','detour','favori','station','place publique'])assert.deepEqual(list('all',q),['Détour']);
+ assert.deepEqual(list('folder:'+book.folders[0].id,'station'),['Détour']);
+ assert.deepEqual(list('stars',''),['Détour']);assert.deepEqual(list('none',''),[]);
+});
+test('carnet en guidage • identités distinctes au même nom, lieux non résolus et GPS temporaire',()=>{
+ const book=empty();
+ book.addresses=[{name:'Quartier',value:'Place publique',id:'one'},{name:'Départ',value:'Ma position',id:'two'}];
+ book.stations=[station,{...station,id:'185'}];
+ const rows=model.routeBookRows(book,'none','');
+ assert.equal(rows.length,4);assert.equal(rows[0].title,'À localiser');assert.equal(rows[1].blocked,true);
+ assert.equal(rows[2].title,'Point mémorisé');assert.equal(model.routeBookRows(book,'stars','').length,2);
+});
+test('carnet en guidage • lecture locale sans modification et filtrage sans résultat',()=>{
+ const book=model.guidanceStationFavorite(empty(),station).next,original=JSON.stringify(book);
+ assert.equal(model.routeBookRows(book,'all','inconnu').length,0);
+ assert.equal(model.routeBookRows(book,'folder:missing','').length,0);
+ assert.equal(model.routeBookRows(book,'stars','test').length,1);assert.equal(JSON.stringify(book),original);
+});

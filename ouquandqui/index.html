@@ -551,7 +551,7 @@
  <div class="guidance-tools">
   <button id="guidanceRangeOpen" class="ghost" type="button" hidden>⛽ Autonomie</button>
   <button id="guidanceDestination" class="ghost" type="button">🔎 Destination</button>
-  <button id="guidanceBook" class="ghost" type="button">📓 Adresses</button>
+  <button id="guidanceBook" aria-haspopup="dialog" aria-controls="routeBookDialog" class="ghost" type="button">📓 Adresses</button>
   <button id="guidanceRoadInfo" class="ghost" type="button">⚠️ Infos route</button>
   <button id="guidanceStop" class="ghost" type="button">■ Terminer</button>
  </div>
@@ -654,6 +654,35 @@
  <button id="skipCalculate" type="button" class="primary">Calculer depuis ma position</button>
  <button id="skipConfirm" type="button" class="primary" hidden>Confirmer et reprendre</button>
  <button id="skipCancel" type="button" class="ghost">Garder le trajet en pause</button>
+</dialog>
+<dialog id="routeBookDialog" aria-labelledby="routeBookTitle">
+ <div class="dialog-heading">
+  <h2 id="routeBookTitle" tabindex="-1">📓 Adresses</h2>
+  <button type="button" class="icon-btn" id="routeBookClose" aria-label="Fermer le carnet et garder le trajet">×</button>
+ </div>
+ <p class="note" id="routeBookPause"></p>
+ <div id="routeBookBrowse">
+  <label for="routeBookSearch">Rechercher dans le carnet</label>
+  <input id="routeBookSearch" type="search" autocomplete="off" placeholder="Nom, dossier, station…">
+  <label for="routeBookFolder">Dossier ou favoris</label>
+  <select id="routeBookFolder"></select>
+  <p id="routeBookCount" class="note" role="status"></p>
+  <div id="routeBookList"></div>
+ </div>
+ <div id="routeBookReview" hidden>
+  <button type="button" class="ghost" id="routeBookEdit">← Autres adresses</button>
+  <h3 id="routeBookName" tabindex="-1" dir="auto"></h3>
+  <p id="routeBookValue" dir="auto"></p>
+  <p id="routeBookPoint"></p>
+  <p id="routeBookSource" class="note" dir="auto"></p>
+  <div id="routeBookImpact">
+   <strong>Changer d’arrivée ?</strong>
+   <p id="routeBookOrigin"></p><p id="routeBookLoss"></p>
+  </div>
+  <button class="primary" id="routeBookConfirm" type="button" disabled>Terminer et préparer ce trajet</button>
+ </div>
+ <p id="routeBookAlert" role="alert" hidden></p>
+ <button id="routeBookReturn" type="button" class="ghost">Garder ce trajet</button>
 </dialog>
 <dialog id="guidanceDestinationDialog" aria-labelledby="guidanceDestinationTitle">
  <div class="dialog-heading"><h2 id="guidanceDestinationTitle">Changer de destination ?</h2><button class="icon-btn close-dialog" type="button" aria-label="Annuler le changement de destination">×</button></div>

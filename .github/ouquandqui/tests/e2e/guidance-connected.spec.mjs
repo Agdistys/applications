@@ -18,9 +18,16 @@ test('guidage connecté : carnet vide, gestion existante et retour sans modifica
  const h=await fixture(page);await page.locator('#addressBookBtn').click();await expect(page.locator('#addressBookStatus')).toContainText('Aucune adresse enregistrée');await page.keyboard.press('Escape');await expect(page.locator('#addressBookBtn')).toBeFocused();
  await page.locator('#addressBookBtn').click();await page.locator('#addressBookManage').click();await expect(page.locator('#addressName')).toBeFocused();await expect(page.locator('#profileDialog')).toBeVisible();expect(h.calls).toHaveLength(1);expect(await watches(page)).toBe(0);
 });
-test('guidage connecté : changement de destination confirmé, GPS libéré et carnet accessible',async({page})=>{
- await seed(page);const h=await fixture(page);await begin(page);await fix(page,start);await more(page);await page.locator('#guidanceBook').click();await expect(page.locator('#guidanceDestinationDialog')).toBeVisible();await page.getByRole('button',{name:'Garder ce trajet'}).click();await expect(page.locator('#guidanceDialog')).toBeVisible();expect(await page.evaluate(()=>gpsTest.cleared)).toEqual([]);
- await page.locator('#guidanceBook').click();await page.locator('#guidanceDestinationConfirm').click();await expect(page.locator('#guidanceDialog')).toBeHidden();await expect(page.locator('#addressBookDialog')).toBeVisible();expect(await page.evaluate(()=>gpsTest.cleared)).toEqual([0]);expect(h.calls).toHaveLength(2);expect(h.errors).toEqual([]);
+test('guidage connecté • carnet consultable en pause, fin du suivi après choix confirmé',async({page})=>{
+ await seed(page);const h=await fixture(page);await begin(page);await fix(page,start);await more(page);
+ await page.locator('#guidanceBook').click();await expect(page.locator('#routeBookDialog')).toBeVisible();
+ await page.locator('#routeBookReturn').click();await expect(page.locator('#guidanceDialog')).toBeVisible();
+ await expect(page.locator('#guidanceStart')).toHaveText(/Reprendre/);expect(await page.evaluate(()=>gpsTest.cleared)).toEqual([0]);
+ await page.locator('#guidanceBook').click();await page.locator('#routeBookList button').first().click();
+ await expect(page.locator('#guidanceDialog')).toBeVisible();await page.locator('#routeBookConfirm').click();
+ await expect(page.locator('#guidanceDialog')).toBeHidden();await expect(page.locator('#end')).toBeFocused();
+ await expect(page.locator('#endPlaceNote')).toContainText('Arrivée publique');
+ expect(await page.evaluate(()=>gpsTest.cleared)).toEqual([0]);expect(h.calls).toHaveLength(2);expect(h.errors).toEqual([]);
 });
 test('guidage connecté : recherche de destination retrouve le champ existant',async({page})=>{
  const h=await fixture(page);await begin(page);await fix(page,start);await more(page);await page.locator('#guidanceDestination').click();await page.locator('#guidanceDestinationConfirm').click();await expect(page.locator('#end')).toBeFocused();await expect(page.locator('#end')).toHaveValue('Valence');expect(h.errors).toEqual([]);
