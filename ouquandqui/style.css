@@ -398,12 +398,19 @@ html[data-map-theme=night] .leaflet-control-attribution{background:#18181de8!imp
 #routeBookDialog label{display:block;margin:10px 0 6px}
 #routeBookDialog p{margin-block:8px}
 #routeBookPause{color:var(--green)}
-#routeBookList{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
-#routeBookList button{margin:0;min-width:0;color:var(--text);padding:11px 12px}
-#routeBookList strong{color:var(--gold);font-size:1rem}
-#routeBookList span{font-size:.94rem}
-#routeBookList small{font-size:.84rem}
-#routeBookList span,#routeBookList small{max-width:100%}
+.route-place-list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.route-place-list button{margin:0;min-width:0;color:var(--text);padding:11px 12px}
+.route-place-list strong{color:var(--gold);font-size:1rem}
+.route-place-list span{font-size:.94rem}
+.route-place-list small{font-size:.84rem}
+.route-place-list span,.route-place-list small{max-width:100%}
+.route-search-row{display:flex;align-items:stretch;gap:8px;flex-wrap:wrap}
+.route-search-row input{flex:1 1 9rem}
+#routeSearchGo{margin:0;width:auto;flex:1 1 auto;padding:10px 12px;color:#09090e;background:var(--gold)}
+#routeSearchCancel{width:100%}
+#routeSearchStatus:not(:empty){font-weight:600;color:var(--gold)}
+#routeSearchOnline{border-bottom:1px solid var(--line);padding-bottom:8px}
+#routeSearchResults small{font-variant-numeric:tabular-nums}
 #routeBookClose{flex:none;min-width:46px}
 #routeBookName{font-size:1.24rem;margin:16px 0 6px;color:var(--gold)}
 #routeBookPoint{color:var(--green);font-variant-numeric:tabular-nums}

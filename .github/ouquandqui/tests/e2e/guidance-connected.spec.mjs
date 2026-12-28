@@ -29,8 +29,11 @@ test('guidage connecté • carnet consultable en pause, fin du suivi après cho
  await expect(page.locator('#endPlaceNote')).toContainText('Arrivée publique');
  expect(await page.evaluate(()=>gpsTest.cleared)).toEqual([0]);expect(h.calls).toHaveLength(2);expect(h.errors).toEqual([]);
 });
-test('guidage connecté : recherche de destination retrouve le champ existant',async({page})=>{
- const h=await fixture(page);await begin(page);await fix(page,start);await more(page);await page.locator('#guidanceDestination').click();await page.locator('#guidanceDestinationConfirm').click();await expect(page.locator('#end')).toBeFocused();await expect(page.locator('#end')).toHaveValue('Valence');expect(h.errors).toEqual([]);
+test('guidage connecté : recherche réversible et retour au suivi en pause',async({page})=>{
+ const h=await fixture(page);await begin(page);await fix(page,start);await more(page);await page.locator('#guidanceDestination').click();
+ await expect(page.locator('#routeBookSearch')).toBeFocused();await expect(page.locator('#routeSearchGo')).toBeVisible();
+ await page.locator('#routeBookReturn').click();await expect(page.locator('#guidanceStart')).toHaveText(/Reprendre/);
+ await expect(page.locator('#end')).toHaveValue('Valence');expect(h.errors).toEqual([]);
 });
 test('guidage connecté : arrivée après minuit et retrait sur GPS incertain',async({page})=>{
  await fixture(page);await page.clock.setFixedTime(new Date('2026-12-01T22:59:50Z'));await begin(page);await fix(page,start);

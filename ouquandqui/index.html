@@ -550,7 +550,7 @@
  <div id="guidanceMore" hidden>
  <div class="guidance-tools">
   <button id="guidanceRangeOpen" class="ghost" type="button" hidden>⛽ Autonomie</button>
-  <button id="guidanceDestination" class="ghost" type="button">🔎 Destination</button>
+  <button id="guidanceDestination" aria-haspopup="dialog" aria-controls="routeBookDialog" class="ghost" type="button">🔎 Destination</button>
   <button id="guidanceBook" aria-haspopup="dialog" aria-controls="routeBookDialog" class="ghost" type="button">📓 Adresses</button>
   <button id="guidanceRoadInfo" class="ghost" type="button">⚠️ Infos route</button>
   <button id="guidanceStop" class="ghost" type="button">■ Terminer</button>
@@ -662,12 +662,23 @@
  </div>
  <p class="note" id="routeBookPause"></p>
  <div id="routeBookBrowse">
-  <label for="routeBookSearch">Rechercher dans le carnet</label>
-  <input id="routeBookSearch" type="search" autocomplete="off" placeholder="Nom, dossier, station…">
-  <label for="routeBookFolder">Dossier ou favoris</label>
+  <form id="routeSearchForm">
+   <label id="routeSearchLabel" for="routeBookSearch">Rechercher dans le carnet</label>
+   <div class="route-search-row">
+    <input id="routeBookSearch" type="search" autocomplete="off" placeholder="Nom, dossier, station…">
+    <button class="primary" id="routeSearchGo" type="submit" hidden>Chercher</button>
+   </div>
+  </form>
+  <div id="routeSearchOnline" hidden>
+   <p class="note" id="routeSearchHint">« Chercher » envoie la saisie à l’IGN.</p>
+   <p id="routeSearchStatus" role="status" tabindex="-1"></p>
+   <button id="routeSearchCancel" class="ghost" type="button" hidden>Annuler la recherche</button>
+   <div id="routeSearchResults" class="route-place-list"></div>
+  </div>
+  <label for="routeBookFolder" id="routeFolderLabel">Dossier ou favoris</label>
   <select id="routeBookFolder"></select>
   <p id="routeBookCount" class="note" role="status"></p>
-  <div id="routeBookList"></div>
+  <div id="routeBookList" class="route-place-list"></div>
  </div>
  <div id="routeBookReview" hidden>
   <button type="button" class="ghost" id="routeBookEdit">← Autres adresses</button>
@@ -683,11 +694,6 @@
  </div>
  <p id="routeBookAlert" role="alert" hidden></p>
  <button id="routeBookReturn" type="button" class="ghost">Garder ce trajet</button>
-</dialog>
-<dialog id="guidanceDestinationDialog" aria-labelledby="guidanceDestinationTitle">
- <div class="dialog-heading"><h2 id="guidanceDestinationTitle">Changer de destination ?</h2><button class="icon-btn close-dialog" type="button" aria-label="Annuler le changement de destination">×</button></div>
- <p>Le guidage en cours sera arrêté. La nouvelle adresse sera à choisir, puis le trajet à recalculer.</p>
- <div class="dialog-actions"><button class="ghost close-dialog" type="button">Garder ce trajet</button><button id="guidanceDestinationConfirm" class="primary" type="button">Choisir une adresse</button></div>
 </dialog>
 <dialog id="roadInfoDialog" aria-labelledby="roadInfoTitle">
  <div class="dialog-heading"><h2 id="roadInfoTitle">⚠️ Infos route</h2><button id="roadTrialBack" type="button" hidden class="ghost">← Infos route</button><button class="icon-btn close-dialog" type="button" aria-label="Fermer les informations routières">×</button></div>

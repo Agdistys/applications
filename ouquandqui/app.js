@@ -1972,8 +1972,72 @@ function routeBookRows(book,filter,query){
   return [{item:a,blocked,favorite,group,title}];
  });
 }
+function routeSearchLocal(book,filter,query,recents){
+ const q=addressKey(query);
+ const saved=filter==='recent'?[]:routeBookRows(book,filter,query);
+ if(filter!=='recent'&&filter!=='all')return saved;
+ const pointKey=p=>p&&p.lat+','+p.lon;
+ const seen=new Set(saved.map(r=>pointKey(r.item.place||r.item.localStation)));
+ const recent=[];
+ for(const a of recents){
+  const key=pointKey(a.place);
+  if(!a.value||temporaryAddress(a.value)||seen.has(key))continue;
+  if(q&&!addressKey([a.name,a.value,a.place.label].join(' ')).includes(q))continue;
+  recent.push({item:a,group:'🕘 Récent',title:'Point mémorisé',blocked:false});
+  seen.add(key);
+ }
+ return recent.concat(saved);
+}
+function routeSearchRows(places,stamp){
+ const rows=[];
+ for(const p of places){
+  try{
+   const place=validateSavedPlace({...p,source:'ign',resolvedAt:stamp});
+   if(temporaryAddress(place.label))continue;
+   const item={name:place.label.slice(0,80),value:place.label.slice(0,250),place};
+   const title=place.lat.toFixed(5)+' · '+place.lon.toFixed(5);
+   rows.push({item,online:true,group:'IGN · France',title,blocked:false});
+  }catch{ /* Ignore an invalid candidate without losing the other choices. */ }
+ }
+ return rows;
+}
 // END ROUTE ADDRESS MODEL
 
+function routeSearchCancel(job,clear=true){
+ const request=job.request;
+ job.request=null;request?.abort();
+ $('routeSearchGo').disabled=false;$('routeSearchCancel').hidden=true;
+ if(clear){$('routeSearchResults').replaceChildren();$('routeSearchStatus').textContent=''}
+}
+async function routeSearchSubmit(event){
+ event.preventDefault();
+ const job=guidance?.bookPanel;
+ if(!job?.search||job.chosen||job.request||!routeBookReady(job))return;
+ const field=$('routeBookSearch'),status=$('routeSearchStatus'),raw=field.value;
+ const query=raw.trim().replace(/\s+/g,' ');
+ routeSearchCancel(job);
+ if(!query||temporaryAddress(query)||query.length>250){
+  status.textContent='Saisir une ville, une adresse ou un lieu fixe en France (250 caractères maximum).';
+  field.focus();return;
+ }
+ const request=job.request=new AbortController();
+ const current=()=>job.request===request&&!job.chosen&&routeBookReady(job)&&field.value===raw;
+ $('routeSearchGo').disabled=true;$('routeSearchCancel').hidden=false;
+ status.textContent='Recherche en France…';status.focus();
+ try{
+  const places=await geocodeCandidates(query,'end',current,request.signal);
+  if(!current())return;
+  const rows=routeSearchRows(places,new Date().toISOString());
+  if(!rows.length)throw Error('Aucun lieu exploitable. Préciser la commune ou le code postal.');
+  status.textContent=rows.length===1?'1 proposition · Vérifier le lieu':rows.length+' propositions · Choisir le lieu';
+  for(const row of rows)routeBookButton(job,row,$('routeSearchResults'));
+ }catch(err){
+  if(current())status.textContent=err.code==='NO_PLACE'?'Aucun résultat. Préciser la commune ou le code postal.':
+   err.serviceWait||err.message?.includes('délai dépassé')?err.message:'Recherche indisponible. Réessayer ou choisir une adresse locale.';
+ }finally{
+  if(job.request===request)routeSearchCancel(job,field.value!==raw);
+ }
+}
 function routeBookClearReview(){
  $('routeBookReview').hidden=true;$('routeBookConfirm').disabled=true;
  for(const id of ['Name','Value','Source','Point','Origin','Loss'])$('routeBook'+id).textContent='';
@@ -1981,12 +2045,13 @@ function routeBookClearReview(){
 function routeBookClose(restore=true){
  const g=guidance;
  if(!g?.bookPanel)return;
- g.bookPanel=null;
+ const opener=g.bookPanel.search?'guidanceDestination':'guidanceBook';
+ routeSearchCancel(g.bookPanel);g.bookPanel=null;
  if($('routeBookDialog').open)$('routeBookDialog').close();
  routeBookClearReview();
  $('routeBookList').replaceChildren();$('routeBookFolder').replaceChildren();
  $('routeBookSearch').value='';$('routeBookCount').textContent='';
- if(restore&&guidanceCurrent(g)&&!document.hidden)$('guidanceBook').focus();
+ if(restore&&guidanceCurrent(g)&&!document.hidden)$(opener).focus();
 }
 function routeBookReady(job){
  const g=guidance;
@@ -1995,42 +2060,55 @@ function routeBookReady(job){
     g.epoch!==job.epoch||g.model!==job.model||g.state?.leg!==job.leg||g.tollRevision!==job.toll){
   routeBookClose();return false;
  }
- try{if(!profileWriteBlocked&&profile===job.profile&&profileUnchanged())return true}catch{}
- job.stale=true;job.chosen=null;
+ try{
+  if(!profileWriteBlocked&&profile===job.profile&&profileUnchanged()&&
+     (!job.search||localStorage.getItem(QUICK_RECENTS_KEY)===job.history))return true;
+ }catch{}
+ job.stale=true;job.chosen=null;routeSearchCancel(job);
  routeBookClearReview();$('routeBookList').replaceChildren();$('routeBookFolder').replaceChildren();
  $('routeBookSearch').value='';$('routeBookBrowse').hidden=true;
  $('routeBookAlert').hidden=false;
- $('routeBookAlert').textContent='Profil modifié ou indisponible. Trajet conservé. Recharger le profil après le guidage.';
+ $('routeBookAlert').textContent=job.search?'Profil ou historique modifié ou indisponible. Trajet conservé.':'Profil modifié ou indisponible. Trajet conservé. Recharger le profil après le guidage.';
  $('routeBookReturn').focus();
  return false;
+}
+function routeBookButton(job,row,list){
+ const button=document.createElement('button'),name=document.createElement('strong');
+ const value=document.createElement('span'),tag=document.createElement('small');
+ button.type='button';button.className='ghost address-book-choice';button.disabled=row.blocked;
+ name.textContent=row.online?row.item.place.label:(row.favorite?'⭐ ':row.item.stationLabel?'⛽ ':'')+row.item.name;
+ value.textContent=row.item.value;tag.textContent=row.group+' · '+row.title;
+ button.append(name);
+ if(!row.online&&name.textContent!==value.textContent)button.append(value);
+ button.append(tag);
+ button.addEventListener('click',()=>routeBookChoose(job,row,button));
+ list.append(button);
 }
 function routeBookList(){
  const job=guidance?.bookPanel;
  if(!routeBookReady(job)||job.chosen)return;
- const rows=routeBookRows(job.profile,$('routeBookFolder').value,$('routeBookSearch').value);
+ const filter=$('routeBookFolder').value,q=$('routeBookSearch').value;
+ const rows=job.search?routeSearchLocal(job.profile,filter,q,job.recents):routeBookRows(job.profile,filter,q);
  const list=$('routeBookList');list.replaceChildren();
- for(const row of rows){
-  const button=document.createElement('button'),name=document.createElement('strong');
-  const value=document.createElement('span'),tag=document.createElement('small');
-  button.type='button';button.className='ghost address-book-choice';button.disabled=row.blocked;
-  name.textContent=(row.favorite?'⭐ ':row.item.stationLabel?'⛽ ':'')+row.item.name;
-  value.textContent=row.item.value;tag.textContent=row.group+' · '+row.title;
-  button.append(name,value,tag);button.addEventListener('click',()=>routeBookChoose(job,row,button));
-  list.append(button);
- }
- $('routeBookCount').textContent=rows.length?rows.length+(rows.length===1?' lieu':' lieux'):
+ for(const row of rows)routeBookButton(job,row,list);
+ const count=rows.length?rows.length+(rows.length===1?' lieu':' lieux'):
+  job.search?'Aucun lieu enregistré correspondant.':
   !job.profile.addresses.length&&!job.profile.stations.length?'Aucune adresse ni station favorite dans ce navigateur.':'Aucun lieu trouvé dans ce dossier ou cette recherche.';
+ $('routeBookCount').textContent=count+(job.notice?' '+job.notice:'');
 }
 function routeBookChoose(job,row,button){
  if(!routeBookReady(job)||job.chosen||row.blocked||!button.isConnected)return;
  const a=row.item,point=a.place||a.localStation;
  const origin=$('start').value.trim(),gps=temporaryAddress(origin);
- job.chosen={a,button};
+ if(job.request)routeSearchCancel(job);
+ job.chosen={a,button,online:row.online};
  $('routeBookBrowse').hidden=true;$('routeBookReview').hidden=false;
- $('routeBookName').textContent=a.name;$('routeBookValue').textContent=a.value;
+ $('routeBookName').textContent=row.online?a.place.label:a.name;
+ $('routeBookValue').textContent=row.online?'':a.value;
  $('routeBookPoint').dataset.known=String(!!point);
  $('routeBookPoint').textContent=point?'📍 '+point.lat.toFixed(5)+' · '+point.lon.toFixed(5):'Adresse à localiser au prochain calcul.';
  $('routeBookSource').textContent=a.place?placeDescription(a.place):a.localStation?'DGCCRF · Station favorite':'Carnet local · Texte seul';
+ if(row.online)$('routeBookSource').textContent='IGN · France'+(job.notice?'':' · Ajout aux adresses récentes à la confirmation.');
  $('routeBookOrigin').textContent=gps?'Départ GPS à actualiser avant de repartir.':
   origin?'Départ conservé · '+origin:'Départ à renseigner.';
  const g=guidance;
@@ -2049,18 +2127,33 @@ function routeBookBack(){
  const button=job.chosen.button;job.chosen=null;
  routeBookClearReview();$('routeBookBrowse').hidden=false;button.focus();
 }
-function routeBookOpen(){
+function routeBookOpen(search=false){
  const g=guidance;
  if(!g||busy||document.hidden||!guidanceCurrent(g)||g.bookPanel||g.skip||g.sheet||g.fuel||g.rangeJob)return;
  if(!g.paused||g.loading)guidancePause();
- const job=g.bookPanel={epoch:g.epoch,model:g.model,leg:g.state?.leg,toll:g.tollRevision,profile};
+ const job=g.bookPanel={epoch:g.epoch,model:g.model,leg:g.state?.leg,toll:g.tollRevision,profile,search};
+ if(search){
+  try{job.history=localStorage.getItem(QUICK_RECENTS_KEY)}catch{}
+  readQuickRecents();job.recents=quickRecents;job.notice=quickStorageNotice;
+ }
+ $('routeBookTitle').textContent=search?'🔎 Destination':'📓 Adresses';
+ $('routeBookClose').setAttribute('aria-label',search?'Fermer la recherche et garder le trajet':'Fermer le carnet et garder le trajet');
+ $('routeSearchLabel').textContent=search?'Ville, adresse ou lieu':'Rechercher dans le carnet';
+ $('routeSearchGo').hidden=$('routeSearchOnline').hidden=!search;
+ $('routeFolderLabel').textContent=search?'Sur cet appareil':'Dossier ou favoris';
+ $('routeBookEdit').textContent=search?'← Retour aux résultats':'← Autres adresses';
+ const field=$('routeBookSearch');
+ field.placeholder=search?'Commune, rue…':'Nom, dossier, station…';
+ if(search){field.maxLength=250;field.setAttribute('aria-describedby','routeSearchHint');field.enterKeyHint='search'}
+ else{field.removeAttribute('maxlength');field.removeAttribute('aria-describedby');field.removeAttribute('enterkeyhint')}
  routeBookClearReview();$('routeBookAlert').hidden=true;$('routeBookBrowse').hidden=false;
  $('routeBookPause').textContent=g.model?'⏸ Guidage en pause':'Trajet en préparation';
  $('routeBookSearch').value='';
- $('routeBookFolder').replaceChildren(new Option('Tous les lieux','all'),new Option('⭐ Stations favorites','stars'),
+ $('routeBookFolder').replaceChildren(new Option(search?'Récents et carnet':'Tous les lieux','all'),
+  ...(search?[new Option('🕘 Récents','recent')]:[]),new Option('⭐ Stations favorites','stars'),
   new Option('Sans dossier','none'),...profile.folders.map(f=>new Option(f.name,'folder:'+f.id)));
  $('routeBookDialog').showModal();$('routeBookDialog').scrollTop=0;
- if(routeBookReady(job)){routeBookList();$('routeBookTitle').focus({preventScroll:true})}
+ if(routeBookReady(job)){routeBookList();(search?field:$('routeBookTitle')).focus({preventScroll:true})}
 }
 function routeBookConfirm(){
  const job=guidance?.bookPanel;
@@ -2071,13 +2164,25 @@ function routeBookConfirm(){
  routeBookClose(false);guidanceClose();
  // Never repurpose the last GPS fix as the start of another journey.
  if(gps){$('start').value='';clearRememberedInput('start');resetRange()}
- applyBookAddress(choice,'end');
- if(gps)setStatus('Arrivée choisie. Actualiser la position ou saisir un départ avant de recalculer.');
+ if(!applyBookAddress(choice,'end'))return;
+ if(job.chosen.online)quickRemember(choice);
+ const notice=job.chosen.online?quickStorageNotice:'';
+ if(gps||notice)setStatus((gps?'Arrivée choisie. Actualiser la position ou saisir un départ avant de recalculer. ':'')+notice,notice?'err':'');
  const field=$(gps?'start':'end');field.focus({preventScroll:true});field.scrollIntoView({block:'center'});
 }
 function bindRouteBook(){
- $('guidanceBook').addEventListener('click',routeBookOpen);
- $('routeBookSearch').addEventListener('input',routeBookList);
+ $('guidanceBook').addEventListener('click',()=>routeBookOpen());
+ $('guidanceDestination').addEventListener('click',()=>routeBookOpen(true));
+ $('routeSearchForm').addEventListener('submit',routeSearchSubmit);
+ $('routeSearchCancel').addEventListener('click',()=>{
+  const job=guidance?.bookPanel;if(!job?.request||!routeBookReady(job))return;
+  routeSearchCancel(job);$('routeSearchStatus').textContent='Recherche annulée.';$('routeBookSearch').focus();
+ });
+ $('routeBookSearch').addEventListener('input',()=>{
+  const job=guidance?.bookPanel;if(!job||job.chosen)return;
+  if(job.search)routeSearchCancel(job);
+  routeBookList();
+ });
  $('routeBookFolder').addEventListener('change',routeBookList);
  $('routeBookEdit').addEventListener('click',routeBookBack);
  $('routeBookConfirm').addEventListener('click',routeBookConfirm);
@@ -2086,7 +2191,7 @@ function bindRouteBook(){
   e.preventDefault();if(guidance?.bookPanel?.chosen)routeBookBack();else routeBookClose();
  });
  $('routeBookDialog').addEventListener('close',()=>{if(!$('routeBookDialog').open)routeBookClose(false)});
- window.addEventListener('storage',e=>{if(guidance?.bookPanel&&(e.key===null||PROFILE_SOURCES.some(s=>s.key===e.key)))routeBookReady(guidance.bookPanel)});
+ window.addEventListener('storage',e=>{if(guidance?.bookPanel&&(e.key===null||e.key===QUICK_RECENTS_KEY||PROFILE_SOURCES.some(s=>s.key===e.key)))routeBookReady(guidance.bookPanel)});
 }
 
 function guidanceMore(open){$('guidanceMore').hidden=!open;$('guidanceMoreButton').setAttribute('aria-expanded',String(open))}
@@ -2249,12 +2354,6 @@ function bindConnectedGuidance(){
  for(const id of ['roadInfoBtn','guidanceRoadInfo'])$(id).addEventListener('click',openRoadInfo);
  $('guidanceMoreButton').addEventListener('click',()=>{guidanceMore($('guidanceMore').hidden);if(!$('guidanceMore').hidden)$('guidanceMore').scrollIntoView({block:'nearest'})});
  bindRouteBook();
- $('guidanceDestination').addEventListener('click',()=>$('guidanceDestinationDialog').showModal());
- $('guidanceDestinationConfirm').addEventListener('click',()=>{
-  if(!$('guidanceDestinationDialog').open)return;
-  $('guidanceDestinationDialog').close();guidanceClose();
-  $('end').scrollIntoView({block:'center'});$('end').focus();$('end').select();
- });
 }
 
 function openProfile(){
@@ -3129,7 +3228,7 @@ function modeRequestGuard(service,until,label){
 
 async function getJSON(url,label,ms=16000,signal=activeAbort?.signal,classifyError=null,service=null){
   if(service)serviceWaitGuard(service);
-  dbg("GET",label,url);
+  dbg("GET",label,String(url).startsWith(C.geocodingApi+"?")?C.geocodingApi:url);
   const t=makeTimeout(ms,signal);
   try{
     const r=await fetch(url,{signal:t.signal,headers:{Accept:"application/json"}});
@@ -3275,11 +3374,16 @@ function geocodedPlace(feature){
   return {lat:coordinates[1],lon:coordinates[0],label:parts.join(" · ")};
 }
 async function geocode(q,field,isCurrent=()=>true,signal=activeAbort?.signal,forceFresh=false){
+  const places=await geocodeCandidates(q,field,isCurrent,signal,forceFresh);
+  if(!isCurrent()||signal?.aborted)throw new DOMException("Recherche d’adresses annulée.","AbortError");
+  return places.length===1?places[0]:choosePlace(places,field,signal);
+}
+async function geocodeCandidates(q,field,isCurrent,signal,forceFresh=false){
   if(!isCurrent())throw new Error("Recherche du lieu annulée.");
   if(temporaryAddress(q)&&field!=='start')throw new Error('Ce libellé GPS ne désigne pas une arrivée confirmée. Renseigner une adresse fixe.');
   if(q==="__CURRENT__"){
     if(!currentPos) throw new Error("Position GPS non disponible");
-    return {lat:currentPos[0],lon:currentPos[1],label:"Ma position"};
+    return [{lat:currentPos[0],lon:currentPos[1],label:"Ma position"}];
   }
   const query=q.trim().replace(/\s+/g," "),key=query.toLocaleLowerCase("fr-FR");
   const cached=geoCache.get(key);
@@ -3307,7 +3411,7 @@ async function geocode(q,field,isCurrent=()=>true,signal=activeAbort?.signal,for
     geoCache.set(key,{at:performance.now(),places});
   }
   if(!isCurrent())throw new Error("Recherche du lieu annulée.");
-  return places.length===1?places[0]:choosePlace(places,field,signal);
+  return places;
 }
 function validateDimensions(d){
   const maxima={height:6,width:6,length:40,weight:100,axleload:30};
@@ -10163,7 +10267,7 @@ async function guidanceRecalculate(){
 }
 function guidanceClose(){
  routeBookClose(false);stopSheetClose(false);skipClose(false);
- for(const id of ['guidanceDestinationDialog','roadInfoDialog'])if($(id).open)$(id).close();
+ if($('roadInfoDialog').open)$('roadInfoDialog').close();
  guidanceRangeClose(false);guidanceFuelClose(false);const g=guidance;if(!g)return;guidance=null;g.epoch++;g.controller?.abort();guidanceReleaseWatch(g);clearInterval(g.timer);guidanceRemoveMap(g);guidanceMapNotice('ready');
  $('guidancePreview').hidden=true;$('previewPlaces').replaceChildren();$('previewTrace').querySelector('polyline').removeAttribute('points');
  $('guidanceTarget').open=false;$('guidanceTarget').hidden=true;$('guidanceTitle').classList.remove('sr-only');

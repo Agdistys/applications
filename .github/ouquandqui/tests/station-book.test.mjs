@@ -101,3 +101,21 @@ test('carnet en guidage • lecture locale sans modification et filtrage sans r�
  assert.equal(model.routeBookRows(book,'folder:missing','').length,0);
  assert.equal(model.routeBookRows(book,'stars','test').length,1);assert.equal(JSON.stringify(book),original);
 });
+
+test('destination • les récents omettent les doublons, les libellés GPS et les entrées vides',()=>{
+ const b=empty(),place={lat:45,lon:5,label:'Lieu connu',source:'ign',resolvedAt:at};
+ b.addresses=[{name:'Carnet',value:'Place de test',place}];
+ const a={name:'Récent',value:'Rue des Arts',place:{...place,lat:45.003}};
+ const history=[a,a,{...a,value:'Ma position',place:{...place,lat:45.002}},{...a,value:'',place:{...place,lat:45.004}},{...a,name:'Double',place}];
+ const labels=(filter,q='')=>Array.from(model.routeSearchLocal(b,filter,q,history),row=>row.item.name);
+ assert.deepEqual(labels('all'),['Récent','Carnet']);assert.deepEqual(labels('all','recent'),['Récent']);
+ assert.deepEqual(labels('recent'),['Récent','Double']);assert.deepEqual(labels('none'),['Carnet']);
+ assert.deepEqual(labels('stars'),[]);assert.equal(history.length,5);
+});
+test('destination • homonymes distincts et points invalides écartés avant tout choix',()=>{
+ const a={label:'Gare de test',lat:45,lon:5},b={...a,lon:5.1};
+ const rows=model.routeSearchRows([a,{...b,label:'Ma position'},{...a,lat:400},{...a,label:'x'.repeat(1001)},b],at);
+ assert.equal(rows.length,2);assert.notEqual(rows[0].title,rows[1].title);
+ assert.equal(rows[1].item.place.source,'ign');assert.equal(rows[1].item.place.lon,b.lon);
+ assert.equal(rows[1].item.value,b.label);assert.equal(b.source,undefined);
+});
