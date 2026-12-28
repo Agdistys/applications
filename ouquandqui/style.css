@@ -460,3 +460,8 @@ button.primary,button.primary:disabled,button.primary span,button.primary strong
  #guidanceSettings .two-fields{grid-template-columns:minmax(0,1fr)}
  .guidance-disclosures:has(details[open]){grid-template-columns:minmax(0,1fr)}
 }
+
+#guidanceMapNotice{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:.88rem;line-height:1.25}
+#guidanceMapMessage{flex:1 1 7rem;overflow-wrap:anywhere;font-weight:650;color:var(--amber,#ffd06a)}
+#guidanceMapNotice button{min-height:44px;padding:6px 10px;margin:0;font:inherit;font-weight:600}
+#guidanceMap[data-base=missing]{background:#122337}

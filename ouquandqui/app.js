@@ -8624,6 +8624,20 @@ function guidanceLocation(state,raw,now){
   return {mode:'gps',point:fix.point,label:'Position GPS sans guidage',reference:state.offReference};
  return null;
 }
+// Only images intersecting the current viewport at this zoom count.
+// Leaflet can retain other tiles for a previous zoom or for panning.
+function guidanceTileStatus(records,view,now){
+ let good=0,bad=0,waiting=0,deadline=Infinity;
+ for(const {coords,state,started} of records){
+  const {x,y,z}=coords;
+  if(z!==view.zoom||x+1<=view.left||x>=view.right||y+1<=view.top||y>=view.bottom)continue;
+  if(state==='loaded')good++;
+  else if(state==='failed'||now>=started+8000)bad++;
+  else{waiting++;deadline=Math.min(deadline,started+8000)}
+ }
+ const status=waiting||!good&&!bad?'pending':!bad?'ready':good?'partial':'missing';
+ return {status,deadline};
+}
 function guidanceSketchProjection(points,location,height=300,top=32){
  const bounds=points.reduce((b,p)=>[Math.min(b[0],p[0]),Math.min(b[1],p[1]),Math.max(b[2],p[0]),Math.max(b[3],p[1])],[Infinity,Infinity,-Infinity,-Infinity]);
  if(location){
@@ -9039,13 +9053,106 @@ function guidanceLocateOnSketch(location,project){
  marker.setAttribute('fill',gps?'#ffd06a':'#0758d9');marker.setAttribute('stroke',gps?'#151521':'#fff');marker.setAttribute('stroke-width','4');
  svg.append(marker);svg.setAttribute('aria-label',svg.getAttribute('aria-label')+'. '+location.label);
 }
+function guidanceMapNotice(status){
+ const box=$('guidanceMapNotice'),message=$('guidanceMapMessage'),retry=$('guidanceRetryMap'),sketch=$('guidanceSketch');
+ const labels={partial:'Fond de carte partiel',missing:'Sans fond de carte',sketch:'Schéma sans fond de carte',loading:'Chargement du fond…'};
+ const text=labels[status]||'';
+ if(message.textContent!==text)message.textContent=text;
+ box.hidden=!text;
+ box.dataset.state=status;
+ $('guidanceMap').dataset.base=status;
+ sketch.hidden=status!=='partial'&&status!=='missing';
+ retry.hidden=status==='sketch'&&!window.L;
+ retry.disabled=status==='loading';
+ const label=status==='sketch'?'Revoir la carte':'Réessayer';
+ if(retry.textContent!==label)retry.textContent=label;
+}
+function guidanceRemoveTiles(g){
+ const job=g.tiles;
+ if(!job)return;
+ g.tiles=null;
+ clearTimeout(job.timer);cancelAnimationFrame(job.frame);
+ job.map.off('moveend zoomend resize',job.schedule);
+ job.layer.remove();
+ job.records.clear();
+}
+function guidanceLoadTiles(g,retry=false){
+ guidanceRemoveTiles(g);
+ const map=g.map,layer=L.tileLayer(C.tileUrl,{maxZoom:19});
+ const job=g.tiles={map,layer,records:new Map(),timer:0,frame:0};
+ if(retry)guidanceMapNotice('loading');
+ const active=()=>guidance===g&&g.map===map&&job===g.tiles;
+ function inspect(){
+  job.frame=0;if(!active())return;
+  clearTimeout(job.timer);
+  const area=map.getPixelBounds(),size=layer.getTileSize(),now=performance.now();
+  const view={zoom:map.getZoom(),left:area.min.x/size.x,right:area.max.x/size.x,top:area.min.y/size.y,bottom:area.max.y/size.y};
+  const {status,deadline}=guidanceTileStatus(job.records.values(),view,now);
+  if(Number.isFinite(deadline))job.timer=setTimeout(job.schedule,Math.max(1,Math.ceil(deadline-now)));
+  if(status==='pending')return;
+  // A full outage must not keep requesting images as the GPS advances.
+  if(status==='missing')guidanceRemoveTiles(g);
+  guidanceMapNotice(status);
+ }
+ job.schedule=()=>{if(active()&&!job.frame)job.frame=requestAnimationFrame(inspect)};
+ layer.on('tileloadstart',e=>{
+  if(!active())return;
+  job.records.set(e.tile,{coords:e.coords,state:'pending',started:performance.now()});
+  job.schedule();
+ });
+ layer.on('tileload tileerror tileunload',e=>{
+  const record=job.records.get(e.tile);
+  if(!active()||!record)return;
+  if(e.type==='tileunload')job.records.delete(e.tile);
+  else record.state=e.type==='tileload'?'loaded':'failed';
+  job.schedule();
+ });
+ map.on('moveend zoomend resize',job.schedule);
+ layer.addTo(map);
+}
+function guidanceRemoveMap(g){
+ guidanceRemoveTiles(g);
+ g.observer?.disconnect();g.map?.remove();
+ g.map=null;g.marker=null;g.waypoints=null;g.line=null;g.outline=null;g.tollLayer=null;
+}
+function guidanceShowSketch(g,manual){
+ if(manual&&g.map){
+  g.map.stop();
+  g.savedCamera={center:g.map.getCenter(),zoom:g.map.getZoom()};
+ }
+ guidanceRemoveMap(g);
+ g.sketch=true;
+ $('guidanceMap').hidden=true;$('guidanceFallback').hidden=false;
+ guidanceMapNotice('sketch');
+ g.observer=new ResizeObserver(()=>{
+  if(guidance===g&&g.sketch)guidanceMapDraw(g);
+ });
+ g.observer.observe($('guidanceFallback'));
+}
+function guidanceOpenMap(g){
+ $('guidanceMap').hidden=false;$('guidanceFallback').hidden=true;
+ $('guidanceFallback').replaceChildren();
+ // An unfinished zoom animation can ignore the next GPS or recenter command.
+ const m=g.map=L.map('guidanceMap',{zoomControl:true,zoomAnimation:false});
+ const saved=g.savedCamera;
+ m.setView(saved?.center||g.model.points[0].slice().reverse(),saved?.zoom??15,{animate:false});
+ g.savedCamera=null;
+ m.attributionControl.addAttribution('© OpenStreetMap contributors');
+ m.on('dragstart movestart zoomstart',()=>{
+  if(g.adjustingCamera||g.map!==m)return;
+  g.follow=false;$('guidanceFollow').hidden=false;$('guidanceFollow').setAttribute('aria-pressed','false');
+ });
+ g.observer=new ResizeObserver(()=>{if(g.map===m)guidanceCamera(g,()=>m.invalidateSize())});
+ g.observer.observe($('guidanceMap'));
+}
 function guidanceMapDraw(g,fit=false){
  if(!g.model)return;
  const location=g.invalid||g.paused||document.hidden?null:guidanceLocation(g.state,g.lastRaw,Date.now());
  const gpsOnly=location?.mode==='gps';
  $('guidanceLocationKey').hidden=!gpsOnly;
- if(window.L){try{
-  if(!g.map){$('guidanceMap').hidden=false;$('guidanceFallback').hidden=true;g.map=L.map('guidanceMap',{zoomControl:true}).setView(g.model.points[0].slice().reverse(),15);L.tileLayer(C.tileUrl,{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(g.map);g.map.on('dragstart movestart zoomstart',()=>{if(g.adjustingCamera)return;g.follow=false;$('guidanceFollow').hidden=false;$('guidanceFollow').setAttribute('aria-pressed','false')});g.observer=new ResizeObserver(()=>g.map?.invalidateSize());g.observer.observe($('guidanceMap'));}
+ if(window.L&&!g.sketch){try{
+  const fresh=!g.map;
+  if(fresh)guidanceOpenMap(g);
   if(fit||!g.line){
    const points=g.model.points.map(p=>[p[1],p[0]]);
    if(g.outline)g.map.removeLayer(g.outline);if(g.line)g.map.removeLayer(g.line);if(g.tollLayer)g.map.removeLayer(g.tollLayer);
@@ -9063,9 +9170,10 @@ function guidanceMapDraw(g,fit=false){
    const [lon,lat]=g.model.ends[g.state.leg].point;
    guidanceCamera(g,()=>g.map.setView([lat,lon],Math.max(15,g.map.getZoom()),{animate:false}));
   }
+  if(fresh)guidanceLoadTiles(g);
   return;
- }catch{g.map?.remove();g.map=null;g.marker=null;g.waypoints=null;g.line=null;g.outline=null;g.tollLayer=null;g.observer?.disconnect();}}
- $('guidanceMap').hidden=true;$('guidanceFallback').hidden=false;
+ }catch{guidanceShowSketch(g,false)}}
+ if(!g.sketch)guidanceShowSketch(g,false);
  $('guidanceFollow').hidden=true;
  const canvas=$('guidanceFallback');
  const height=Math.max(300,Math.min(900,Math.round(600*canvas.clientHeight/Math.max(1,canvas.clientWidth))));
@@ -9171,7 +9279,7 @@ async function guidanceRecalculate(){
 }
 function guidanceClose(){
  for(const id of ['guidanceDestinationDialog','roadInfoDialog'])if($(id).open)$(id).close();
- guidanceRangeClose(false);guidanceFuelClose(false);const g=guidance;if(!g)return;guidance=null;g.epoch++;g.controller?.abort();guidanceReleaseWatch(g);clearInterval(g.timer);g.observer?.disconnect();g.map?.remove();
+ guidanceRangeClose(false);guidanceFuelClose(false);const g=guidance;if(!g)return;guidance=null;g.epoch++;g.controller?.abort();guidanceReleaseWatch(g);clearInterval(g.timer);guidanceRemoveMap(g);guidanceMapNotice('ready');
  $('guidanceTarget').open=false;$('guidanceTarget').hidden=true;$('guidanceTitle').classList.remove('sr-only');
  for(const id of ['guidanceTargetTitle','guidanceTargetDistance','guidanceTargetName','guidanceTargetAccess','guidanceTargetUpcoming'])$(id).replaceChildren();
  $('guidanceLocationKey').hidden=true;$('guidanceMap').hidden=true;$('guidanceFallback').hidden=true;$('guidanceFallback').replaceChildren();$('guidanceSteps').replaceChildren();if($('guidanceDialog').open)$('guidanceDialog').close();const target=g.trigger?.isConnected?g.trigger:$('guidanceOpen');target.focus({preventScroll:true});
@@ -9201,6 +9309,20 @@ function bindGuidance(){
  $('guidanceDialog').addEventListener('cancel',e=>{e.preventDefault();guidanceClose()});$('guidanceDialog').addEventListener('close',()=>{if(!$('guidanceDialog').open)guidanceClose()});
  $('guidanceStart').addEventListener('click',guidanceStart);$('guidancePause').addEventListener('click',()=>guidancePause());$('guidanceRecalculate').addEventListener('click',guidanceRecalculate);
  $('guidanceContinue').addEventListener('click',()=>{const g=guidance;if(!g||g.state?.status!=='stop'||!g.paused||g.loading||g.fuel||g.rangeJob||$('guidanceRangeDialog').open||document.hidden||!guidanceCurrent(g))return;guidanceRangeInvalidate(g,'Reprise après une étape : quantité restante à réactualiser.');g.state=guidanceNextLeg(g.model,g.state);guidanceWatch(g)});
+ $('guidanceSketch').addEventListener('click',()=>{
+  const g=guidance;if(!g||!g.map||!guidanceCurrent(g))return;
+  guidanceShowSketch(g,true);guidanceMapDraw(g);
+  $('guidanceRetryMap').focus({preventScroll:true});
+ });
+ $('guidanceRetryMap').addEventListener('click',()=>{
+  const g=guidance;if(!g||!g.model||!window.L||!guidanceCurrent(g))return;
+  if(g.sketch){
+   g.observer?.disconnect();g.sketch=false;guidanceMapNotice('loading');
+   $('guidanceFollow').hidden=g.follow;guidanceMapDraw(g,true);
+  }else if(g.map){
+   try{guidanceLoadTiles(g,true)}catch{guidanceShowSketch(g,false);guidanceMapDraw(g)}
+  }
+ });
  $('guidanceFollow').addEventListener('click',()=>{
   const g=guidance;if(!g||!g.map)return;
   g.map.stop();g.follow=true;
