@@ -122,3 +122,24 @@ test('reprise • seul le mode informatif permet de garder un arrêt devenu ince
  }
  assert.equal(decide('outside','unknown',false,'outside'),'review');
 });
+
+test('retrait • omettre seulement la station courante et les points déjà atteints',()=>{
+ const nodes=[{kind:'start'},{kind:'pickup'},{kind:'station',id:'A',point:[45,5]},
+  {kind:'dropoff',point:[46,4]},{kind:'station',id:'A',point:[45,5]},{kind:'end',point:[47,6]}];
+ const before=structuredClone(nodes),after=engine.remainingWithoutStation(nodes,1,[4.81,45.72]);
+ assert.deepEqual(Array.from(after,n=>n.kind),['start','dropoff','station','end']);
+ assert.deepEqual(Array.from(after[0].point),[45.72,4.81]);
+ after[1].point[0]=0;
+ assert.deepEqual(nodes,before);
+ for(const leg of [-1,0,2,4,null,1.5])assert.throws(()=>engine.remainingWithoutStation(nodes,leg,start));
+ assert.throws(()=>engine.remainingWithoutStation(nodes.slice(0,3),1,start));
+ assert.throws(()=>engine.remainingWithoutStation(nodes,1,[null,45]));
+});
+
+test('retrait • position de la demande, limite de 15 secondes et déplacement à la confirmation',()=>{
+ const p={at:now,accuracy:5,point:start};
+ const valid=(patch={},t=now,e=0)=>engine.skipPositionValid({...p,...patch},now,t,e,p);
+ assert.ok(valid());assert.ok(valid({point:point(19,0)},now+15000,15000));
+ for(const patch of [{accuracy:51},{at:now-1},{at:now+1},{accuracy:NaN},{point:point(30,0)}])assert.ok(!valid(patch));
+ assert.ok(!valid({},now+15001));assert.ok(!valid({},now,15001));assert.ok(!valid({},now,-1));
+});

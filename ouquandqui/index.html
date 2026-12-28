@@ -515,7 +515,10 @@
   <div class="preview-plan"><strong id="previewMetrics"></strong><ol id="previewPlaces" aria-label="Lieux du parcours"></ol><span id="previewClock"></span><small id="previewDetails"></small></div>
  </section>
  <p id="guidanceStationOpening" class="opening-readout" role="status" hidden></p>
- <button id="guidanceStationReview" class="ghost" type="button" hidden>Revoir l’arrêt</button>
+ <div class="station-guidance-actions">
+  <button id="guidanceStationReview" class="ghost" type="button" hidden>Revoir l’arrêt</button>
+  <button id="guidanceSkip" class="ghost" type="button" hidden>Sans cet arrêt…</button>
+ </div>
  <div id="guidanceToll" class="guidance-toll" aria-label="Portion payante du trajet" hidden><strong id="guidanceTollTitle"></strong><span id="guidanceTollDistance"></span></div>
  <div class="guidance-map-wrap">
  <span id="guidanceLocationKey" hidden><span aria-hidden="true">◆</span> GPS seul</span>
@@ -617,6 +620,17 @@
  <div class="two-fields"><div><label for="addressBookFolder">Dossier</label><select id="addressBookFolder"></select></div><div><label for="addressBookTarget">Utiliser comme</label><select id="addressBookTarget"><option value="end">Arrivée</option><option value="start">Départ</option></select></div></div>
  <p id="addressBookStatus" class="note" role="status"></p><div id="addressBookList"></div>
  <button id="addressBookManage" class="ghost" type="button">＋ Gérer les adresses et dossiers</button>
+</dialog>
+<dialog id="skipDialog" aria-labelledby="skipTitle">
+ <div class="dialog-heading"><h2 id="skipTitle" tabindex="-1">Sans cet arrêt</h2><button id="skipClose" class="icon-btn" type="button" aria-label="Fermer sans modifier le guidage">×</button></div>
+ <div class="skip-place"><span aria-hidden="true">⛽</span><strong id="skipName"></strong></div>
+ <h3>Suite du trajet</h3>
+ <ol id="skipRemaining"></ol>
+ <p id="skipStatus" class="opening-readout" role="status" tabindex="-1"></p>
+ <p class="note">À l’arrêt uniquement. Budget et autonomie à revoir. La préparation initiale reste inchangée.</p>
+ <button id="skipCalculate" type="button" class="primary">Calculer depuis ma position</button>
+ <button id="skipConfirm" type="button" class="primary" hidden>Confirmer et reprendre</button>
+ <button id="skipCancel" type="button" class="ghost">Garder le trajet en pause</button>
 </dialog>
 <dialog id="guidanceDestinationDialog" aria-labelledby="guidanceDestinationTitle">
  <div class="dialog-heading"><h2 id="guidanceDestinationTitle">Changer de destination ?</h2><button class="icon-btn close-dialog" type="button" aria-label="Annuler le changement de destination">×</button></div>

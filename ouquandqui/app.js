@@ -9009,6 +9009,21 @@ function guidanceStationDecision(last,current,strict,accepted){
  return last&&last!==current?'review':'continue';
 }
 
+// The destination and all later stops survive. Never remove by coordinates or
+// name, since another visit to the same place can be intentional.
+function remainingWithoutStation(nodes,leg,origin){
+ if(!Number.isInteger(leg)||leg<0||leg+2>=nodes.length||nodes[leg+1]?.kind!=='station')
+  throw Error('Aucune station à retirer sur la portion en cours.');
+ const [lon,lat]=guidancePoint(origin);
+ return [{kind:'start',name:'Position actuelle',point:[lat,lon]},...structuredClone(nodes.slice(leg+2))];
+}
+function skipPositionValid(fix,requestedAt,now,elapsed,origin=null){
+ if(!fix||![requestedAt,now,elapsed,fix.at,fix.accuracy].every(Number.isFinite)||now<requestedAt||
+    fix.at<requestedAt||fix.at>now||now-fix.at>15000||elapsed<0||elapsed>15000||
+    fix.accuracy<0||fix.accuracy>50)return false;
+ return !origin||fix.at>=origin.at&&guidanceMeters(fix.point,origin.point)<=25;
+}
+
 // END GUIDANCE MODEL
 
 
@@ -9216,7 +9231,7 @@ function guidanceStepsRender(g){
 function selectedTollFix(g,fix){
  const raw={coords:{longitude:fix.point[0],latitude:fix.point[1],accuracy:fix.accuracy},timestamp:fix.at},state=guidanceTrack(g.model,g.state,raw,Date.now());selectedTollObserve(g,state);
 }
-async function selectedTollGuidance(g,nodes,reference,signal,fix){
+async function selectedTollGuidance(g,nodes,reference,signal,fix,progress=g.tollProgress){
  if(!g.owner.toll||g.owner.routing.vehicle.type!=='car')throw Error('Sélection de péage absente du guidage.');
  if(reference){
   const age=Date.now()-Date.parse(reference.observedAt);if(age<0||age>300000)throw Error('Trajet ancien : comparer la portion à nouveau avant de démarrer.');
@@ -9225,8 +9240,8 @@ async function selectedTollGuidance(g,nodes,reference,signal,fix){
  if(!fix||nodes.length<2||nodes.length>3)throw Error('Une position fiable et au plus une station restante sont nécessaires pour conserver cette portion.');
  if(guidanceMeters(fix.point,[nodes[0].point[1],nodes[0].point[0]])>.02)throw Error('Origine de recalcul différente de la position confirmée.');
  const intermediate=nodes.slice(1,-1);if(intermediate.some(n=>n.kind!=='station'))throw Error('Les rencontres ne sont pas encore disponibles avec une portion payante choisie.');
- const stop=intermediate.length?{point:[intermediate[0].point[1],intermediate[0].point[0]],side:selectedTollStopSide(g.owner.toll.selection,[intermediate[0].point[1],intermediate[0].point[0]],g.tollProgress?.phase)}:null;
- const proposal=await selectedTollsCore.recalculateSelected({selection:g.owner.toll.selection,progress:g.tollProgress,position:fix,destination:[nodes.at(-1).point[1],nodes.at(-1).point[0]],stop,revision:g.tollRevision},{calculate:selectedTollCalculate,signal});
+ const stop=intermediate.length?{point:[intermediate[0].point[1],intermediate[0].point[0]],side:selectedTollStopSide(g.owner.toll.selection,[intermediate[0].point[1],intermediate[0].point[0]],progress?.phase)}:null;
+ const proposal=await selectedTollsCore.recalculateSelected({selection:g.owner.toll.selection,progress,position:fix,destination:[nodes.at(-1).point[1],nodes.at(-1).point[0]],stop,revision:g.tollRevision},{calculate:selectedTollCalculate,signal});
  if(!guidanceCurrent(g)||signal.aborted)throw Error('Guidage modifié pendant le calcul.');
  return {route:proposal.route,model:selectedTollRouteModel(proposal.route,nodes),tollSections:selectedTollsCore.selectedGuidanceSections(g.owner.toll.selection,proposal.route,proposal.phase),tollProposal:proposal};
 }
@@ -9251,8 +9266,8 @@ function guidanceOwner(){
  return {route:structuredClone(selectedStop?.via||trip.base),routing:structuredClone(trip.routing),...(selectedTollActive()?{toll:structuredClone({id:trip.selectedToll.id,selection:trip.selectedToll.selection})}:{}),nodes,label:trip.places.start+' → '+trip.places.end};
 }
 function guidanceCurrent(g){return guidance===g&&$('guidanceDialog').open&&!g.invalid&&g.binding===guidanceBinding()}
-async function guidanceFetch(g,nodes,reference,signal,selectedFix=null){
- if(g.owner.toll)return selectedTollGuidance(g,nodes,reference,signal,selectedFix);
+async function guidanceFetch(g,nodes,reference,signal,selectedFix=null,progress=g.tollProgress){
+ if(g.owner.toll)return selectedTollGuidance(g,nodes,reference,signal,selectedFix,progress);
  const current=()=>guidanceCurrent(g)&&!signal.aborted,settings=g.owner.routing,points=nodes.map(n=>n.point);
  if(settings.vehicle.type!=='car'||!['ign','osrm'].includes(settings.provider))throw Error('Guidage intégré disponible pour les trajets voiture IGN ou OSRM. Ce véhicule ou moteur n’est pas encore qualifié.');
  let routes;
@@ -9693,6 +9708,7 @@ function guidanceRender(g){
  const message=g.recalculation?'Suivi GPS maintenu pendant le calcul.':g.loading?'Recherche des instructions du trajet…':s?.message||'Le GPS n’est pas activé.';if($('guidanceStatus').textContent!==message)$('guidanceStatus').textContent=message;
  // Show a directional symbol only for a currently qualified instruction.
  $('guidanceArrow').textContent=stationApproach?'⛽':step?guidanceSymbol(step):g.loading?'…':s?.status==='arrived'?'⚑':s?.status==='stop'?'⏸':g.paused&&g.model?'⏸':'⌖';
+ $('guidanceSkip').hidden=!skipAvailable(g);
  if(g.model)liveStationReadout(g);else guidanceStationReadout(g);
  $('guidanceStatus').dataset.quiet=String(s?.status==='active'&&!g.paused&&!g.loading);
  $('guidanceTripStats').hidden=!next||!Number.isFinite(s.remaining)||!Number.isFinite(s.seconds);
@@ -9717,11 +9733,11 @@ function guidanceLostFix(g){
  g.lastRaw=null;
  if(g.recalculation){guidanceCancelRecalculation(g);g.recalculateFailed=true;}
 }
-function guidanceWatch(g){
+function guidanceWatch(g,requireFresh=false){
  if(!guidanceCurrent(g)||!g.model||document.hidden||['stop','arrived'].includes(g.state?.status))return;if(!navigator.geolocation){guidancePause('Géolocalisation indisponible sur cet appareil.');return}
  // On a restart, a position measured before this gesture cannot clear a hold.
  const restart=!!g.state||g.hasAddedStation;
- g.checkFrom=restart&&nextStationRule(g)?Date.now():null;
+ g.checkFrom=requireFresh||restart&&nextStationRule(g)?Date.now():null;
  g.stationHold=null;g.stationEstimate=null;
  g.paused=false;g.state={leg:0,progress:0,...g.state,fork:g.state?.fork?{observedAt:g.state.fork.observedAt,candidate:null}:null,status:'waiting',last:null,next:null,nearSince:null,offSince:null,offCount:0,message:'Recherche de la position GPS…'};const epoch=++g.watchEpoch;
  try{const watch=navigator.geolocation.watchPosition(raw=>{
@@ -9744,7 +9760,7 @@ function guidanceWatch(g){
 }
 async function guidanceStart(){
  const g=guidance;if(!g||g.loading||!guidanceCurrent(g)||['stop','arrived'].includes(g.state?.status))return;
- if(g.fuel||g.rangeJob||$('guidanceRangeDialog').open)return;
+ if(g.skip||g.fuel||g.rangeJob||$('guidanceRangeDialog').open)return;
  if(g.model){
   if(!g.paused||document.hidden)return;
   if(g.stationHold?.decision==='review')g.acceptedWindow={rule:nextStationRule(g),state:g.stationHold.opening.state};
@@ -9798,6 +9814,7 @@ async function guidanceRecalculate(){
  finally{if(ownsJob()){g.recalculation=null;g.loading=false;g.controller=null;guidanceRender(g);}}
 }
 function guidanceClose(){
+ skipClose(false);
  for(const id of ['guidanceDestinationDialog','roadInfoDialog'])if($(id).open)$(id).close();
  guidanceRangeClose(false);guidanceFuelClose(false);const g=guidance;if(!g)return;guidance=null;g.epoch++;g.controller?.abort();guidanceReleaseWatch(g);clearInterval(g.timer);guidanceRemoveMap(g);guidanceMapNotice('ready');
  $('guidancePreview').hidden=true;$('previewPlaces').replaceChildren();$('previewTrace').querySelector('polyline').removeAttribute('points');
@@ -9843,6 +9860,7 @@ function guidanceOpen(){
  prepareGuidancePreview(owner);guidanceVoiceControls();$('guidanceDialog').showModal();guidanceRender(g);
  ($('guidanceStart').disabled?$('guidanceStationReview'):$('guidanceStart')).focus();
  g.timer=setInterval(()=>{if(guidance!==g)return;
+  skipTick(g);
   if(g.range?.status==='current'&&(Date.now()<g.range.declaredAt||Date.now()-g.range.updatedAt>15000)){guidanceRangeInvalidate(g,'Position ou horloge devenue incertaine.');guidanceRangeRender(g)}
   if(g.fuel&&!guidanceCurrent(g))guidanceFuelClose(false);if($('guidanceRangeDialog').open&&!guidanceCurrent(g))guidanceRangeClose(false);
   if(g.fuel&&!g.fuel.busy){const f=g.fuel,key=guidanceFuelViewKey(g,f);if(f.priceKey!==key)guidanceFuelRender(g,f)}
@@ -9860,11 +9878,156 @@ if(!guidanceCurrent(g)&&!g.invalid){g.invalid=true;guidancePause('Trajet ou para
   }
  },1000);
 }
+// A detour change is a proposal until a second gesture and position check.
+// The active route, toll revision and pending stops survive a failed attempt.
+function skipAvailable(g){
+ const leg=g?.state?.leg;
+ return !!g?.model&&g.paused&&!g.loading&&!g.invalid&&g.state?.status==='paused'&&
+  Number.isInteger(leg)&&leg>=0&&leg+2<g.nodes.length&&g.nodes[leg+1]?.kind==='station';
+}
+function skipCurrent(g,job){
+ return g.skip===job&&guidanceCurrent(g)&&skipAvailable(g)&&!document.hidden&&
+  $('skipDialog').open&&g.epoch===job.epoch&&g.model===job.model&&g.nodes[job.leg+1]===job.station&&
+  g.state.leg===job.leg&&g.tollRevision===job.revision;
+}
+function skipClose(restore=true){
+ const g=guidance,job=g?.skip;
+ if(!job)return;
+ g.skip=null;job.controller?.abort();
+ if($('skipDialog').open)$('skipDialog').close();
+ $('skipRemaining').replaceChildren();$('skipName').textContent='';$('skipStatus').textContent='';
+ if(restore&&guidanceCurrent(g))$('guidanceSkip').focus();
+}
+function skipMessage(message,stage){
+ const status=$('skipStatus');
+ status.textContent=message;
+ status.dataset.state=stage==='error'?'blocked':stage==='ready'?'compatible':'pending';
+ $('skipCalculate').hidden=stage==='ready'||stage==='checking';
+ $('skipConfirm').hidden=stage!=='ready';
+ if(stage!=='initial')status.focus();
+}
+function skipOpen(){
+ const g=guidance;
+ if(!skipAvailable(g)||!guidanceCurrent(g)||document.hidden||g.skip||g.fuel||g.rangeJob||$('guidanceRangeDialog').open)return;
+ const leg=g.state.leg,station=g.nodes[leg+1];
+ g.skip={leg,station,epoch:g.epoch,model:g.model,revision:g.tollRevision};
+ $('skipName').textContent=station.name||'Station';
+ const items=g.nodes.slice(leg+2).map((_,i)=>{
+  const t=guidanceTarget(g.model,leg+1+i),li=document.createElement('li');
+  li.textContent=t.label+' · '+t.name;return li;
+ });
+ $('skipRemaining').replaceChildren(...items);
+ skipMessage('Le calcul vérifie la position GPS et conserve les étapes indiquées.'+(g.owner.toll?' La portion payante choisie doit être vérifiable.':''),'initial');
+ $('skipDialog').showModal();$('skipTitle').focus();
+}
+function skipExpired(p){
+ const now=Date.now(),elapsed=performance.now()-p.received;
+ return now<p.prepared||now-p.fix.at>300000||elapsed<0||elapsed>300000;
+}
+function skipTick(g){
+ const job=g.skip;
+ if(!job)return;
+ if(!skipCurrent(g,job)){skipClose(false);return}
+ if(!job.controller&&job.proposal&&skipExpired(job.proposal)){
+  job.proposal=null;
+  skipMessage('Proposition expirée. Recalculer depuis la position actuelle.','error');
+ }
+}
+// Project toll progress into a separate object so that preview and cancellation
+// cannot advance the portion on the original route.
+function skipTollProgress(g,fix){
+ if(!g.owner.toll)return null;
+ const trial={...g};
+ selectedTollFix(trial,fix);
+ if(trial.tollProgress?.at!==fix.at||fix.at===g.state.last?.at&&guidanceMeters(fix.point,g.state.last.point)>1)
+  throw Error('Position sur la portion choisie à confirmer. Réessayer à l’arrêt.');
+ return trial.tollProgress;
+}
+async function skipStep(confirming){
+ const g=guidance,job=g?.skip;
+ if(!job||job.controller||!skipCurrent(g,job)||!!job.proposal!==confirming)return;
+ const controller=job.controller=new AbortController(),requested=Date.now();
+ const current=()=>skipCurrent(g,job)&&job.controller===controller&&!controller.signal.aborted;
+ const expired='Proposition expirée. Recalculer depuis la position actuelle.';
+ const p=job.proposal;
+ skipMessage(confirming?'Vérification de la position…':'Calcul sans cette station…','checking');
+ let adopted=false;
+ try{
+  if(p&&skipExpired(p))throw Error(expired);
+  const fix=await guidanceFuelPosition(controller.signal);
+  if(!current())return;
+  const received=performance.now();
+  function validate(){
+   if(!skipPositionValid(fix,requested,Date.now(),performance.now()-received,p?.fix))
+    throw Error('Position ancienne ou déplacée. Recalculer à l’arrêt.');
+   if(p&&skipExpired(p))throw Error(expired);
+  }
+  validate();
+  const progress=skipTollProgress(g,fix);
+  if(!p){
+   const nodes=remainingWithoutStation(g.nodes,job.leg,fix.point);
+   const data=await guidanceFetch(g,nodes,null,controller.signal,fix,progress);
+   if(!current())return;
+   validate();
+   const route=data.route;
+   job.proposal={data,nodes,fix,progress,received,prepared:Date.now()};
+   const minutes=Math.ceil(route.duration/60);
+   const toll=g.owner.toll?(data.tollSections.paid?' · Portion choisie conservée':' · Portion déjà franchie'):'';
+   skipMessage(fmt(route.distance/1000,1)+' km · '+minutes+' min de conduite'+toll+'\nSans passage prévu à cette station. Vérification GPS à la confirmation.','ready');
+   return;
+  }
+  if(g.owner.toll&&(progress.phase!==p.progress.phase||progress.minimumEdge!==p.progress.minimumEdge))
+   throw Error('Progression sur la portion modifiée. Recalculer à l’arrêt.');
+  const raw={coords:{longitude:fix.point[0],latitude:fix.point[1],accuracy:fix.accuracy},timestamp:fix.at};
+  guidanceRecalculationState(p.data.model,{started:fix.at,origin:fix},raw,Date.now());
+  const trial={...g,tollProgress:p.progress};
+  selectedTollAdoptGuidance(trial,p.data,fix);
+  const before={...g};
+  Object.assign(g,p.data,{nodes:p.nodes,state:null,spoken:null,recalculateFailed:false,lastRaw:null,follow:true,
+   tollRevision:trial.tollRevision,tollProgress:trial.tollProgress,stationHold:null,stationEstimate:null,acceptedWindow:null,
+   hasAddedStation:p.nodes.some(n=>g.stationRules.get(guidanceStationKey(n))?.source==='added')});
+  guidanceRangeInvalidate(g,'Arrêt retiré. Autonomie à réévaluer.');
+  g.rangeRevision=(g.rangeRevision||0)+1;
+  guidanceWatch(g,true);
+  if(g.watch===null&&g.paused){
+   // A synchronous refusal must not replace the only usable itinerary.
+   // The attempted watch has already rendered the new target. Invalidate
+   // that DOM cache even though the previous model reference is restored.
+   Object.assign(g,before,{targetModel:null,rangeRevision:before.rangeRevision,
+    watchEpoch:g.watchEpoch,wakeEpoch:g.wakeEpoch});
+   guidanceStepsRender(g);guidanceRender(g);guidanceMapDraw(g,true);
+   throw Error('Suivi GPS indisponible. Autoriser la position avant de réessayer.');
+  }
+  adopted=true;
+  skipClose(false);
+  $('guidanceSummary').textContent='Station retirée du guidage. Préparation inchangée. Budget et autonomie à revoir.';
+  guidanceStepsRender(g);guidanceMapDraw(g,true);
+  $('guidanceInstruction').setAttribute('tabindex','-1');$('guidanceInstruction').focus();
+ }catch(e){
+  if(adopted)throw e;
+  if(current()){
+   job.proposal=null;
+   skipMessage(e.message+' Arrêt conservé, guidage en pause.','error');
+  }
+ }finally{
+  if(job.controller===controller)job.controller=null;
+ }
+}
+function bindSkip(){
+ $('guidanceSkip').addEventListener('click',skipOpen);
+ for(const id of ['skipCancel','skipClose'])$(id).addEventListener('click',()=>skipClose());
+ $('skipDialog').addEventListener('cancel',e=>{e.preventDefault();skipClose()});
+ $('skipDialog').addEventListener('close',()=>{if(!$('skipDialog').open)skipClose()});
+ $('skipCalculate').addEventListener('click',()=>skipStep(false));
+ $('skipConfirm').addEventListener('click',()=>skipStep(true));
+}
+
 function bindGuidance(){
+ bindSkip();
  bindConnectedGuidance();
  $('guidanceStationReview').addEventListener('click',()=>{
   const g=guidance;
-  if(!g||g.loading||!guidanceCurrent(g)||(g.model&&!g.stationHold))return;
+  if(!g||g.skip||g.loading||!guidanceCurrent(g)||(g.model&&!g.stationHold))return;
   if(g.hasAddedStation&&!confirm('Quitter le guidage et revenir au trajet initial ? Les arrêts ajoutés pendant le guidage ne seront pas conservés.'))return;
   guidanceClose();
   if(!multiActive&&selectedStop){selectTab('stations');refreshStationClock();focusStationField('removeStopBtn')}
@@ -9904,7 +10067,7 @@ function bindGuidance(){
  $('guidanceVoiceSelect').addEventListener('change',guidanceAudioChange);$('guidanceVoiceRate').addEventListener('change',guidanceAudioChange);
  $('guidanceAwake').addEventListener('change',()=>{const g=guidance;if(!g)return;if(!$('guidanceAwake').checked){g.wakeEpoch++;const lock=g.wake;g.wake=null;lock?.release().catch(()=>{});$('guidanceScreenNote').textContent='Maintien de l’écran désactivé.'}else if(!g.paused)guidanceWake(g)});
  window.speechSynthesis?.addEventListener('voiceschanged',guidanceVoiceControls);
- document.addEventListener('visibilitychange',()=>{if(document.hidden&&guidance){guidanceRangeClose(false);guidanceFuelClose(false);guidancePause('Application en arrière-plan : guidage en pause. Reprendre quand l’application est visible.')}});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden&&guidance){skipClose(false);guidanceRangeClose(false);guidanceFuelClose(false);guidancePause('Application en arrière-plan : guidage en pause. Reprendre quand l’application est visible.')}});
  window.addEventListener('pagehide',guidanceClose);
 }
 // END GUIDANCE CONTROLLER
@@ -9947,7 +10110,7 @@ function guidanceFuelPosition(signal){
  });
 }
 function guidanceFuelOpen(){
- const g=guidance;if(!g||!g.model||g.invalid||g.loading||['arrived','stop'].includes(g.state?.status)||!guidanceCurrent(g))return;
+ const g=guidance;if(!g||g.skip||!g.model||g.invalid||g.loading||['arrived','stop'].includes(g.state?.status)||!guidanceCurrent(g))return;
  const nodes=structuredClone(g.nodes.slice((g.state?.leg||0)+1));if(g.owner.toll&&nodes.slice(0,-1).some(n=>n.kind==='station'))return;guidancePause('Guidage en pause pendant le choix d’une station.');
  const f=g.fuel={remaining:nodes,rows:[],queue:[],cursor:0,rejected:0,busy:false,key:null,selected:null,controller:null,map:null,markers:null,invalid:false};
  $('guidanceFuelType').value=$('fuel').value;$('guidanceFuelLiters').value=$('liters').value;$('guidanceFuelCons').value=$('cons').value;$('guidanceFuelMode').value='soon';$('guidanceFuelTarget').value='100';$('guidanceFuelTolerance').value='20';$('guidanceFuelNear').value='50';
@@ -10498,7 +10661,7 @@ function guidanceRangeRender(g){
 }
 function guidanceRangeRead(){return guidanceRangeInput({mode:$('guidanceRangeMode').value,amount:$('guidanceRangeAmount').value,cons:$('guidanceRangeCons').value,reserve:$('guidanceRangeReserve').value})}
 function guidanceRangeOpen(){
- const g=guidance;if(!g?.model||g.loading||g.rangeJob||g.fuel||g.state?.status==='arrived'||!guidanceCurrent(g))return;
+ const g=guidance;if(!g?.model||g.skip||g.loading||g.rangeJob||g.fuel||g.state?.status==='arrived'||!guidanceCurrent(g))return;
  if(g.state?.status!=='stop')guidancePause('Guidage en pause pendant la déclaration d’autonomie.');else guidanceRangeInvalidate(g,'Arrêt à une étape.');
  $('guidanceRangeMode').value='km';$('guidanceRangeAmount').value='';$('guidanceRangeCons').value=String(g.range?.cons||Number($('cons').value)||6.2);$('guidanceRangeReserve').value=String(g.range?.reserve??30);$('guidanceRangeAmount').max='5000';$('guidanceRangeAmountLabel').textContent='Autonomie restante estimée maintenant (km)';
  $('guidanceRangeNote').textContent='Déclarer la quantité restante actuelle, après le plein le cas échéant. Les litres achetés et l’autonomie du départ ne sont pas repris.';$('guidanceRangeSave').textContent=g.state?.status==='stop'?'Confirmer puis reprendre après cette étape':'Confirmer puis reprendre le guidage';$('guidanceRangeSave').disabled=false;$('guidanceRangeDialog').showModal();$('guidanceRangeTitle').focus();guidanceRangeRender(g);
