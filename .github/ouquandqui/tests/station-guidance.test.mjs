@@ -233,3 +233,53 @@ test('couverture • remplacement borné à la première étape et espacement co
  assert.equal(tight.section.to,30);assert.ok(tight.points.length>wide.points.length);
  assert.equal(tight.points.at(-1)[0],wide.points.at(-1)[0]);assert.ok(tight.points.at(-1)[0]<46);
 });
+
+const accessModel=vm.createContext({structuredClone});
+for(const section of ['GUIDANCE MODEL','GUIDANCE FUEL MODEL']){
+ vm.runInContext(recoverySource.split('// BEGIN '+section+'\n')[1].split('// END '+section)[0],accessModel);
+}
+function way(coords,leg=0){
+ let at=0;const segments=coords.slice(1).map((b,i)=>{
+  const a=coords[i],length=accessModel.guidanceMeters(a,b),segment={at,a,b,leg,length};at+=length;return segment;
+ });
+ return {segments,meters:at,steps:[{leg,type:'depart'},{leg,type:'arrive'}]};
+}
+const straight=way([start,point(600,0)]);
+test('accès • une station proche de deux passages dans la même étape est ambiguë',()=>{
+ const loop=way([start,point(500,0),point(500,10),point(0,10)]);
+ assert.equal(accessModel.guidanceFuelLocation(point(120,4),loop).reason,'ambiguous');
+ assert.equal(accessModel.guidanceFuelLocation(point(-60,0),straight).reason,'behind');
+});
+test('accès • discrétisation dense et courbe simple ne créent pas un deuxième passage',()=>{
+ const dense=way(Array.from({length:301},(_,i)=>point(i*2,0)));
+ assert.ok(accessModel.guidanceFuelLocation(point(300,200),dense).best);
+ assert.equal(accessModel.guidanceFuelApproach(dense,straight,1),'');
+ assert.equal(accessModel.guidanceFuelApproach(way([start,point(80,0),point(100,50),point(70,80)]),straight,1),'');
+});
+test('accès • virage de retour subdivisé, sur la seule portion d’accès',()=>{
+ const coords=[start,point(90,0),point(95,0),point(100,0),point(95,0),point(82,0),point(15,0)];
+ const via=way(coords);
+ assert.equal(accessModel.guidanceFuelApproach(via,straight,1),'reverse');
+ assert.equal(accessModel.guidanceFuelApproach(way(coords,1),way([start,end],1),2),'reverse');
+});
+test('accès • sens de circulation comparé à la portion sans station',()=>{
+ const other=way([start,point(-200,0),point(-200,80)]);
+ assert.equal(accessModel.guidanceFuelApproach(other,straight,1),'opposite');
+ assert.equal(accessModel.guidanceFuelApproach(other,other,1),'');
+ assert.equal(accessModel.guidanceFuelApproach(way([start,point(-20,0)]),straight,1),'');
+});
+test('accès • instruction de demi-tour distincte des approximations du tracé',()=>{
+ const via=structuredClone(straight),turn={leg:0,type:'turn',modifier:'uturn'};
+ via.steps.splice(1,0,turn);assert.equal(accessModel.guidanceFuelApproach(via,straight,1),'uturn');
+ turn.leg=1;assert.equal(accessModel.guidanceFuelApproach(via,straight,1),'');
+});
+test('accès • sans tronçon ou sans arrivée, la comparaison doit rester impossible',()=>{
+ assert.equal(accessModel.guidanceFuelApproach({...straight,segments:[]},straight,1),null);
+ assert.equal(accessModel.guidanceFuelApproach({...straight,steps:[]},straight,1),null);
+ assert.equal(accessModel.guidanceFuelApproach(straight,straight,2),null);
+});
+test('accès • un changement de sens impose la révision même si le montant reste identique',()=>{
+ const row={real:10,extraKm:1,extraMin:2,distanceFromStart:2,accessSeconds:90};
+ const revised=approach=>accessModel.guidanceFuelRevision(row,{...row,approach},{},{});
+ assert.equal(revised(''),'');assert.match(revised('reverse'),/Sens d’accès/);
+});
