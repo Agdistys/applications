@@ -30,8 +30,8 @@ test('retour en arrière de l’horloge et changement de date en France',()=>{
  assert.equal(model.departureClock(value,at,at-90000).stale,true);
  assert.equal(model.departureClock(value,null,at-90000).stale,false);
  assert.equal(model.departureTimeText(at,at),'12:35');
- assert.equal(model.departureTimeText(Date.parse('2026-09-17T22:04Z'),at),'18/09 · 00:04');
- assert.equal(model.departureTimeText(Date.parse('2026-12-31T23:04Z'),at),'01/01/2027 · 00:04');
+ assert.equal(model.departureTimeText(Date.parse('2026-09-17T22:04Z'),at),'00:04 · 18/09');
+ assert.equal(model.departureTimeText(Date.parse('2026-12-31T23:04Z'),at),'00:04 · 01/01/2027');
 });
 test('la pause de durée inconnue empêche de donner une arrivée complète',()=>{
  assert.equal(model.stopDuration(600,true,5).totalSeconds,900);

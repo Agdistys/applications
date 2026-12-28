@@ -54,7 +54,7 @@ test('retour à la page, départ passé visible et actualisation sans nouveau ca
  await expect(page.locator('#tripTiming')).toContainText('12:36');
  expect(calls).toHaveLength(n);expect(await watches(page)).toBe(0);
  await time(page,'21:59:30');await route(page);
- await expect(page.locator('#mapArrival')).toHaveText('Arrivée ≈ 18/09 · 00:01');
+ await expect(page.locator('#mapArrival')).toHaveText('Arrivée ≈ 00:01 · 18/09');
  await enlargeText(page);await readingOverflow(page);
  expect(errors).toEqual([]);
 });

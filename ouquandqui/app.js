@@ -2175,7 +2175,7 @@ function departureClock(value,immediateAt,now){
 function departureTimeText(at,now){
  const local=parisLocal(at);
  if(local.slice(0,10)===parisLocal(now).slice(0,10))return local.slice(11);
- return local.slice(8,10)+'/'+local.slice(5,7)+(local.slice(0,4)!==parisLocal(now).slice(0,4)?'/'+local.slice(0,4):'')+' · '+local.slice(11);
+ return local.slice(11)+' · '+local.slice(8,10)+'/'+local.slice(5,7)+(local.slice(0,4)!==parisLocal(now).slice(0,4)?'/'+local.slice(0,4):'');
 }
 // END DEPARTURE CLOCK MODEL
 let immediateDeparture=null;
