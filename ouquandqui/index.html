@@ -1347,6 +1347,19 @@
   <p id="guidanceFuelRangeSnapshot" class="note"></p><button id="guidanceFuelRangeReuse" class="ghost" type="button" hidden>Je confirme cette estimation actuelle et la reprends</button>
   <p class="note">L’autonomie du départ n’est pas réutilisée. Renseigner ici une estimation actuelle ; aucune jauge du véhicule n’est lue. Les horaires à l’arrivée ne comprennent ni pauses aux étapes précédentes, ni trafic, ni fermetures exceptionnelles.</p>
   <fieldset><legend>Services nécessaires, inconnus exclus</legend><div id="guidanceFuelServices"></div></fieldset></details>
+  <details id="fuelGrid" class="guidance-fuel-settings">
+   <summary><span>📍 Zone de recherche</span><small id="fuelGridSummary"></small></summary>
+   <div class="guidance-fuel-fields">
+    <label>Rayon par point (km)<input id="fuelGrid-radius" type="number" min="1" max="30" step="0.1" required></label>
+    <label>Espacement visé (km)<input id="fuelGrid-spacing" type="number" min="5" max="100" step="0.1" required></label>
+    <label>Maximum de points<input id="fuelGrid-maxPoints" type="number" min="2" max="24" step="1" required></label>
+    <label>Stations par groupe<input id="fuelGrid-group" type="number" min="1" max="20" step="1" required></label>
+   </div>
+   <p id="fuelGridToll" class="note" hidden>Portion à péage · une seule station à la fois.</p>
+   <p class="note">Le rayon est mesuré à vol d’oiseau. Pour limiter le détour par la route, utiliser « Détour, autonomie et services ».</p>
+   <p id="fuelGridHint" class="note"></p>
+   <button id="fuelGridReset" class="ghost" type="button">Rétablir les valeurs de la zone</button>
+  </details>
   <button id="guidanceFuelSearch" class="primary" type="submit">Chercher depuis ma position actuelle</button>
  </form>
  <p id="guidanceFuelStatus" role="status"></p><button id="guidanceFuelCancel" class="ghost" type="button" hidden>Interrompre la recherche</button>
@@ -1369,7 +1382,9 @@
  <button id="guidanceFuelResultsLink" class="ghost" type="button" aria-controls="guidanceFuelCards" hidden>Voir les stations</button>
  <details id="fuelCoverageInfo" hidden>
   <summary id="fuelCoverageTitle">ⓘ Couverture</summary>
+  <p id="fuelGridReport" class="note"></p>
   <p id="guidanceFuelCoverage" class="note"></p>
+  <button id="fuelGridEdit" class="ghost" type="button" aria-controls="fuelGrid">Ajuster la zone de recherche</button>
  </details>
  <div id="fuelMemory" hidden>
   <div id="fuelMemoryFilters" role="group" aria-label="Afficher les stations comparées">

@@ -147,7 +147,7 @@ test('retrait • position de la demande, limite de 15 secondes et déplacement 
 // In-session recovery only operates on the current, already collected sample.
 const recoveryModel=vm.createContext({});
 const recoverySource=fs.readFileSync('../../ouquandqui/app.js','utf8');
-for(const section of ['STATION WINDOW MODEL','GUIDANCE FUEL MODEL']){
+for(const section of ['STATION SAMPLING MODEL','STATION WINDOW MODEL','GUIDANCE FUEL MODEL']){
  vm.runInContext(recoverySource.split('// BEGIN '+section+'\n')[1].split('// END '+section)[0],recoveryModel);
 }
 function emptyComparison(overrides={}){
@@ -194,4 +194,42 @@ test('zone • ne pas conclure sur un calcul incomplet, un filtre local ou une a
  for(const props of [{busy:true},{problem:'annulé'},{found:null}])assert.equal(recovery({...f,...props}),null);
  for(const filtered of [{rows:[{}]},{rows:[],expired:true}])assert.equal(recoveryModel.guidanceFuelRecoveryPlan(f,filtered,false),null);
  assert.equal(recoveryModel.guidanceFuelRecoveryPlan(f,{rows:[]},true),null);
+});
+
+const sampleDefaults={radius:12,spacing:30,maxPoints:24,group:20};
+const planGrid=(settings,window={valid:true,length:200,min:50,max:150})=>{
+ const section=recoveryModel.stationCollectionSection([[45,5],[47,5]],window,'window');
+ return {...recoveryModel.stationSampling(section.coords,settings.spacing,settings.maxPoints),section};
+};
+test('couverture • limites des requêtes, des groupes et des portions à péage',()=>{
+ const read=(raw,toll=false,limit=24)=>recoveryModel.guidanceSampling({...sampleDefaults,...raw},toll,limit);
+ for(const raw of [{radius:0},{spacing:101},{maxPoints:25},{group:0},{group:21},{group:1.5},{group:'NaN'}])assert.throws(()=>read(raw));
+ assert.throws(()=>read({},false,12));assert.equal(read({group:20},true).group,1);
+ assert.equal(read({scope:'route'}).scope,'window');assert.equal(read({group:'3'}).group,3);
+});
+test('couverture • deux points plafonnés, positions extrêmes et trou central',()=>{
+ const settings={...sampleDefaults,maxPoints:2},plan=planGrid(settings);
+ assert.equal(plan.capped,true);assert.equal(plan.requested,5);
+ assert.equal(plan.points[0][0],45.5);assert.equal(plan.points[1][0],46.5);
+ const {gaps}=recoveryModel.guidanceFuelFootprint({plan,settings,answered:[0,1]});
+ assert.equal(gaps.length,1);assert.ok(gaps[0][0]>60&&gaps[0][0]<61);assert.ok(gaps[0][1]>139&&gaps[0][1]<140);
+});
+test('couverture • repérer le côté sans réponse, y compris au-delà du dernier point demandé',()=>{
+ const settings={...sampleDefaults,spacing:20},plan=planGrid(settings);
+ const {gaps}=recoveryModel.guidanceFuelFootprint({plan,settings,answered:[1,2,4]});
+ assert.equal(gaps.length,3);assert.equal(gaps[0][0],50);assert.equal(gaps.at(-1)[1],150);
+ const f=emptyComparison({footprint:{gaps}});assert.equal(recovery(f).reason,'partial');
+});
+test('couverture • maillage resserré sans trou, réponse unique et longueur inconnue',()=>{
+ const settings={...sampleDefaults,spacing:20},plan=planGrid(settings);
+ assert.equal(recoveryModel.guidanceFuelFootprint({plan,settings,answered:plan.points.map((_,i)=>i)}).gaps.length,0);
+ const short=planGrid(settings,{valid:true,length:200,min:0,max:10});
+ assert.equal(recoveryModel.guidanceFuelFootprint({plan:short,settings,answered:[0]}).gaps.length,0);
+ assert.equal(recoveryModel.guidanceFuelFootprint({plan:{...short,length:0},settings,answered:[0]}).unknown,true);
+});
+test('couverture • remplacement borné à la première étape et espacement configurable',()=>{
+ const f=emptyComparison({replacing:true,options:{mode:'near',near:60,fuel:'E10'}});
+ const tight=planGrid({...sampleDefaults,spacing:5},f.window),wide=planGrid(sampleDefaults,f.window);
+ assert.equal(tight.section.to,30);assert.ok(tight.points.length>wide.points.length);
+ assert.equal(tight.points.at(-1)[0],wide.points.at(-1)[0]);assert.ok(tight.points.at(-1)[0]<46);
 });

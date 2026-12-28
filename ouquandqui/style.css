@@ -719,6 +719,10 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 
 /* Tri local des stations pendant une pause du guidage */
 #guidanceFuelResultsHeading #guidanceFuelEdit{width:auto}
+#fuelGrid .guidance-fuel-fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr))}
+#fuelGrid input{min-height:44px;scroll-margin-block:110px 16px}
+#fuelGrid label,#fuelGridReport,#fuelGridSummary{overflow-wrap:anywhere;min-width:0}
+#fuelGridReset,#fuelGridEdit{min-height:44px;margin-bottom:12px}
 #fuelCoverageInfo{border:none;margin-top:8px;padding:0}
 #fuelCoverageTitle{display:flex;align-items:center;min-height:44px;font-size:.875rem;line-height:1.35;color:var(--muted);gap:8px}
 #fuelCoverageTitle::after{content:"＋";margin-left:auto}
