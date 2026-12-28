@@ -548,7 +548,19 @@
  <div class="dialog-heading"><h2 id="quickSearchTitle">🔍 Où aller ?</h2><button class="icon-btn close-dialog" type="button" aria-label="Fermer la recherche">×</button></div>
  <form id="quickSearchForm"><label for="quickSearchInput">Adresse, ville ou lieu</label><div class="field-row"><input id="quickSearchInput" type="search" maxlength="250" autocomplete="off" placeholder="Une adresse, un lieu…" required><button class="ghost" type="submit">Rechercher</button></div></form>
  <div class="quick-categories" aria-label="Recherches rapides"><button class="ghost" type="button" data-quick-category="fuel">⛽ Essence</button><button class="ghost" type="button" data-quick-category="supermarket">🛒 Supermarché</button><button class="ghost" type="button" data-quick-category="water">🚰 Eau potable</button><button class="ghost" type="button" data-quick-category="toilets">🚻 Toilettes</button><button class="ghost" type="button" data-quick-category="atm">💳 Distributeur</button></div>
- <div id="quickPoiOptions" hidden><label for="quickPoiArea">Autour de</label><select id="quickPoiArea"><option value="map">Centre de la carte</option><option value="start">Départ du trajet calculé</option><option value="end">Arrivée du trajet calculé</option></select><button id="quickPoiSearch" class="primary" type="button">Chercher dans cette zone</button><p class="note" id="quickPoiNote">Recherche ponctuelle gratuite OpenStreetMap via <a href="https://overpass.private.coffee/" target="_blank" rel="noopener noreferrer">Overpass Private.coffee (conditions et confidentialité)</a>, déclenchée uniquement par ce bouton. Seule la catégorie et le centre de la zone, arrondi à environ 100 m, sont envoyés. Rayon de 3 km à vol d’oiseau. La proximité ne garantit ni l’accès ni l’ouverture. Aucun suivi GPS.</p></div>
+ <div id="quickPoiOptions" hidden>
+  <div class="section-heading">
+   <h3 id="quickPoiTitle">À proximité</h3>
+   <details class="section-info" id="quickPoiInfo"><summary aria-label="Informations sur la recherche de proximité">ⓘ</summary>
+    <p class="note" id="quickPoiNote">Au clic sur « Chercher dans cette zone », <a href="https://overpass.private.coffee/" target="_blank" rel="noopener noreferrer">Overpass Private.coffee</a> reçoit la catégorie, le rayon et le centre arrondi à trois décimales. Le service voit aussi l’adresse IP. Le carnet et le trajet restent sur l’appareil pour cette recherche. Les distances sont approximatives, à vol d’oiseau depuis ce centre. Les données OpenStreetMap ne garantissent ni l’accès ni l’ouverture. Les résultats restent en mémoire cinq minutes.</p>
+   </details>
+  </div>
+  <div class="poi-zone">
+   <div><label for="quickPoiArea">Autour de</label><select id="quickPoiArea"><option value="map">Centre de la carte</option><option value="start">Départ du trajet</option><option value="end">Arrivée du trajet</option></select></div>
+   <div><label for="quickPoiRadius">Rayon</label><select id="quickPoiRadius"><option value="1000">1 km</option><option value="3000">3 km</option></select></div>
+  </div>
+  <button id="quickPoiSearch" class="primary" type="button">Chercher dans cette zone</button>
+ </div>
  <p id="quickSearchStatus" role="status" aria-live="polite"></p><button id="quickSearchCancel" class="ghost" type="button" hidden>Annuler la recherche</button><div id="quickSearchResults" class="saved-list"></div>
  <details id="quickFavorites" open><summary>⭐ Adresses favorites</summary><div id="quickFavoriteList" class="saved-list"></div><button id="quickBook" class="ghost" type="button">📓 Carnet et dossiers</button></details>
  <details id="quickRecents" open><summary>🕒 Adresses récentes</summary><div id="quickRecentList" class="saved-list"></div><button id="quickClearRecents" class="ghost" type="button">Effacer les récentes</button></details>

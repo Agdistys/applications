@@ -1059,7 +1059,7 @@ function sourcesInventory(config={},context={}){
  add('library','Bibliothèque de carte · Leaflet / jsDelivr','startup',leaf,'Chargement automatique au démarrage.','Fichiers de la bibliothèque demandés, IP et informations de connexion ; référent selon le navigateur.','Dessiner et manipuler les cartes.','Logiciel Leaflet ; conditions du distributeur jsDelivr distinctes.','Aucun lieu saisi n’est ajouté à ces demandes de fichiers par l’application. Une configuration différente exige sa propre vérification.',['leaflet','cdn']);
  add('tiles','Fonds de carte · OpenStreetMap','startup',known(c.tileUrl,'https://tile.openstreetmap.org/{z}/{x}/{y}.png'),'Carte initiale puis déplacement, zoom ou affichage d’un résultat. Carte Vélo’v : fournisseur OSM fixe.','Numéros des tuiles, correspondant à la zone et au zoom affichés ; IP et référent.','Afficher le fond cartographique.','Données OpenStreetMap : ODbL. Conditions du service de tuiles distinctes.','Une zone affichée peut révéler une localisation. La carte ne certifie pas l’accès au terrain. Le panneau Vélo’v utilise aussi OSM, même si le fond principal est personnalisé.',['osm','tiles']);
  add('geocode','Recherche de lieux · IGN','request',known(c.geocodingApi,'https://data.geopf.fr/geocodage/search'),'Validation d’un trajet, recherche explicite d’une adresse ou d’une rencontre ; pas à chaque frappe.','Texte du lieu recherché ; index adresses/lieux, limite de résultats. Un lieu déjà résolu peut être réutilisé en mémoire.','Trouver les coordonnées à partir des lieux saisis.','BAN et lieux BD TOPO ; licences des jeux et conditions IGN.','France ; une réponse ou un libellé ne garantit pas une adresse exacte. Le carnet d’adresses entier n’est pas transmis.',['geo']);
- add('quick-poi','Lieux utiles · OpenStreetMap / Overpass Private.coffee','request','configured','Bouton Chercher dans cette zone uniquement ; ni saisie ni suivi automatique.','Catégorie et centre de la zone de 3 km ; adresse IP. Aucun carnet, profil ou trajet complet.','Rechercher des commerces et équipements déclarés.','ODbL ; service public Overpass partagé, consultation ponctuelle gratuite.','Maximum 100 éléments, cache local en mémoire 5 minutes. Données déclaratives, couverture non exhaustive ; aucune disponibilité ou ouverture garantie. Ne constitue pas un service public à grande échelle.',['osm','overpass']);
+ add('quick-poi','Lieux utiles · OpenStreetMap / Overpass Private.coffee','request','configured','Bouton Chercher dans cette zone uniquement ; ni saisie ni suivi automatique.','Catégorie, rayon de 1 ou 3 km, centre arrondi à trois décimales et adresse IP. Aucun carnet, profil ou trajet complet.','Rechercher des commerces et équipements déclarés.','ODbL ; service public Overpass partagé, consultation ponctuelle gratuite.','Maximum 100 éléments, cache local en mémoire 5 minutes. Données déclaratives, couverture non exhaustive ; aucune disponibilité ou ouverture garantie. Ne constitue pas un service public à grande échelle.',['osm','overpass']);
  add('osrm','Route standard et accès aux stations · OSRM','request',known(c.osrm,'https://router.project-osrm.org'),'Calcul routier standard, alternatives, rencontres, comparaison choisie et accès routiers aux stations.','Coordonnées de départ, arrivée, arrêts, rencontres et candidates comparées ; options de géométrie et distances/durées.','Calculer des routes et des matrices de distances.','Données OpenStreetMap : ODbL ; moteur OSRM sous BSD.','Profil automobile sans exclusions dans ce raccordement. L’heure prévue et les prix carburant ne sont pas ajoutés à ces requêtes.',['osrm','osm']);
  add('ign','Route contrainte et marche · IGN','request',c.ignRouting===true?'configured':'disabled','Calcul au plus court, voiture sans autoroute, marche ou comparaison explicitement demandée.','Coordonnées des extrémités et étapes, profil voiture/piéton, durée ou distance, exclusion d’autoroute si choisie.','Calculer une géométrie à partir du réseau BD TOPO.','BD TOPO : Licence Ouverte 2.0 ; conditions du service IGN.','Pas de trafic direct ni de qualification caravane/poids lourd. Un cache daté en mémoire peut éviter de répéter un appel.',['ign']);
  add('routing-relay','Routage avancé · relais OpenRouteService','request',context.routing?'unreviewed':c.routingApi?'unreviewed':'disabled','Si configuré : calcul et détours avec les options acceptées.','Coordonnées, exclusions, type et gabarit du véhicule, demande d’alternatives ; relais puis fournisseur prévu OpenRouteService.','Prévoir le calcul avancé via un service intermédiaire.','Conditions du relais et du fournisseur à qualifier.','Désactivé dans l’aperçu courant. Une adresse de service configurée ne prouve ni sa disponibilité, ni ses conditions, ni l’adéquation au terrain.',[],'Aucune clé demandée aux visiteurs ; accès et compte côté opérateur à qualifier.');
@@ -9028,19 +9028,29 @@ function bindCompactPreparation(){
 
 // BEGIN QUICK POI MODEL
 const QUICK_POI_CATEGORIES={supermarket:{label:'Supermarché',filter:'["shop"="supermarket"]'},water:{label:'Eau potable déclarée',filter:'["amenity"="drinking_water"]'},toilets:{label:'Toilettes',filter:'["amenity"="toilets"]'},atm:{label:'Distributeur de billets',filter:'["amenity"="atm"]'}};
-function quickPoiQuery(category,point){
- if(!Object.hasOwn(QUICK_POI_CATEGORIES,category)||!Array.isArray(point)||point.length!==2||!point.every(Number.isFinite)||Math.abs(point[0])>90||Math.abs(point[1])>180)throw Error('Zone de recherche invalide.');
- return `[out:json][timeout:15][maxsize:1048576];nwr${QUICK_POI_CATEGORIES[category].filter}(around:3000,${point[0].toFixed(3)},${point[1].toFixed(3)});out center tags 100;`;
+function quickPoiRetryDelay(value,now){
+ const header=(value||'').trim();
+ const seconds=/^\d+$/.test(header)?Number(header):NaN;
+ const date=/^[A-Z][a-z]{2}, /.test(header)?Date.parse(header):NaN;
+ const delay=Number.isFinite(seconds)?seconds*1000:date-now;
+ return Number.isSafeInteger(delay)&&delay>=0?Math.max(delay,5000):60000;
 }
-function quickPoiRows(data,category,center){
+function quickPoiQuery(category,point,radius=3000){
+ if(![1000,3000].includes(radius))throw Error('Rayon de recherche invalide.');
+ if(!Object.hasOwn(QUICK_POI_CATEGORIES,category)||!Array.isArray(point)||point.length!==2||!point.every(Number.isFinite)||Math.abs(point[0])>90||Math.abs(point[1])>180)throw Error('Zone de recherche invalide.');
+ return `[out:json][timeout:15][maxsize:1048576];nwr${QUICK_POI_CATEGORIES[category].filter}(around:${radius},${point[0].toFixed(3)},${point[1].toFixed(3)});out center tags 100;`;
+}
+function quickPoiRows(data,category,center,radius=3000){
+ quickPoiQuery(category,center,radius);
  if(!data||data.remark||!Array.isArray(data.elements)||data.elements.length>100||!QUICK_POI_CATEGORIES[category])throw Error('Réponse incomplète du service. Réessayer plus tard.');
  const clean=v=>typeof v==='string'?v.slice(0,500):'',rows=[],seen=new Set();
  for(const row of data.elements){
+  if(!row||typeof row!=='object')continue;
   const t=row.tags||{},lat=row.lat??row.center?.lat,lon=row.lon??row.center?.lon;
   if(!['node','way','relation'].includes(row.type)||!Number.isSafeInteger(row.id)||row.id<1||!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)continue;
   if((category==='supermarket'?t.shop!=='supermarket':t.amenity!==({water:'drinking_water',toilets:'toilets',atm:'atm'})[category])||['private','no'].includes(t.access)||category==='water'&&t.drinking_water==='no')continue;
   const r=Math.PI/180,a=Math.sin((lat-center[0])*r/2)**2+Math.cos(lat*r)*Math.cos(center[0]*r)*Math.sin((lon-center[1])*r/2)**2,distance=12742000*Math.asin(Math.min(1,Math.sqrt(a)));
-  if(distance>3100)continue;const id=row.type+'/'+row.id;if(seen.has(id))continue;seen.add(id);
+  if(distance>radius)continue;const id=row.type+'/'+row.id;if(seen.has(id))continue;seen.add(id);
   rows.push({id,lat,lon,name:clean(t.name)||QUICK_POI_CATEGORIES[category].label,address:[t['addr:housenumber'],t['addr:street'],t['addr:postcode'],t['addr:city']].map(clean).filter(Boolean).join(' ').slice(0,250),distance,hours:clean(t.opening_hours),access:clean(t.access),fee:clean(t.fee),wheelchair:clean(t.wheelchair)});
  }
  return rows.sort((a,b)=>a.distance-b.distance||a.id.localeCompare(b.id));
@@ -9056,7 +9066,7 @@ function quickPoiCenter(){
 function quickSavePlace(a){
  if(busy||guidance)return;quickCancel();$('quickSearchDialog').close();openProfile();resetAddressForm();$('addressName').value=a.name;$('addressValue').value=a.value;addressDraft={value:a.value,place:structuredClone(a.place)};updateAddressDraft();$('addressFolder').focus();
 }
-function renderQuickPoi(rows,receivedAt,baseDate,limited){
+function renderQuickPoi(rows,receivedAt,baseDate,limited,radius){
  const list=$('quickSearchResults');list.replaceChildren();
  for(const row of rows){const article=document.createElement('article');article.className='saved-row';const title=document.createElement('h3'),meta=document.createElement('p');title.textContent=row.name;meta.className='note';meta.textContent=`${fmt(row.distance/1000,1)} km à vol d’oiseau${row.address?' · '+row.address:''}`;article.append(title,meta);
   const a={name:row.name.slice(0,80),value:(row.address||row.name+' · '+row.lat.toFixed(5)+', '+row.lon.toFixed(5)).slice(0,250),place:{lat:row.lat,lon:row.lon,label:(row.name+' · '+(row.address||'point OpenStreetMap')).slice(0,1000),source:'osm',resolvedAt:receivedAt}};
@@ -9066,22 +9076,44 @@ function renderQuickPoi(rows,receivedAt,baseDate,limited){
   const info=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Horaires et accès';info.append(summary);for(const [label,value]of [['Horaires déclarés',row.hours],['Accès déclaré',row.access],['Payant',row.fee],['Fauteuil roulant',row.wheelchair]]){const p=document.createElement('p');p.className='note';p.textContent=label+' : '+(value||'non renseigné');info.append(p)}article.append(info);list.append(article);
  }
  const p=document.createElement('p');p.className='note';p.textContent=`Consulté le ${new Date(receivedAt).toLocaleString('fr-FR')}. Base OSM : ${Number.isFinite(Date.parse(baseDate))?new Date(baseDate).toLocaleString('fr-FR'):'date non renseignée'}. Ouverture, accès et état actuel non vérifiés. `;const a=document.createElement('a');a.textContent='© OpenStreetMap contributors · ODbL';a.href='https://www.openstreetmap.org/copyright';a.target='_blank';a.rel='noopener noreferrer';p.append(a);list.append(p);
- $('quickSearchStatus').textContent=rows.length?`${rows.length} lieux proposés.${limited?' Recherche limitée aux 100 éléments reçus ; liste non exhaustive.':''}`:'Aucun lieu exploitable dans les données reçues. Cela ne prouve pas l’absence de lieu dans cette zone.';
+ const count=rows.length===1?'1 lieu proposé.':rows.length+' lieux proposés.';
+ const empty='Aucun lieu exploitable dans les données reçues.'+(radius===1000?' Essayer 3 km.':'');
+ $('quickSearchStatus').textContent=(rows.length?count:empty)+(limited?' Liste limitée aux 100 éléments reçus.':'');
 }
 async function searchQuickPoi(){
- if(busy||guidance||!quickPoiCategory)return;quickCancel();const job=quickJob=new AbortController(),current=()=>quickJob===job&&!job.signal.aborted&&$('quickSearchDialog').open;
- let timer;try{const center=quickPoiCenter(),category=quickPoiCategory,query=quickPoiQuery(category,center),cached=quickPoiCache.get(query);
-  $('quickSearchResults').replaceChildren();if(cached&&Date.now()-cached.at<300000){renderQuickPoi(cached.rows,cached.receivedAt,cached.baseDate,cached.limited);return}
-  if(Date.now()<quickPoiWait)throw Error('Service en attente. Réessayer dans '+Math.ceil((quickPoiWait-Date.now())/1000)+' s.');
-  quickPoiWait=Date.now()+5000;$('quickSearchStatus').textContent='Recherche dans un rayon de 3 km…';$('quickSearchCancel').hidden=false;$('quickPoiSearch').disabled=true;
+ if(busy||guidance||!quickPoiCategory)return;
+ quickCancel();
+ const job=quickJob=new AbortController();
+ const current=()=>quickJob===job&&!job.signal.aborted&&$('quickSearchDialog').open;
+ let timer;
+ try{
+  const center=quickPoiCenter().map(value=>Number(value.toFixed(3)));
+  const category=quickPoiCategory,radius=Number($('quickPoiRadius').value);
+  const query=quickPoiQuery(category,center,radius),now=Date.now();
+  for(const [key,item] of quickPoiCache)if(now-item.at>=300000)quickPoiCache.delete(key);
+  const cached=quickPoiCache.get(query);
+  $('quickSearchResults').replaceChildren();
+  if(cached){renderQuickPoi(cached.rows,cached.receivedAt,cached.baseDate,cached.limited,radius);return}
+  if(now<quickPoiWait)throw Error('Service en attente. Réessayer dans '+Math.ceil((quickPoiWait-now)/1000)+' s.');
+  quickPoiWait=now+5000;
+  $('quickSearchStatus').textContent='Recherche dans un rayon de '+radius/1000+' km…';
+  $('quickSearchCancel').hidden=false;
+  $('quickPoiSearch').disabled=true;
   timer=setTimeout(()=>job.abort('timeout'),20000);
   const response=await fetch('https://overpass.private.coffee/api/interpreter',{method:'POST',body:new URLSearchParams({data:query}),signal:job.signal,credentials:'omit',referrerPolicy:'no-referrer',redirect:'error'});
-  if(!current())return;if(!response.ok){if([429,504,503].includes(response.status))quickPoiWait=Date.now()+60000;await response.body?.cancel();throw Error('Service indisponible ou occupé. Aucune relance automatique.')}
+  if(!current())return;
+  if(!response.ok){
+   const busyService=[429,503,504].includes(response.status);
+   const at=Date.now();
+   if(busyService)quickPoiWait=at+quickPoiRetryDelay(response.headers.get('Retry-After'),at);
+   await response.body?.cancel();
+   throw Error(busyService?'Service occupé. Réessayer dans '+Math.ceil((quickPoiWait-at)/1000)+' s.':'Service de recherche indisponible.');
+  }
   const reader=response.body.getReader(),chunks=[];let size=0;try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.length;if(size>1500000){await reader.cancel();throw Error('Réponse trop volumineuse. Déplacer la carte et réessayer.')}chunks.push(value)}}finally{reader.releaseLock()}
   const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length}const data=JSON.parse(new TextDecoder().decode(bytes));if(!current())return;
-  const rows=quickPoiRows(data,category,center),receivedAt=new Date().toISOString(),baseDate=data.osm3s?.timestamp_osm_base,limited=data.elements.length===100;
-  if(quickPoiCache.size>=10)quickPoiCache.delete(quickPoiCache.keys().next().value);quickPoiCache.set(query,{rows,receivedAt,baseDate,limited,at:Date.now()});renderQuickPoi(rows,receivedAt,baseDate,limited);
- }catch(err){if(quickJob===job&&$('quickSearchDialog').open)$('quickSearchStatus').textContent=job.signal.aborted?'Recherche interrompue ou délai dépassé.':err.message}
+  const rows=quickPoiRows(data,category,center,radius),receivedAt=new Date().toISOString(),baseDate=data.osm3s?.timestamp_osm_base,limited=data.elements.length===100;
+  if(quickPoiCache.size>=10)quickPoiCache.delete(quickPoiCache.keys().next().value);quickPoiCache.set(query,{rows,receivedAt,baseDate,limited,at:Date.now()});renderQuickPoi(rows,receivedAt,baseDate,limited,radius);
+ }catch(err){if(quickJob===job&&$('quickSearchDialog').open)$('quickSearchStatus').textContent=job.signal.aborted?'Délai dépassé. Réessayer plus tard.':err instanceof SyntaxError?'Réponse illisible du service.':err instanceof TypeError?'Connexion au service impossible.':err.message}
  finally{clearTimeout(timer);if(quickJob===job)quickCancel()}
 }
 
@@ -9096,6 +9128,12 @@ function quickRemember(a){
  readQuickRecents();if(quickStorageNotice)return;const next=[a,...quickRecents.filter(x=>x.place.lat!==a.place.lat||x.place.lon!==a.place.lon)].slice(0,20);
  try{localStorage.setItem(QUICK_RECENTS_KEY,JSON.stringify(next));quickRecents=next}catch{quickStorageNotice='Adresse choisie, mais historique non enregistré.'}
 }
+function resetQuickPoi(){
+ quickPoiCategory=null;
+ $('quickPoiOptions').hidden=true;
+ $('quickPoiInfo').open=false;
+ for(const b of document.querySelectorAll('[data-quick-category]:not([data-quick-category="fuel"])'))b.setAttribute('aria-pressed','false');
+}
 function quickCancel(){quickJob?.abort();quickJob=null;$('quickPoiSearch').disabled=false;$('quickSearchCancel').hidden=true;$('quickSearchForm').querySelector('button').disabled=false}
 function quickPlaceButton(a,target,{remember=false}={}){
  const button=document.createElement('button');button.type='button';button.className='ghost quick-place';
@@ -9106,7 +9144,7 @@ function quickRenderLocal(){
  const q=addressKey($('quickSearchInput').value);for(const [id,rows]of [['quickFavoriteList',profile.addresses],['quickRecentList',quickRecents]]){const target=$(id);target.replaceChildren();const visible=rows.filter(a=>addressKey(a.name+' '+a.value).includes(q));for(const a of visible)quickPlaceButton(a,target);if(!visible.length){const p=document.createElement('p');p.className='note';p.textContent=rows.length?'Aucune adresse correspondante.':id==='quickFavoriteList'?'Aucune adresse favorite.':'Aucune adresse récente.';target.append(p)}}$('quickClearRecents').disabled=!quickRecents.length&&!quickStorageNotice;
 }
 function openQuickSearch(){
- if(busy||guidance)return;quickCancel();readQuickRecents();$('quickSearchInput').value='';$('quickSearchStatus').textContent=quickStorageNotice;$('quickSearchResults').replaceChildren();$('quickPoiOptions').hidden=true;quickRenderLocal();$('quickSearchDialog').showModal();$('quickSearchInput').focus();
+ if(busy||guidance)return;quickCancel();readQuickRecents();$('quickSearchInput').value='';$('quickSearchStatus').textContent=quickStorageNotice;$('quickSearchResults').replaceChildren();resetQuickPoi();quickRenderLocal();$('quickSearchDialog').showModal();$('quickSearchInput').focus();
 }
 function openHomeSection(section){
  if(busy)return;$('homeNotice').hidden=true;
@@ -9145,14 +9183,19 @@ function bindMapSearchHome(){
  const quickInfo=$('quickSearchDialog').querySelector('.explanation');collectSectionInfo('quickSearchTitle',[quickInfo]);
  $('homeSearch').addEventListener('click',openQuickSearch);
  $('homeSection').addEventListener('change',e=>{openHomeSection(e.target.value);e.target.value=''});
- $('quickPoiSearch').addEventListener('click',searchQuickPoi);$('quickPoiArea').addEventListener('change',()=>{quickCancel();$('quickSearchResults').replaceChildren();$('quickSearchStatus').textContent='Zone modifiée. Relancer volontairement la recherche.'});
+ $('quickPoiSearch').addEventListener('click',searchQuickPoi);
+ for(const select of [$('quickPoiArea'),$('quickPoiRadius')])select.addEventListener('change',()=>{
+  quickCancel();
+  $('quickSearchResults').replaceChildren();
+  $('quickSearchStatus').textContent='Zone modifiée. Relancer la recherche.';
+ });
  $('quickBook').addEventListener('click',()=>{$('quickSearchDialog').close();openAddressBook()});
  $('quickSearchDialog').addEventListener('close',quickCancel);
- $('quickSearchInput').addEventListener('input',()=>{quickCancel();$('quickSearchResults').replaceChildren();$('quickSearchStatus').textContent='';quickRenderLocal()});
+ $('quickSearchInput').addEventListener('input',()=>{quickCancel();resetQuickPoi();$('quickSearchResults').replaceChildren();$('quickSearchStatus').textContent='';quickRenderLocal()});
  $('quickSearchCancel').addEventListener('click',()=>{quickCancel();$('quickSearchStatus').textContent='Recherche annulée.'});
  $('quickClearRecents').addEventListener('click',()=>{try{localStorage.removeItem(QUICK_RECENTS_KEY);quickRecents=[];quickStorageNotice='';quickRenderLocal();$('quickSearchStatus').textContent='Adresses récentes effacées. Favoris conservés.'}catch{$('quickSearchStatus').textContent='Effacement impossible : stockage inaccessible.'}});
  $('quickSearchForm').addEventListener('submit',async e=>{
-  e.preventDefault();if(busy||guidance)return;quickCancel();const query=$('quickSearchInput').value.trim();if(!query)return;
+  e.preventDefault();if(busy||guidance)return;quickCancel();resetQuickPoi();const query=$('quickSearchInput').value.trim();if(!query)return;
   const job=quickJob=new AbortController(),current=()=>quickJob===job&&!job.signal.aborted&&$('quickSearchDialog').open;
   $('quickSearchResults').replaceChildren();$('quickSearchStatus').textContent='Recherche du lieu…';$('quickSearchCancel').hidden=false;$('quickSearchForm').querySelector('button').disabled=true;
   try{const p=await geocode(query,'end',current,job.signal);if(!current())return;const place=validateSavedPlace({...p,source:'ign',resolvedAt:new Date().toISOString()}),a={name:place.label.slice(0,80),value:place.label.slice(0,250),place};quickPlaceButton(a,$('quickSearchResults'),{remember:true});$('quickSearchStatus').textContent='Choisir ce lieu comme arrivée.'}
@@ -9161,7 +9204,14 @@ function bindMapSearchHome(){
  });
  for(const b of document.querySelectorAll('[data-quick-category]'))b.addEventListener('click',()=>{
   quickCancel();if(b.dataset.quickCategory==='fuel'){$('quickSearchDialog').close();openHomeSection('stations');return}
-  quickPoiCategory=b.dataset.quickCategory;$('quickPoiOptions').hidden=false;$('quickSearchResults').replaceChildren();$('quickSearchStatus').textContent='Choisir la zone pour rechercher : '+QUICK_POI_CATEGORIES[quickPoiCategory].label+'.';$('quickPoiSearch').focus();
+  resetQuickPoi();
+  quickPoiCategory=b.dataset.quickCategory;
+  b.setAttribute('aria-pressed','true');
+  $('quickPoiTitle').textContent=b.textContent;
+  $('quickPoiOptions').hidden=false;
+  $('quickSearchResults').replaceChildren();
+  $('quickSearchStatus').textContent='';
+  $('quickPoiSearch').focus();
  });
  $('stationPreferences').addEventListener('toggle',()=>{if($('stationPreferences').open)renderStationPreset()});
  $('stationPreset').addEventListener('click',()=>{const v=profile.vehicles.find(v=>v.id===profile.activeVehicleId);if(v)applyStationSettings(v)});

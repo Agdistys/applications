@@ -389,3 +389,11 @@ button.primary,button.primary:disabled,button.primary span,button.primary strong
 .section-info-button{margin-left:8px;min-width:44px;min-height:44px;background:transparent;color:var(--text);border:0;font-size:1rem;border-radius:6px}#routingOptionsToggle,#routeSchedule>summary{display:flex;align-items:center;justify-content:space-between}
 
 .dropdown-section{position:relative}.dropdown-section>details>summary{padding-right:60px}.dropdown-section>.section-info-button{position:absolute;top:8px;right:4px}
+
+/* Recherche de proximité */
+#quickPoiTitle{margin:0}
+.poi-zone{display:grid;grid-template-columns:minmax(0,1fr) minmax(6rem,28%);gap:.65rem;margin-bottom:.75rem}
+.poi-zone select{width:100%;min-width:0;min-height:44px}
+.quick-categories [aria-pressed=true]{border-color:var(--gold);box-shadow:inset 0 0 0 1px var(--gold);color:var(--gold)}
+@media(max-width:480px){.quick-categories{grid-template-columns:repeat(2,minmax(0,1fr))}.quick-categories [data-quick-category=fuel]{grid-column:1/-1;min-height:46px}.quick-categories button{min-height:46px}}
+@media(max-width:359px){.poi-zone{grid-template-columns:1fr}}

@@ -1,0 +1,13 @@
+{
+  "name": "ouquandqui-inspection",
+  "private": true,
+  "devDependencies": {
+    "@playwright/test": "1.64.1",
+    "axe-core": "4.14.1",
+    "leaflet": "1.9.4"
+  },
+  "scripts": {
+    "test": "node --check ../../ouquandqui/app.js && node tests/pwa-shell.mjs && node --test tests/quick-poi.test.mjs",
+    "test:browser": "playwright test"
+  }
+}
