@@ -67,8 +67,11 @@ test('classement • service de proximité dans un dossier existant sans requêt
  const row=page.locator('#routeNearList button');await row.click();await open(page);
  await page.locator('#fuelBookFolders').selectOption({label:'Sorties'});await submit(page,'Eau du parc');
  const saved=await profile(page),a=saved.addresses[2];
- expect(a.folderId).toBe(saved.folders[0].id);expect(a.place).toMatchObject({source:'osm',lat:45.0042,lon:5.0034});
- expect(JSON.stringify(a)).not.toContain('Mo-Fr');expect(JSON.stringify(a)).not.toContain('fee');
+ // Un UUID peut contenir « fee ». Vérifier tous les champs conservés, y compris ceux du point.
+ expect(a).toStrictEqual({
+  id:expect.any(String),folderId:saved.folders[0].id,name:'Eau du parc',value:'La fontaine · 45.00420, 5.00340',
+  place:{source:'osm',lat:45.0042,lon:5.0034,label:'La fontaine · point OpenStreetMap',resolvedAt:expect.any(String)}
+ });
  await page.keyboard.press('Escape');await expect(row).toBeFocused();await row.click();
  await expect(status(page)).toContainText('Déjà dans le carnet');await page.keyboard.press('Escape');
  await page.locator('#routeNearBack').click();await expect(input(page)).toHaveValue('Saint-Martin');
