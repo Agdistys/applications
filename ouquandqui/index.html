@@ -63,6 +63,19 @@
           <div><label for="start">Départ</label><div class="field-row"><input id="start" aria-describedby="addressHint startPlaceNote gpsOriginNote" value="Lyon" autocomplete="off" placeholder="Ville ou adresse"><button id="saveStartAddress" class="icon-btn" type="button" aria-label="Enregistrer le départ dans mes adresses">📌</button><button id="gpsBtn" class="icon-btn" title="Utiliser ma position" aria-label="Utiliser ma position">⌖</button></div><p id="startPlaceNote" class="note" hidden></p><p id="gpsOriginNote" class="note" hidden></p></div>
           <div><label for="end">Arrivée</label><div class="field-row"><input id="end" aria-describedby="addressHint endPlaceNote" value="Valence" autocomplete="off" placeholder="Ville ou adresse"><button id="saveEndAddress" class="icon-btn" type="button" aria-label="Enregistrer l’arrivée dans mes adresses">📌</button></div><p id="endPlaceNote" class="note" hidden></p></div>
         </div>
+        <section class="preparation-actions departure" aria-label="Calcul du trajet">
+          <button type="button" class="ghost departure-edit" data-preparation-target="modeMenuToggle"><span id="departureCriteria"></span><strong>Modifier</strong></button>
+        <button id="goBtn" type="button" aria-describedby="departureCriteria" class="primary">Trouver mon trajet</button>
+        <button id="cancelTripBtn" class="ghost navigation-button" type="button" hidden>Annuler la recherche du trajet</button>
+        <div class="status-row"><span id="statusDot" class="status-dot"></span><span id="status" role="status" aria-live="polite">Démarrage du moteur…</span></div>
+        <div id="summary" class="summary" tabindex="-1" role="group" aria-label="Résumé du trajet calculé" hidden><div class="metric"><b id="tripKm">—</b><small>trajet affiché</small></div><div class="metric"><b id="tripTime">—</b><small>durée de déplacement</small></div></div>
+        <button id="guidanceOpen" class="primary navigation-button" type="button" hidden>Guidage GPS dans OùQuandQui</button>
+          <nav id="routeResultLinks" class="preparation-links" aria-label="Accès aux résultats du trajet" hidden><button id="routeMapLink" class="ghost" type="button" data-map-open="route">Voir la carte</button>
+            <button id="jumpRouteResult" class="ghost" type="button" data-preparation-target="summary" hidden>Voir le trajet</button>
+            <button id="jumpStations" class="ghost" type="button" data-preparation-target="stopsHeading" hidden>Choisir les arrêts</button>
+            <button id="jumpBudget" class="ghost" type="button" data-preparation-target="budgetHeading" hidden>Budget</button>
+          </nav>
+        </section>
         <button id="swapTripBtn" class="ghost navigation-button" type="button" aria-describedby="swapTripHint">Inverser départ et arrivée</button>
         <details class="explanation"><summary aria-label="Informations sur le retour">ⓘ</summary><p id="swapTripHint" class="note">Préparer le retour : les lieux sont inversés. Le trajet, ses arrêts, les horaires et l’autonomie seront à renseigner ou calculer à nouveau. Les sauvegardes sont conservées.</p></details>
         <section class="mode-access" aria-labelledby="modeAccessTitle" aria-describedby="modeAccessHint">
@@ -118,23 +131,15 @@
           <label class="check-label"><input id="routeOnlyBefore" type="checkbox"> Filtrer la comparaison par cette heure limite</label><p id="routeTimingStatus" class="note" role="status"></p>
           <p class="note">Départ commun au trajet et aux horaires des stations. La pause carburant déclarée est ajoutée après le choix d’une station. Autres pauses et trafic en direct exclus ; aucune garantie d’arrivée.</p>
         </details>
-        <section class="preparation-actions" aria-label="Calcul du trajet">
+        <section class="preparation-actions" aria-label="Préférences du trajet">
           <details class="explanation"><summary aria-label="Résumé des critères du trajet">ⓘ</summary><p id="tripReadout" class="note" aria-live="polite"></p></details>
           <nav class="preparation-links" aria-label="Accès dans la préparation">
             <button class="ghost" type="button" data-preparation-target="routingOptionsToggle">Réglages du trajet</button>
             <button class="ghost" type="button" data-preparation-target="stationDeparture">Partir plus tard</button>
           </nav>
         <div class="priority-control" role="group" aria-label="Privilégier"><button id="speedPriority" class="ghost" type="button" aria-pressed="true">💨 Vitesse</button><button id="costPriority" class="ghost" type="button" aria-pressed="false">💰 Coût</button></div><p id="priorityStatus" class="note" role="status" hidden></p>
-        <button id="goBtn" class="primary">Trouver mon trajet</button>
-        <button id="cancelTripBtn" class="ghost navigation-button" type="button" hidden>Annuler la recherche du trajet</button>
-        <div class="status-row"><span id="statusDot" class="status-dot"></span><span id="status" role="status" aria-live="polite">Démarrage du moteur…</span></div>
-          <nav id="routeResultLinks" class="preparation-links" aria-label="Accès aux résultats du trajet" hidden><button id="routeMapLink" class="ghost" type="button" data-map-open="route">Voir la carte</button>
-            <button id="jumpRouteResult" class="ghost" type="button" data-preparation-target="summary" hidden>Voir le trajet</button>
-            <button id="jumpStations" class="ghost" type="button" data-preparation-target="stopsHeading" hidden>Choisir les arrêts</button>
-            <button id="jumpBudget" class="ghost" type="button" data-preparation-target="budgetHeading" hidden>Budget</button>
-          </nav>
+        <button class="ghost navigation-button" type="button" data-preparation-target="goBtn">↑ Retour au calcul</button>
         </section>
-        <div id="summary" class="summary" tabindex="-1" role="group" aria-label="Résumé du trajet calculé" hidden><div class="metric"><b id="tripKm">—</b><small>trajet affiché</small></div><div class="metric"><b id="tripTime">—</b><small>durée de déplacement</small></div></div>
         <section id="meetingSummary" class="selection" hidden aria-label="Rencontres sur le trajet"><h3>Rencontres sur le trajet</h3><p id="meetingOrder"></p><p id="meetingMetrics"></p><button id="meetingEdit" class="ghost" type="button">Modifier les rencontres</button><button id="meetingRemove" class="ghost" type="button">Retirer les rencontres</button></section>
         <p id="meetingPending" class="selection" hidden>Des rencontres sont en préparation, mais ne sont pas incluses dans le trajet affiché. <button id="meetingReview" class="ghost" type="button">Vérifier les rencontres</button></p>
         <p id="tripDurationBreakdown" class="note" role="status" hidden></p>
@@ -148,7 +153,6 @@
         <div id="selectedTollNotice" class="selection" hidden><strong>Une portion payante choisie</strong><p id="selectedTollSummary"></p><details class="explanation"><summary aria-label="Informations sur la portion choisie">ⓘ</summary><p>Péages évités avant et après. Une estimation peut être liée aux gares déclarées ; leur correspondance au tracé reste à vérifier. Cette sélection peut être enregistrée comme souvenir : sa reprise exige un nouveau calcul et un nouveau choix. Les rencontres, la copie vers le journal et les parcours multiples restent indisponibles avec cette option.</p></details><button id="selectedTollRemove" type="button" class="ghost">Revenir au trajet précédent</button></div>
         <p id="appliedRouting" class="note" hidden></p>
         <p id="resolvedPlaces" class="note" hidden></p>
-        <button id="guidanceOpen" class="primary navigation-button" type="button" hidden>Guidage GPS dans OùQuandQui</button>
         <button id="compareBtn" class="ghost navigation-button" type="button" aria-expanded="false" aria-controls="comparisonPanel" hidden>Comparer les modes</button>
         <button id="roadCompareBtn" type="button" class="ghost navigation-button" hidden>Comparer plus rapide / plus court</button>
         <button id="navigationBtn" class="ghost navigation-button" type="button" hidden>Navigation et tracé GPS</button>
@@ -500,6 +504,13 @@
  <button id="guidanceClose" class="icon-btn" type="button" aria-label="Arrêter et fermer le guidage">×</button></div>
  <div class="guidance-instruction"><span id="guidanceArrow" class="guidance-arrow" aria-hidden="true">⌖</span><div><p id="guidanceDistance"></p><h3 id="guidanceInstruction">Prêt à partir</h3></div></div>
  <p id="guidanceStatus" class="app-notice" role="status">Le GPS n’est pas activé.</p>
+ <section id="guidancePreview" aria-label="Parcours avant le départ" hidden>
+  <div class="preview-route"><svg id="previewTrace" viewBox="0 0 600 460" role="img" aria-label="Schéma du parcours prévu, sans position GPS" hidden>
+   <polyline fill="none" stroke="#88c6ff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+   <circle r="23" stroke="#fff" stroke-width="8" fill="#115bbb"/><circle r="23" stroke="#fff" stroke-width="8" fill="#e79317"/>
+  </svg></div>
+  <div class="preview-plan"><strong id="previewMetrics"></strong><ol id="previewPlaces" aria-label="Lieux du parcours"></ol><small id="previewDetails"></small></div>
+ </section>
  <div id="guidanceToll" class="guidance-toll" aria-label="Portion payante du trajet" hidden><strong id="guidanceTollTitle"></strong><span id="guidanceTollDistance"></span></div>
  <div class="guidance-map-wrap">
  <span id="guidanceLocationKey" hidden><span aria-hidden="true">◆</span> GPS seul</span>

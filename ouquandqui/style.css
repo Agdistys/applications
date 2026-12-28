@@ -529,3 +529,31 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #fuelBookError{color:var(--red);scroll-margin-top:6rem}
 #fuelBookForm .note{margin:0}
 #fuelBookForm .primary{background:var(--gold);color:#09090e}
+
+/* From the destination to an explicit start, without overlaying the map or the form. */
+.departure{margin:12px 0;padding:10px}
+.departure-edit{width:100%;display:flex;align-items:center;text-align:left;justify-content:space-between;gap:10px;min-height:44px;white-space:normal;flex-wrap:wrap;font-size:.95rem;line-height:1.35}
+#departureCriteria{flex:1 1 11rem;overflow-wrap:anywhere}
+.departure-edit strong{color:var(--gold)}
+.departure .primary{margin-top:10px;color:#09090e}
+.departure .summary{margin-bottom:0}
+.departure .preparation-links{margin-top:12px}
+#guidancePreview{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:16px;margin-block:12px;border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow-wrap:anywhere}
+.preview-plan{flex:1 1 16rem;min-width:0}
+.preview-route{flex:0 1 12rem;margin-inline:auto}
+.preview-route:has([hidden]){display:none}
+#previewTrace{display:block;width:100%;background:#102942;border-radius:10px;padding:10px}
+#previewMetrics{font-size:1.25rem;line-height:1.25}
+#previewPlaces{padding:0;margin:12px 0;list-style:none}
+#previewPlaces li{position:relative;padding-left:18px;border-left:2px solid var(--line);margin-left:5px;padding-bottom:10px}
+#previewPlaces li:last-child{padding-bottom:0;border-color:transparent}
+#previewPlaces li::before{content:"";position:absolute;top:.34em;left:-6px;width:10px;height:10px;border-radius:50%;background:#88c6ff;outline:1px solid #115bbb}
+#previewPlaces li:last-child::before{background:#ffbf56;outline-color:#975800}
+#previewPlaces span{display:block;font-size:.82rem;font-weight:650;color:var(--muted)}
+#previewDetails{font-size:.875rem;line-height:1.4;color:var(--muted)}
+@media(max-width:600px){
+ #guidancePreview{gap:10px;padding:12px}
+ .preview-route{flex-basis:100%}
+ #previewTrace{height:clamp(80px,15dvh,140px)}
+}
+@media(max-height:680px){.preview-route{display:none}}

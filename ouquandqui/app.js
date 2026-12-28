@@ -3030,6 +3030,19 @@ function updatePreparationReadout(){
  const walking=isWalking(),avoid=[...document.querySelectorAll('.avoid-options input:checked')].map(e=>avoidLabels[e.value]+(e.dataset.routingAvailable==='false'?' (indisponible)':''));
  const criteria=walking?`À pied · ${value('maxWalkKm')?value('maxWalkKm')+' km maximum · '+selected('walkRule'):'sans limite de marche demandée'}`:`${selected('routeVehicle')} · ${avoid.length?'éviter '+avoid.join(', '):'sans évitement demandé'}`;
  const clock=value('stationDeparture'),limit=value('routeArriveBy');
+ const mode=document.documentElement.dataset.preparationMode;
+ const brief=[$('modeCurrent').textContent];
+ if(mode==='car'||mode==='walk'){
+  brief.push(selected('routeOptimization'));
+  if(walking&&value('maxWalkKm'))brief.push(value('maxWalkKm')+' km maximum · '+selected('walkRule'));
+  if(!walking&&avoid.length)brief.push('Éviter '+avoid.join(', '));
+  if(!walking&&$('costPriority').getAttribute('aria-pressed')==='true')brief.push('💰 Coût');
+  if(clock)brief.push('Départ '+clock.replace('T',' '));
+  if(limit)brief.push('Arrivée avant '+limit.replace('T',' '));
+  if($('routeOnlyBefore').checked)brief.push('Heure limite stricte');
+ }
+ const caption=brief.join(' · ');
+ if($('departureCriteria').textContent!==caption)$('departureCriteria').textContent=caption;
  $('tripReadout').textContent=`${criteria}. ${selected('routeOptimization')}. Départ : ${clock?clock.replace('T',' '):'non renseigné'} (Paris).${limit?' Arriver au plus tard : '+limit.replace('T',' ')+' (Paris).':''}${$('routeOnlyBefore').checked?' Filtre d’heure limite actif.':''}${!busy&&$('goBtn').disabled?' Calcul indisponible : vérifier les réglages.':''}`;
  for(const [id,hide] of [['routeResultLinks',!trip],['stationResultLinks',!stationSearch],['jumpRouteResult',!trip],['jumpStations',!trip||trip.routing.vehicle.type==='walk'],['jumpBudget',!trip||trip.routing.vehicle.type==='walk'],['jumpStationResult',!stationSearch],['stationResultStart',!stationSearch]])$(id).hidden=hide;
  const filters=[];for(const [id,unit] of [['maxDetourKm','km'],['maxDetourMin','min']])if(value(id))filters.push('détour ≤ '+value(id)+' '+unit);
@@ -6564,7 +6577,7 @@ function displayTrip(base,routing,a,b,ga,gb){
     $("tripTime").textContent=`${Math.round(base.duration/60)} min`;
     $("summary").hidden=false;$("stops").hidden=routing.vehicle.type==="walk";updatePreparationReadout();
     updateWindow();$("rideTrip").textContent=label;
-    setStatus(preparedTollPending()?"Trajet de référence calculé. Rechoisir ou retirer la portion mémorisée.":routing.vehicle.type==="walk"?"Trajet prêt · à pied. Vérifier la distance et les conditions du parcours.":"Trajet prêt. Choisis maintenant tes arrêts.","ok");
+    setStatus(preparedTollPending()?"Trajet de référence calculé. Rechoisir ou retirer la portion mémorisée.":routing.vehicle.type==="walk"?"Trajet prêt · à pied. Vérifier la distance et les conditions du parcours.":"Trajet prêt.","ok");
 }
 // Validation of the main journey only; storage and provider models keep their contracts.
 let tripValidationActive=false,tripValidationErrors=[],tripPlaceError=null,tripValidationStatus='';
@@ -7104,7 +7117,23 @@ function bindProfile(){
     }catch(e){loadProfile();resetRememberedInputs();applyVehicle();applyCompactPreferences();resetAddressForm();openProfile();$('profileMessage').textContent='Suppression non terminée : '+e.message+'. Vérifier les données restantes avant de réessayer.'}
   });
 }
-async function submitCurrentMode(){if(busy)return;const modeButton={cycle:'cycleBtn',transit:'transitBtn',bikes:'bikesBtn'}[compactMode];if(modeButton){$(modeButton).click();return}const before=trip;await run();if(trip&&trip!==before&&$('costPriority').getAttribute('aria-pressed')==='true')openCostChoices()}
+async function submitCurrentMode(){
+ if(busy)return;
+ const modeButton={cycle:'cycleBtn',transit:'transitBtn',bikes:'bikesBtn'}[compactMode];
+ if(modeButton){$(modeButton).click();return}
+ const before=trip;
+ await run();
+ if(!trip||trip===before)return;
+ if($('costPriority').getAttribute('aria-pressed')==='true'){openCostChoices();return}
+ // Do not pull someone back from another section while the route was loading.
+ const go=$('goBtn'),box=go.getBoundingClientRect();
+ const guide=$('guidanceOpen'),bounds=guide.getBoundingClientRect();
+ const bottom=$('tripsTab').getBoundingClientRect().top||innerHeight;
+ if(!guide.hidden&&!guide.disabled&&!document.querySelector('dialog[open]')&&
+    go.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2))&&bounds.bottom+12>bottom){
+  $('summary').scrollIntoView({block:'center',behavior:'instant'});
+ }
+}
 function bind(){
   $('routeOptimization').addEventListener('change',()=>{if(!busy){invalidateRouting();updateResumePreparation()}});
   for(const id of ['fuel','cons','liters','routeVehicle',...Object.values(dimensionFields)])$(id).addEventListener('input',()=>{if(!busy)detachTripVehicle()});
@@ -9340,6 +9369,7 @@ function guidanceRender(g){
  if(guidance!==g)return;guidanceRangeRender(g);selectedTollGuidanceRender(g);const s=g.state;
  $('guidanceFuelOpen').hidden=!g.model||['arrived','stop'].includes(s?.status);$('guidanceFuelOpen').disabled=g.loading||g.invalid||!!g.fuel||!!g.owner.toll&&g.nodes.slice((s?.leg||0)+1,-1).some(n=>n.kind==='station');$('guidanceFuelOpen').title=g.owner.toll&&g.nodes.slice((s?.leg||0)+1,-1).some(n=>n.kind==='station')?'Atteindre la station déjà prévue avant d’en ajouter une autre.':'';
  $('guidanceSetup').hidden=!!g.model;
+ $('guidancePreview').hidden=!!g.model||g.loading||g.invalid;
  $('guidanceStart').disabled=g.loading||g.invalid;$('guidanceStart').hidden=!g.paused||['arrived','stop'].includes(s?.status);
  $('guidanceStart').textContent=g.model?'▶ Reprendre':'▶ Démarrer';
  $('guidancePause').hidden=g.paused;$('guidanceContinue').hidden=s?.status!=='stop';$('guidanceContinue').disabled=g.loading||g.invalid;
@@ -9432,15 +9462,46 @@ async function guidanceRecalculate(){
 function guidanceClose(){
  for(const id of ['guidanceDestinationDialog','roadInfoDialog'])if($(id).open)$(id).close();
  guidanceRangeClose(false);guidanceFuelClose(false);const g=guidance;if(!g)return;guidance=null;g.epoch++;g.controller?.abort();guidanceReleaseWatch(g);clearInterval(g.timer);guidanceRemoveMap(g);guidanceMapNotice('ready');
+ $('guidancePreview').hidden=true;$('previewPlaces').replaceChildren();$('previewTrace').querySelector('polyline').removeAttribute('points');
  $('guidanceTarget').open=false;$('guidanceTarget').hidden=true;$('guidanceTitle').classList.remove('sr-only');
  for(const id of ['guidanceTargetTitle','guidanceTargetDistance','guidanceTargetName','guidanceTargetAccess','guidanceTargetUpcoming'])$(id).replaceChildren();
  $('guidanceLocationKey').hidden=true;$('guidanceMap').hidden=true;$('guidanceFallback').hidden=true;$('guidanceFallback').replaceChildren();$('guidanceSteps').replaceChildren();if($('guidanceDialog').open)$('guidanceDialog').close();const target=g.trigger?.isConnected?g.trigger:$('guidanceOpen');target.focus({preventScroll:true});
+}
+// The preview uses the same immutable route as the pending guidance session.
+// It does not request tiles, instructions, or access to the device position.
+function prepareGuidancePreview(owner){
+ const {nodes,route}=owner;
+ const distance=Number.isFinite(route.distance)?fmt(route.distance/1000,1)+' km':'Distance inconnue';
+ const duration=Number.isFinite(route.duration)?(route.duration>0&&route.duration<60?'< 1 min':Math.round(route.duration/60)+' min'):'Durée inconnue';
+ $('previewMetrics').textContent=distance+' · '+duration;
+ const list=$('previewPlaces');list.replaceChildren();
+ for(const [i,node] of nodes.entries()){
+  const item=document.createElement('li');
+  const label=i===0?'Départ':i===nodes.length-1?'Arrivée':node.kind==='station'?'⛽ Station':'Étape '+i;
+  const marker=document.createElement('span');marker.textContent=label;
+  item.append(marker,document.createTextNode(node.name||'Lieu sans nom'));list.append(item);
+ }
+ const details=['Durée estimée hors pauses'];
+ if(!multiActive&&trip?.choices?.length>1&&!selectedStop&&!trip.meetings&&!owner.toll)details.push('Trajet T'+(trip.choice+1));
+ if(owner.toll)details.push('Portion payante choisie');
+ $('previewDetails').textContent=details.join(' · ');
+ const trace=$('previewTrace'),points=route.geometry?.coordinates;
+ trace.setAttribute('hidden','');
+ trace.querySelector('polyline').removeAttribute('points');
+ if(!Array.isArray(points)||points.length<2||!points.every(p=>Array.isArray(p)&&Number.isFinite(p[0])&&Number.isFinite(p[1])))return;
+ const project=guidanceSketchProjection(points,null,460);
+ const xy=points.map(point=>project(point).map(n=>n.toFixed(1)));
+ trace.querySelector('polyline').setAttribute('points',xy.map(p=>p.join(',')).join(' '));
+ trace.querySelectorAll('circle').forEach((el,i)=>{
+  const [x,y]=i?xy.at(-1):xy[0];el.setAttribute('cx',x);el.setAttribute('cy',y);
+ });
+ trace.removeAttribute('hidden');
 }
 function guidanceOpen(){
  if(busy||guidance)return;let owner;try{owner=guidanceOwner()}catch{return}
  const g=guidance={tollRevision:crypto.randomUUID(),tollProgress:null,trigger:document.activeElement,owner,nodes:structuredClone(owner.nodes),binding:guidanceBinding(),model:null,paused:true,watch:null,watchEpoch:0,wakeEpoch:0,epoch:0,follow:true,loading:false,invalid:false,lastRecalculate:-Infinity,recalculateFailed:false,map:null,wake:null,state:null};
  guidanceMore(false);$('guidanceSettings').open=false;$('guidanceInfo').open=false;$('guidanceVoice').checked=false;$('guidanceAwake').checked=true;$('guidanceSummary').textContent=owner.label+' · '+routingLabel(owner.routing);
- guidanceVoiceControls();$('guidanceDialog').showModal();guidanceRender(g);$('guidanceStart').focus();
+ prepareGuidancePreview(owner);guidanceVoiceControls();$('guidanceDialog').showModal();guidanceRender(g);$('guidanceStart').focus();
  g.timer=setInterval(()=>{if(guidance!==g)return;
   if(g.range?.status==='current'&&(Date.now()<g.range.declaredAt||Date.now()-g.range.updatedAt>15000)){guidanceRangeInvalidate(g,'Position ou horloge devenue incertaine.');guidanceRangeRender(g)}
   if(g.fuel&&!guidanceCurrent(g))guidanceFuelClose(false);if($('guidanceRangeDialog').open&&!guidanceCurrent(g))guidanceRangeClose(false);
@@ -10208,6 +10269,7 @@ function bindCompactPreparation(){
  $('mapNightToggle').addEventListener('click',()=>{const next=structuredClone(profile);next.preferences.theme=document.documentElement.dataset.mapTheme==='night'?'day':'night';if(saveProfile(next))applyCompactTheme();else setStatus('Mode de carte non enregistré : vérifier le profil.')});
  matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyCompactTheme);
  $('profileServices').addEventListener('click',()=>{$('profileDialog').close();$('sourcesBtn').click();$('diagWrap').open=true;$('diagWrap').querySelector('summary').focus()});
+ $('speedPriority').parentElement.addEventListener('click',updatePreparationReadout);
  $('speedPriority').addEventListener('click',()=>{if(busy)return;$('speedPriority').setAttribute('aria-pressed','true');$('costPriority').setAttribute('aria-pressed','false');$('priorityStatus').hidden=true;if($('routeOptimization').value!=='fastest'){$('routeOptimization').value='fastest';$('routeOptimization').dispatchEvent(new Event('change',{bubbles:true}))}});
  $('costPriority').addEventListener('click',()=>{if(busy)return;$('speedPriority').setAttribute('aria-pressed','false');$('costPriority').setAttribute('aria-pressed','true');$('priorityStatus').hidden=false;$('priorityStatus').textContent='Comparaison des dépenses après calcul. Péages inconnus : aucun minimum total garanti.';openCostChoices()});
  for(const field of ['start','end'])$('save'+field[0].toUpperCase()+field.slice(1)+'Address').addEventListener('click',()=>saveAddressFrom(field));
