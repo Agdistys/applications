@@ -3893,6 +3893,12 @@ function closeStationPicker(restore=true){
  const old=stationPicker;stationPicker=null;if($('stationPickerDialog').open)$('stationPickerDialog').close();
  if(restore&&old)returnStationFocus(old.focus,old.stationId);
 }
+function pickerOpening(s){
+ const opening=stationOpening(s);
+ const at=opening.arrival===null?'':departureTimeText(opening.arrival,Date.now())+' · ';
+ const label=opening.state==='compatible'?'Compatible':opening.state==='outside'?'Hors horaires':'Horaires inconnus';
+ return at+label;
+}
 function renderStationPicker(){
  if(!stationPicker)return;
  const normalize=x=>String(x).normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase();
@@ -3901,7 +3907,7 @@ function renderStationPicker(){
  const rows=current.filter(s=>!query||normalize(`${s.number} ${s.city} ${s.address}`).includes(query));
  const focused=document.activeElement?.dataset?.pickerStation;
  $('stationPickerCount').textContent=rows.length?`${rows.length} station(s) sur ${current.length}. Numéros conservés, ordre des points.`:current.length?'Aucune correspondance. Modifier ou effacer la recherche.':'Ces stations ne sont plus dans les résultats de la carte.';
- $('stationPickerList').innerHTML=rows.map(s=>`<button class="ghost station-picker-row" type="button" data-picker-station="${escapeHtml(s.id)}"><strong>Point ${s.number}${selectedStop?.station.id===s.id?' · arrêt choisi':''}</strong><span>${escapeHtml(s.address)}</span><span>${fmt(s.price,3)} €/L · ${escapeHtml(stationPriceText(s))}</span><span class="picker-opening">${escapeHtml(openingText(s))}</span><span>Ouvrir la fiche</span></button>`).join('');
+ $('stationPickerList').innerHTML=rows.map(s=>`<button class="ghost station-picker-row" type="button" data-picker-station="${escapeHtml(s.id)}"><strong>Point ${s.number}${selectedStop?.station.id===s.id?' · arrêt choisi':''}</strong><span>${escapeHtml(s.address)}</span><span>${fmt(s.price,3)} €/L · ${escapeHtml(stationPriceText(s))}</span><span class="picker-opening">${escapeHtml(pickerOpening(s))} · <span>Ouvrir la fiche</span></span></button>`).join('');
  if(focused&&$('stationPickerDialog').matches(':modal')){const next=[...$('stationPickerList').querySelectorAll('button')].find(b=>b.dataset.pickerStation===focused);(next||$('stationPickerSearch')).focus()}
 }
 function openStationPicker(ids=null,focus=document.activeElement,stationId=null){

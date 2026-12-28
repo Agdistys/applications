@@ -2,7 +2,7 @@ import {reply} from '../helpers/navigation.mjs';
 import {test,expect} from '@playwright/test';
 import {mockDragonRoute} from '../helpers/dragonroute.mjs';
 import {checkOverflow,checkAccessibility} from '../helpers/inspection.mjs';
-import {enlargeText,readingOverflow} from '../helpers/reading-layout.mjs';
+import {enlargeText,readingOverflow,reachable} from '../helpers/reading-layout.mjs';
 
 const fuel='https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/records?**';
 const hours=JSON.stringify({'@automate-24-24':'',jour:Array.from({length:7},(_,i)=>({
@@ -321,5 +321,29 @@ test('attente • actualisation depuis la proposition sans confirmation tacite',
  await expect(page.locator('[data-station=B] .station-opening')).toContainText('11:54');
  await choose(page);
  await expect(page.locator('#selectedOpening')).toContainText('11:54');
+ expect(errors).toEqual([]);
+});
+
+test('attente • choix sur la carte au clavier en paysage avec texte doublé',async({page},info)=>{
+ const {errors}=await scenario(page);
+ await page.setViewportSize({width:844,height:390});
+ await enlargeText(page);
+ await page.locator('#mapStationsBtn').click();
+ await page.locator('#stationPickerSearch').focus();
+ await page.keyboard.press('Tab');
+ const row=page.locator('[data-picker-station=B]');
+ await expect(row).toBeFocused();
+ await expect(row).toContainText('11:50 · Compatible');
+ await reachable(row,{focus:false,scroll:false});
+ await waitUntil(page,'09:32:00');
+ await expect(row).toContainText('11:52 · Compatible');
+ await expect(row).toBeFocused();
+ await reachable(row,{focus:false,scroll:false});
+ await info.attach('carte-paysage',{body:await page.screenshot(),contentType:'image/png'});
+ await page.keyboard.press('Enter');
+ await expect(page.locator('#stationDetails .station-opening')).toContainText('11:52');
+ await page.keyboard.press('Escape');
+ await expect(row).toBeFocused();
+ await readingOverflow(page);
  expect(errors).toEqual([]);
 });
