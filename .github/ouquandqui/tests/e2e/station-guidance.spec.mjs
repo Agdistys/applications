@@ -154,3 +154,33 @@ test('bandeau dépliable • libellé externe long inerte, adresse entière cons
  await expect(page.locator('#guidanceTargetName')).toBeEmpty();
  await stable(page,h);
 });
+test('ajout depuis le guidage • pas de virage fictif au point routier de la station',async({page})=>{
+ const h=await fixture(page,{leaflet:true});
+ await page.evaluate(()=>{
+  navigator.geolocation.getCurrentPosition=ok=>ok({coords:{longitude:5,latitude:45,accuracy:5},timestamp:Date.now()});
+ });
+ await page.route('https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/prix-des-carburants-en-france-flux-instantane-v2/records?**',r=>r.fulfill({json:{total_count:1,results:[{id:'essai-guidage',adresse:'Station de la place',cp:'38000',ville:'Test',geom:[45,5.003],e10_prix:1.5,e10_maj:'2026-09-17T09:00:00Z',e10_rupture_type:null,horaires_automate_24_24:'Oui'}]}}));
+ await begin(page);
+ await page.locator('#guidanceVoice').check();
+ await fix(page,start);
+ await page.locator('#guidanceFuelOpen').click();
+ await page.locator('#guidanceFuelSearch').click();
+ await page.locator('[data-guidance-station]').click();
+ await page.locator('#guidanceFuelApply').click();
+ await expect(page.locator('#guidanceFuelDialog')).toBeHidden();
+ const before=await page.evaluate(()=>gpsTest.spoken.length);
+ await fix(page,[5.002,45],{seconds:8});
+ await expect(target(page)).toContainText('Station de la place');
+ await expect(page.locator('#guidanceInstruction')).toHaveText('Accès à la station');
+ await expect(page.locator('#guidanceSteps li')).toHaveCount(5);
+ await fix(page,[5.003,45],{seconds:12});
+ const spoken=await page.evaluate(n=>gpsTest.spoken.slice(n).map(u=>u.text),before);
+ expect(spoken).toHaveLength(2);expect(spoken.every(text=>/station/i.test(text))).toBe(true);
+ await fix(page,[5.003,45],{seconds:14});
+ await page.locator('#guidanceContinue').click();
+ await fix(page,[5.003,45],{seconds:17});
+ await expect(page.locator('#guidanceSteps li')).toHaveCount(3);
+ await expect(page.locator('#guidanceInstruction')).toContainText('Tourner à gauche');
+ await expect(target(page)).toContainText('Destination');
+ await stable(page,h);
+});

@@ -65,3 +65,16 @@ test('le relevé ponctuel du plein ne peut confirmer la même seconde qu’au po
  assert.equal(snapshot(second,3000).ignored,true);
  assert.equal(snapshot(first,2999).ignored,true);
 });
+for(const provider of ['ign','osrm'])test(provider+' • un virage de longueur nulle à la station ne remplace jamais l’arrivée',()=>{
+ const stop=point(240,0),pts=[start,stop,end];
+ const nodes=pts.map(([x,y],i)=>({kind:['start','station','end'][i],point:[y,x]}));
+ const m=engine.guidanceModel(road(pts,provider),provider,nodes);
+ const approach=tick(m,null,point(140,0),0);
+ assert.equal(approach.next.text,'Station à proximité');
+ assert.equal(Math.round(approach.next.distance),100);
+ const near=tick(m,approach,stop,10000);
+ assert.equal(near.next.text,'Station à proximité');
+ assert.equal(tick(m,near,stop,13000).status,'stop');
+ const visible=m.steps.filter(step=>engine.guidanceStepVisible(m,step));
+ assert.deepEqual(Array.from(visible,x=>x.type),['depart','arrive','depart','turn','arrive']);
+});

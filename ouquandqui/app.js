@@ -8479,6 +8479,11 @@ function guidanceCheckBranch(prior,fix,projection){
  if(dt<1)return guidanceHoldBranch(prior,fix,previous);
  return null;
 }
+// Some providers place a zero-length turn at the exact same point as
+// the arrival. Never announce this phantom turn instead of the stop.
+function guidanceStepVisible(model,step){
+ return step.type==='depart'||step.type==='arrive'||model.ends[step.leg].at-step.at>.05;
+}
 function guidanceTrack(model,state,raw,now,confirmRefuel=false){
  let prior={leg:0,progress:0,last:null,offSince:null,offCount:0,nearSince:null,...state};
  let fix;try{fix=guidanceFix(raw,now)}catch(e){return guidanceUncertain(prior,e.message);}
@@ -8514,7 +8519,7 @@ function guidanceTrack(model,state,raw,now,confirmRefuel=false){
   if(hold)return hold;
  }
  const progress=Math.max(prior.progress,best.at),end=model.ends[prior.leg],near=end.at-progress<25&&guidanceMeters(fix.point,end.point)<=Math.max(15,Math.min(35,fix.accuracy*1.5)),nearSince=near?(prior.nearSince??fix.at):null;
- const reached=near&&fix.at-nearSince>=2000,final=prior.leg===model.ends.length-1,next=model.steps.find(s=>s.leg===prior.leg&&s.type!=='depart'&&s.at>=progress-8)||model.steps.findLast(s=>s.leg===prior.leg);
+ const reached=near&&fix.at-nearSince>=2000,final=prior.leg===model.ends.length-1,next=model.steps.find(s=>s.leg===prior.leg&&s.type!=='depart'&&s.at>=progress-8&&guidanceStepVisible(model,s))||model.steps.findLast(s=>s.leg===prior.leg);
  const remaining=model.meters-progress,seconds=model.steps.reduce((n,s)=>n+(s.end>progress?s.duration*Math.min(1,(s.end-progress)/Math.max(.01,s.end-s.at)):0),0);
  return {...prior,last:fix,fork:null,progress,entry:null,offCount:0,offSince:null,nearSince,status:reached?(final?'arrived':'stop'):'active',message:reached?(final?'Destination atteinte à proximité du point calculé.':'Étape atteinte : reprendre le guidage après l’arrêt.'):'Position suivie sur le trajet.',next:reached?null:{text:next.text,distance:Math.max(0,next.at-progress),index:model.steps.indexOf(next)},remaining,seconds,snapped:best.point,ignored:false};
 }
@@ -8731,7 +8736,7 @@ function selectedTollGuidanceRender(g){
 }
 function guidanceStepsRender(g){
  const sections=g.tollSections,paid=sections?.paid;
- $('guidanceSteps').replaceChildren(...g.model.steps.filter(s=>s.leg>=(g.state?.leg??0)).map(s=>{const li=document.createElement('li');li.append(document.createTextNode(s.text));if(paid&&s.end>paid.from+.05&&s.at<paid.to-.05){const badge=document.createElement('span');badge.className='guidance-paid-badge';badge.textContent='🪙 Portion payante';li.append(' ',badge)}return li}));
+ $('guidanceSteps').replaceChildren(...g.model.steps.filter(s=>s.leg>=(g.state?.leg??0)&&guidanceStepVisible(g.model,s)).map(s=>{const li=document.createElement('li');li.append(document.createTextNode(s.text));if(paid&&s.end>paid.from+.05&&s.at<paid.to-.05){const badge=document.createElement('span');badge.className='guidance-paid-badge';badge.textContent='🪙 Portion payante';li.append(' ',badge)}return li}));
  $('guidanceTollSections').replaceChildren(...(sections?.ranges||[]).map(r=>{const li=document.createElement('li');li.textContent=(r.kind==='paid'?'🪙 Portion payante':'🛣️ Sans péage')+' · '+fmt(r.from/1000,1)+'–'+fmt(r.to/1000,1)+' km';return li}));
 }
 function selectedTollFix(g,fix){
