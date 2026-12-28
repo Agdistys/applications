@@ -1,3 +1,4 @@
+import {reply} from '../helpers/navigation.mjs';
 import {test,expect} from '@playwright/test';
 import {mockDragonRoute} from '../helpers/dragonroute.mjs';
 import {checkOverflow,checkAccessibility} from '../helpers/inspection.mjs';
@@ -95,5 +96,230 @@ test('un départ planifié reste fixe, les informations seules autorisent une du
  settings.access=null;await preview(page);
  await expect(page.locator('#stationPreviewOpening')).toContainText('inconnue');
  await expect(page.locator('#stationPreviewConfirm')).toBeEnabled();
+ expect(errors).toEqual([]);
+});
+
+// V147 — Synthetic clock and station. Guidance uses the public UI and actual
+// application code, with instructions built from the requested coordinates.
+async function waitUntil(page,time,event='pageshow'){
+ await setClock(page,time);
+ await page.evaluate(type=>{
+  (type==='visibilitychange'?document:window).dispatchEvent(new Event(type));
+ },event);
+}
+async function guidanceScenario(page){
+ await page.addInitScript(()=>{
+  window.positionRequests={get:0,watch:0};
+  Object.defineProperty(navigator,'geolocation',{value:{
+   getCurrentPosition(){positionRequests.get++},
+   watchPosition(){return ++positionRequests.watch},
+   clearWatch(){}
+  }});
+ });
+ const {errors}=await scenario(page);
+ const state={instructions:0,seconds:1200};
+ await page.route('https://router.project-osrm.org/route/v1/driving/**',async r=>{
+  const url=r.request().url(),steps=new URL(url).searchParams.get('steps')==='true';
+  if(steps){state.instructions++;if(state.hold)await state.hold}
+  const data=reply(url),route=data.routes[0],access=steps?state.seconds:1200;
+  route.duration=4500;
+  for(const [i,leg] of route.legs.entries()){
+   leg.duration=i===0?access:4500-access;
+   for(const step of leg.steps)step.duration=leg.duration*step.distance/leg.distance;
+  }
+  await r.fulfill({json:data});
+ });
+ return {state,errors};
+}
+async function choose(page){
+ await preview(page);
+ await page.locator('#stationPreviewConfirm').click();
+ await expect(page.locator('#selectedStop')).toContainText('Station B');
+}
+const positions=page=>page.evaluate(()=>positionRequests);
+
+test('attente • carte, liste et fiche ouverte évoluent ensemble sans nouvelle recherche',async({page},info)=>{
+ const {errors}=await scenario(page);
+ let calls=0;
+ page.on('request',r=>{if(/data\.economie|geocodage|\/table\/|\/route\//.test(r.url()))calls++});
+ const first=await page.locator('#stationDeparture').inputValue();
+ const card=page.locator('[data-station=B]'),point=page.locator('#map [data-station-point=B]');
+ await point.focus();
+ await waitUntil(page,'09:32:00','visibilitychange');
+ await expect(point).toBeFocused();
+ await expect(point).toHaveAttribute('aria-label',/11:52/);
+ await expect(card.locator('.station-opening')).toContainText('11:52');
+ await page.locator('#mapStationsBtn').click();
+ const row=page.locator('[data-picker-station=B]');
+ await expect(row).toContainText('11:52');
+ await row.click();
+ const detail=page.locator('#stationDetails .station-opening');
+ await expect(detail).toContainText('11:52');
+ await waitUntil(page,'09:40:00');
+ await expect(detail).toContainText('12:00');
+ await expect(detail).toHaveAttribute('data-opening','outside');
+ await expect(page.locator('#detailChooseBtn')).toBeDisabled();
+ await expect(page.locator('#stationListReveal')).toBeDisabled();
+ await expect(row).toHaveCount(0);
+ await expect(card).toHaveCount(0);
+ await expect(point).toHaveCount(0);
+ await expect(page.locator('#eligibleCount')).toHaveText('0');
+ await expect(page.locator('#stationDeparture')).toHaveValue(first);
+ await info.attach('fiche-apres-attente',{body:await page.screenshot(),contentType:'image/png'});
+ await page.locator('#detailDepartureNow').click();
+ await expect(page.locator('#stationDeparture')).toHaveValue('2026-09-17T11:40');
+ await expect(page.locator('#stationDialog')).toBeVisible();
+ await expect(page.locator('#detailChooseBtn')).toBeDisabled();
+ await page.keyboard.press('Escape');
+ await expect(page.locator('#stationPickerSearch')).toBeFocused();
+ await page.keyboard.press('Escape');
+ await expect(page.locator('#stationClockNotice')).toBeHidden();
+ await expect(page.locator('#selectedStop')).toBeHidden();
+ await checkOverflow(page);
+ expect(calls).toBe(0);
+ expect(errors).toEqual([]);
+});
+
+test('attente • arrêt conservé hors filtre et refus avant la première demande GPS',async({page},info)=>{
+ const {state,errors}=await guidanceScenario(page);
+ await choose(page);
+ const km=await page.locator('#tripKm').textContent();
+ await page.locator('#guidanceOpen').click();
+ await expect(page.locator('#guidanceStationOpening')).toContainText('11:50');
+ await waitUntil(page,'09:45:00','visibilitychange');
+ await expect(page.locator('#guidanceStationOpening')).toContainText('12:05');
+ await expect(page.locator('#guidanceStationOpening')).toHaveAttribute('data-state','blocked');
+ await expect(page.locator('#guidanceInstruction')).toHaveText('Station à revoir');
+ await expect(page.locator('#guidanceStart')).toBeDisabled();
+ await expect(page.locator('#selectedOpening')).toContainText('Hors filtre');
+ await expect(page.locator('#filteredStopNote')).toContainText('reste dans le trajet');
+ await expect(page.locator('#map [data-station-point=B]')).toHaveAttribute('aria-label',/12:05/);
+ await expect(page.locator('[data-station=B]')).toHaveCount(0);
+ await page.locator('#guidanceStationReview').scrollIntoViewIfNeeded();
+ await info.attach('avant-depart',{body:await page.screenshot(),contentType:'image/png'});
+ await checkAccessibility(page,info,'horaire-depart');
+ await enlargeText(page);await readingOverflow(page);
+ await page.locator('#guidanceStationReview').click();
+ await expect(page.locator('#removeStopBtn')).toBeFocused();
+ await expect(page.locator('#selectedStop')).toContainText('Station B');
+ await expect(page.locator('#tripKm')).toHaveText(km);
+ await page.locator('#stationClockNow').click();
+ await expect(page.locator('#stationDeparture')).toHaveValue('2026-09-17T11:45');
+ await expect(page.locator('#stationClockNotice')).toBeHidden();
+ await page.locator('#removeStopBtn').click();
+ await expect(page.locator('#selectedOpening')).toBeHidden();
+ await expect(page.locator('#map [data-station-point=B]')).toHaveCount(0);
+ expect(state.instructions).toBe(0);
+ expect(await positions(page)).toEqual({get:0,watch:0});
+ expect(errors).toEqual([]);
+});
+
+test('attente • le départ prévu reste fixe et la vérification du guidage se fait à l’heure réelle',async({page})=>{
+ const {state,errors}=await guidanceScenario(page);
+ await page.locator('#routeSchedule summary').first().click();
+ await page.locator('#stationDeparture').fill('2026-09-18T10:00');
+ await choose(page);
+ await waitUntil(page,'10:10:00','focus');
+ await expect(page.locator('[data-station=B] .station-opening')).toContainText('18/09/2026 10:20');
+ await page.locator('#guidanceOpen').click();
+ await expect(page.locator('#guidanceStart')).toBeDisabled();
+ await expect(page.locator('#guidanceStationOpening')).toContainText('12:30');
+ await expect(page.locator('#previewClock')).toContainText('10:00');
+ await page.locator('#guidanceClose').click();
+ await expect(page.locator('#stationDeparture')).toHaveValue('2026-09-18T10:00');
+ await expect(page.locator('#selectedOpening')).toContainText('18/09/2026 10:20');
+ expect(state.instructions).toBe(0);
+ expect(await positions(page)).toEqual({get:0,watch:0});
+ expect(errors).toEqual([]);
+});
+
+test('attente • fermeture pendant la réponse de guidage et accès rallongé sur le même tracé',async({page})=>{
+ const {state,errors}=await guidanceScenario(page);
+ await choose(page);
+ await page.locator('#guidanceOpen').click();
+ state.seconds=1800;
+ await page.locator('#guidanceStart').click();
+ await expect(page.locator('#guidanceStationOpening')).toContainText('12:00');
+ await expect(page.locator('#guidanceStart')).toBeDisabled();
+ await expect(page.locator('#guidanceStationReview')).toBeVisible();
+ expect(await positions(page)).toEqual({get:0,watch:0});
+ await page.locator('#guidanceClose').click();
+ state.seconds=1200;
+ await page.locator('#guidanceOpen').click();
+ let release;state.hold=new Promise(resolve=>{release=resolve});
+ try{
+  await page.locator('#guidanceStart').click();
+  await expect.poll(()=>state.instructions).toBe(2);
+  await setClock(page,'09:41:00');
+ }finally{release()}
+ await expect(page.locator('#guidanceStationOpening')).toContainText('12:01');
+ await expect(page.locator('#guidanceStart')).toBeDisabled();
+ await expect(page.locator('#guidanceStationReview')).toBeVisible();
+ await page.locator('#guidanceClose').click();
+ await expect(page.locator('#selectedStop')).toContainText('Station B');
+ expect(await positions(page)).toEqual({get:0,watch:0});
+ expect(errors).toEqual([]);
+});
+
+test('attente • démarrage volontaire possible avec accès compatible et filtre strict',async({page})=>{
+ const {state,errors}=await guidanceScenario(page);
+ await choose(page);
+ await waitUntil(page,'09:35:00');
+ await page.locator('#guidanceOpen').click();
+ await expect(page.locator('#guidanceStationOpening')).toContainText('11:55');
+ expect(await positions(page)).toEqual({get:0,watch:0});
+ await page.locator('#guidanceStart').click();
+ await expect(page.locator('#guidancePause')).toBeVisible();
+ await expect(page.locator('#guidanceStationOpening')).toBeHidden();
+ expect(await positions(page)).toEqual({get:0,watch:1});
+ expect(state.instructions).toBe(1);
+ expect(errors).toEqual([]);
+});
+
+test('attente • hors filtre strict, prévenir du changement avant un nouveau geste volontaire',async({page})=>{
+ const {state,errors}=await guidanceScenario(page);
+ await choose(page);
+ await page.locator('#stationOpeningFilter').selectOption('all');
+ await page.locator('#guidanceOpen').click();
+ state.seconds=2100;
+ await page.locator('#guidanceStart').click();
+ await expect(page.locator('#guidanceStationOpening')).toContainText('12:05');
+ await expect(page.locator('#guidanceStart')).toBeEnabled();
+ expect(await positions(page)).toEqual({get:0,watch:0});
+ await page.locator('#guidanceStart').click();
+ await expect(page.locator('#guidancePause')).toBeVisible();
+ expect(await positions(page)).toEqual({get:0,watch:1});
+ expect(errors).toEqual([]);
+});
+
+test('attente • une durée absente ne redevient pas connue après avoir choisi la station',async({page})=>{
+ const {errors,settings}=await scenario(page);
+ settings.access=null;
+ await page.locator('#stationOpeningFilter').selectOption('all');
+ await choose(page);
+ await expect(page.locator('#selectedOpening')).toContainText('non estimée');
+ await page.locator('#stationOpeningFilter').selectOption('compatible');
+ await expect(page.locator('#eligibleCount')).toHaveText('0');
+ await page.locator('#guidanceOpen').click();
+ await expect(page.locator('#guidanceStationOpening')).toContainText('Arrivée inconnue');
+ await expect(page.locator('#guidanceStart')).toBeDisabled();
+ await page.locator('#guidanceStationReview').click();
+ await expect(page.locator('#selectedStop')).toContainText('Station B');
+ expect(errors).toEqual([]);
+});
+
+test('attente • actualisation depuis la proposition sans confirmation tacite',async({page})=>{
+ const {errors}=await scenario(page);
+ await preview(page);
+ await waitUntil(page,'09:34:00');
+ await expect(page.locator('#stationPreviewNow')).toBeVisible();
+ await expect(page.locator('#stationPreviewConfirm')).toBeDisabled();
+ await page.locator('#stationPreviewNow').click();
+ await expect(page.locator('#stationPreviewDialog')).toBeHidden();
+ await expect(page.locator('#selectedStop')).toBeHidden();
+ await expect(page.locator('#stationDeparture')).toHaveValue('2026-09-17T11:34');
+ await expect(page.locator('[data-station=B] .station-opening')).toContainText('11:54');
+ await choose(page);
+ await expect(page.locator('#selectedOpening')).toContainText('11:54');
  expect(errors).toEqual([]);
 });

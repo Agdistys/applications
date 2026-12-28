@@ -347,6 +347,7 @@
           <div id="stationSummary" class="summary" tabindex="-1" role="group" aria-label="Résumé des stations comparées" hidden><div class="metric"><b id="stationCount">—</b><small>stations reçues</small></div><div class="metric"><b id="testedCount">—</b><small>comparées dans la zone</small></div><div class="metric"><b id="eligibleCount">—</b><small>après les filtres</small></div></div>
           <section id="stationCoverage" class="coverage-summary" hidden tabindex="-1" aria-label="Couverture de la recherche"><p id="stationCoverageBrief" class="note"></p><details class="explanation"><summary>Détail de la recherche</summary><p id="stationCoverageDetails" class="note"></p><p id="stationContinuationMethod" class="note"></p></details></section>
           <div id="stationContinuation" hidden><p id="stationContinuationNote" class="note"></p><button id="continueStationsBtn" class="ghost" type="button" aria-describedby="stationContinuationNote">Comparer les candidates suivantes</button></div>
+          <div class="station-clock" id="stationClockNotice" hidden><span id="stationClockText"></span><button class="ghost" id="stationClockNow" type="button">Partir maintenant</button></div>
           <p id="stationFilterStatus" class="note" role="status" hidden></p>
           <p id="filteredStopNote" class="note" hidden></p>
           <div id="stationListControls" hidden>
@@ -358,6 +359,7 @@
           <div id="stationCards" class="cards"></div>
           <nav class="station-pagination" data-station-pagination="bottom" aria-label="Pages des stations · fin de liste" hidden><p class="note" data-station-page-status></p><div class="preparation-links"><button type="button" class="ghost" data-station-page="first" aria-controls="stationCards">Première page</button><button type="button" class="ghost" data-station-page="previous" aria-controls="stationCards">Page précédente</button><button type="button" class="ghost" data-station-page="next" aria-controls="stationCards">Page suivante</button></div></nav>
           <p id="selectedStop" class="selection" hidden role="status"></p>
+          <p id="selectedOpening" class="opening-readout" hidden></p>
           <button id="removeStopBtn" class="ghost" type="button" hidden>Retirer l’arrêt</button>
         </div>
         <div id="ridesPanel" role="tabpanel" aria-labelledby="ridesTab" hidden>
@@ -512,6 +514,8 @@
   </svg></div>
   <div class="preview-plan"><strong id="previewMetrics"></strong><ol id="previewPlaces" aria-label="Lieux du parcours"></ol><span id="previewClock"></span><small id="previewDetails"></small></div>
  </section>
+ <p id="guidanceStationOpening" class="opening-readout" role="status" hidden></p>
+ <button id="guidanceStationReview" class="ghost" type="button" hidden>Revoir l’arrêt</button>
  <div id="guidanceToll" class="guidance-toll" aria-label="Portion payante du trajet" hidden><strong id="guidanceTollTitle"></strong><span id="guidanceTollDistance"></span></div>
  <div class="guidance-map-wrap">
  <span id="guidanceLocationKey" hidden><span aria-hidden="true">◆</span> GPS seul</span>
@@ -737,6 +741,7 @@
     <div id="stationPreviewAccess">
       <p id="stationPreviewDistance" class="note"></p>
       <p id="stationPreviewOpening" role="status" class="app-notice"></p>
+      <button type="button" id="stationPreviewNow" class="ghost" hidden>Partir maintenant · Revoir la liste</button>
     </div>
     <p id="stationPreviewPrice" class="note"></p>
     <label id="stationPreviewFar" class="check-label" hidden><input id="stationPreviewAcceptRange" type="checkbox"> Conserver cet arrêt dans la préparation malgré la portée estimée insuffisante</label>
@@ -752,6 +757,7 @@
 </dialog>
 <dialog id="stationDialog" aria-labelledby="stationTitle">
   <div class="dialog-heading"><h2 id="stationTitle">Station</h2><button class="icon-btn close-dialog" aria-label="Fermer la fiche station" title="Fermer">×</button></div>
+  <button type="button" class="ghost" id="detailDepartureNow" hidden>Actualiser le départ · Partir maintenant</button>
   <div id="stationDetails"></div>
   <p id="stationMessage" class="note" role="status"></p>
   <button id="stationListReveal" class="ghost navigation-button" type="button" aria-describedby="stationListRevealNote" hidden>Voir dans la liste</button><p id="stationListRevealNote" class="note" hidden></p>

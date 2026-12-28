@@ -563,3 +563,16 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #previewClock{display:block;font-weight:650;line-height:1.35;margin-bottom:4px}
 #previewClock:empty{display:none}
 #stationPreviewOpening[data-state="blocked"]{border-left:4px solid var(--red);font-weight:650}
+
+.station-clock,.opening-readout{margin:10px 0;padding:10px 12px;border-left:4px solid var(--gold);line-height:1.4;background:var(--panel);overflow-wrap:anywhere}
+.station-clock{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.station-clock span{flex:1 1 11rem}
+.opening-readout[data-state=compatible]{border-color:var(--green)}
+.opening-readout[data-state=blocked]{border-color:var(--red);font-weight:650}
+#stationClockNow,#stationPreviewNow,#detailDepartureNow,#guidanceStationReview{min-height:44px;max-width:100%;overflow-wrap:anywhere;white-space:normal}
+#guidanceStationReview{width:100%;margin-bottom:10px}
+
+#guidanceStart:disabled{cursor:default}
+@media(max-width:600px) and (max-height:860px){
+ #guidanceDialog:has(#guidanceStationReview:not([hidden])) .preview-route{display:none}
+}
