@@ -10256,14 +10256,87 @@ function guidanceTestVoice(){
   station:'Station-service dans 90 mètres.',destination:'Destination à proximité.'};
  guidanceSpeak(g,samples[$('guidanceVoiceSample').value]||samples.turn,true);
 }
+// A screen request belongs to exactly one visible, running watch. Releasing
+// the screen does not imply a GPS failure or a change to the route.
+function guidanceScreen(g,status){
+ if(!$('guidanceAwake').checked)status='off';
+ else if(typeof navigator.wakeLock?.request!=='function')status='unsupported';
+ const labels={
+  ready:'Le maintien sera demandé au départ.',
+  paused:'Écran libéré. Nouvelle demande à la reprise du guidage.',
+  finished:'Maintien de l’écran terminé.',
+  pending:'Demande de maintien en cours…',
+  active:'Écran maintenu allumé pendant le guidage au premier plan.',
+  unsupported:'Maintien de l’écran indisponible sur ce navigateur.',
+  off:'Maintien de l’écran désactivé.',
+  denied:'Demande refusée par l’appareil. L’écran peut se mettre en veille.',
+  lost:'Maintien interrompu par l’appareil. L’écran peut se mettre en veille.',
+  failed:'Maintien de l’écran non confirmé. La mise en veille reste possible.'
+ };
+ g.screen=status;
+ const problem=['denied','failed','lost','unsupported'].includes(status);
+ const alert=$('guidanceScreenAlert'),retry=$('guidanceScreenRetry'),note=$('guidanceScreenNote');
+ const wasFocused=document.activeElement===retry||document.activeElement===alert;
+ note.textContent=labels[status];
+ alert.hidden=!problem||g.paused||g.watch===null;
+ retry.hidden=alert.hidden||status==='unsupported';
+ if(wasFocused&&retry.hidden&&guidance===g&&!document.hidden&&!g.paused)$('guidanceAwake').focus({preventScroll:true});
+}
+async function guidanceDropScreen(lock){
+ try{if(lock&&!lock.released)await lock.release()}catch{}
+}
+function guidanceEndScreen(g,status){
+ g.wakeEpoch++;
+ const lock=g.wake;g.wake=null;
+ guidanceScreen(g,status);
+ guidanceDropScreen(lock);
+}
 function guidanceReleaseWatch(g){
- g.watchEpoch++;g.wakeEpoch++;if(g.watch!==null){navigator.geolocation?.clearWatch(g.watch);g.watch=null}guidanceSilence(g);
- const wake=g.wake;g.wake=null;if(wake)wake.release().catch(()=>{});$('guidanceScreenNote').textContent='Maintien de l’écran désactivé.';
+ g.watchEpoch++;
+ if(g.watch!==null){navigator.geolocation?.clearWatch(g.watch);g.watch=null}
+ guidanceSilence(g);
+ guidanceEndScreen(g,!guidance||g.state?.status==='arrived'?'finished':g.model?'paused':'ready');
 }
 async function guidanceWake(g){
- if(!$('guidanceAwake').checked||!navigator.wakeLock){$('guidanceScreenNote').textContent='Maintien de l’écran indisponible ou désactivé.';return}
- const epoch=++g.wakeEpoch,previous=g.wake;g.wake=null;previous?.release().catch(()=>{});
- try{const lock=await navigator.wakeLock.request('screen');if(!guidanceCurrent(g)||g.paused||g.wakeEpoch!==epoch||!$('guidanceAwake').checked){await lock.release();return}g.wake=lock;$('guidanceScreenNote').textContent='Écran maintenu allumé pendant cette session.';lock.addEventListener('release',()=>{if(g.wake===lock){g.wake=null;$('guidanceScreenNote').textContent='Maintien de l’écran interrompu par l’appareil.'}})}catch{if(guidanceCurrent(g)&&!g.paused&&g.wakeEpoch===epoch&&$('guidanceAwake').checked)$('guidanceScreenNote').textContent='L’appareil n’a pas autorisé le maintien de l’écran.'}
+ if(!guidanceCurrent(g)||document.hidden||g.paused||g.watch===null||g.wake||g.screen==='pending')return;
+ if(!$('guidanceAwake').checked||typeof navigator.wakeLock?.request!=='function'){
+  guidanceScreen(g,'off');return;
+ }
+ const epoch=++g.wakeEpoch;
+ const current=()=>guidanceCurrent(g)&&!document.hidden&&!g.paused&&g.wakeEpoch===epoch&&$('guidanceAwake').checked;
+ guidanceScreen(g,'pending');
+ let lock;
+ try{
+  lock=await navigator.wakeLock.request('screen');
+  if(!current()){guidanceDropScreen(lock);return}
+  if(lock.released){guidanceScreen(g,'lost');return}
+  lock.addEventListener('release',()=>{
+   if(g.wake!==lock||g.wakeEpoch!==epoch)return;
+   g.wake=null;
+   if(current())guidanceScreen(g,'lost');
+  },{once:true});
+  g.wake=lock;guidanceScreen(g,'active');
+ }catch(error){
+  guidanceDropScreen(lock);
+  if(current())guidanceScreen(g,error?.name==='NotAllowedError'?'denied':'failed');
+ }
+}
+function guidanceVisibility(){
+ const g=guidance;if(!g)return;
+ if(document.hidden){
+  routeBookClose(false);stopSheetClose(false);skipClose(false);guidanceRangeClose(false);guidanceFuelClose(false);
+  if(g.paused&&!g.loading){guidanceSilence(g);return}
+  g.hiddenPause=true;
+  guidancePause('Application en arrière-plan. Guidage en pause.');
+  return;
+ }
+ if(!g.hiddenPause||!g.paused||!guidanceCurrent(g))return;
+ g.hiddenPause=false;
+ // Do not start location, audio or screen requests on a visibility event.
+ if(g.state?.status!=='paused')return;
+ g.state.message=g.model?'GPS arrêté. À l’arrêt, reprendre pour actualiser la position.':'Préparation interrompue. À l’arrêt, relancer le départ.';
+ guidanceMore(false);$('guidanceSettings').open=false;$('guidanceTarget').open=false;
+ guidanceRender(g);$('guidanceDialog').scrollTop=0;
 }
 function guidancePause(message='Guidage en pause. Reprendre à l’arrêt.'){
  // Interrupting the application suspends resources, not an already reached stage.
@@ -10666,6 +10739,7 @@ function guidanceRender(g){
  const fuelLabel=replace?'⛽ Changer':'⛽ Station';
  if(fuelButton.textContent!==fuelLabel)fuelButton.textContent=fuelLabel;
  $('guidanceSetup').hidden=!!g.model;
+ $('guidanceScreenBack').hidden=!g.model;
  $('guidancePreview').hidden=!!g.model||g.loading||g.invalid;
  $('guidanceStart').disabled=g.loading||g.invalid;
  $('guidanceStart').hidden=!g.paused||['arrived','stop'].includes(s?.status);
@@ -10715,15 +10789,17 @@ function guidanceLostFix(g){
  if(g.recalculation){guidanceCancelRecalculation(g);g.recalculateFailed=true;}
 }
 function guidanceWatch(g,requireFresh=false){
- if(!guidanceCurrent(g)||!g.model||document.hidden||['stop','arrived'].includes(g.state?.status))return;if(!navigator.geolocation){guidancePause('Géolocalisation indisponible sur cet appareil.');return}
+ if(!guidanceCurrent(g)||g.watch!==null||!g.model||document.hidden||['stop','arrived'].includes(g.state?.status))return;if(!navigator.geolocation){guidancePause('Géolocalisation indisponible sur cet appareil.');return}
  // On a restart, a position measured before this gesture cannot clear a hold.
  const restart=!!g.state||g.hasAddedStation;
- g.checkFrom=requireFresh||restart&&nextStationRule(g)?Date.now():null;
+ g.checkFrom=requireFresh||restart?Date.now():null;
  if(restart&&Number.isFinite(g.reconnectedAt))g.reconnectedAt=Date.now();
  g.stationHold=null;g.stationEstimate=null;
  g.paused=false;g.state={leg:0,progress:0,...g.state,fork:g.state?.fork?{observedAt:g.state.fork.observedAt,candidate:null}:null,status:'waiting',last:null,next:null,nearSince:null,offSince:null,offCount:0,message:'Recherche de la position GPS…'};const epoch=++g.watchEpoch;
  try{const watch=navigator.geolocation.watchPosition(raw=>{
-  if(!guidanceCurrent(g)||g.paused||g.watchEpoch!==epoch)return;
+  if(!guidanceCurrent(g)||document.hidden||g.paused||g.watchEpoch!==epoch)return;
+  // Ignore an old queued fix. An invalid timestamp, however, must reach
+  // guidanceFix so it suspends any instruction already on the screen.
   if(g.checkFrom!==null&&Number.isFinite(raw?.timestamp)&&raw.timestamp<g.checkFrom)return;
   const s=guidanceTrack(g.model,g.state,raw,Date.now());if(s.ignored)return;g.lastRaw=raw;g.range=guidanceRangeAdvance(g.range,s,g.rangeRevision||0,Date.now());g.state=s;
   if(Number.isFinite(g.reconnectedAt)&&s.last?.at===raw?.timestamp&&raw?.timestamp>=g.reconnectedAt&&
@@ -10739,7 +10815,7 @@ function guidanceWatch(g,requireFresh=false){
   }else if(s.status==='uncertain'&&!s.offCount)guidanceLostFix(g);
   guidanceRender(g);
   if(guidanceAutoRouteDue(g,performance.now()))guidanceRecalculate();
- },e=>{if(!guidanceCurrent(g)||g.paused||g.watchEpoch!==epoch)return;if(e.code===1){guidancePause('Accès GPS refusé. Autoriser la position dans le navigateur puis reprendre.');return}guidanceLostFix(g);guidanceRangeInvalidate(g,'Position GPS indisponible.');g.state=guidanceUncertain(g.state,e.code===3?'Position GPS non reçue à temps : indications suspendues.':'Position GPS indisponible : indications suspendues.');guidanceRender(g);},{enableHighAccuracy:true,maximumAge:0,timeout:10000});if(g.paused||g.watchEpoch!==epoch||!guidanceCurrent(g)){navigator.geolocation.clearWatch(watch);return}g.watch=watch;guidanceWake(g);guidanceRender(g);
+ },e=>{if(!guidanceCurrent(g)||document.hidden||g.paused||g.watchEpoch!==epoch)return;if(e.code===1){guidancePause('Accès GPS refusé. Autoriser la position dans le navigateur puis reprendre.');return}guidanceLostFix(g);guidanceRangeInvalidate(g,'Position GPS indisponible.');g.state=guidanceUncertain(g.state,e.code===3?'Position GPS non reçue à temps : indications suspendues.':'Position GPS indisponible : indications suspendues.');guidanceRender(g);},{enableHighAccuracy:true,maximumAge:0,timeout:10000});if(g.paused||g.watchEpoch!==epoch||!guidanceCurrent(g)){navigator.geolocation.clearWatch(watch);return}g.watch=watch;guidanceWake(g);guidanceRender(g);
  }catch{guidancePause('Le navigateur n’a pas pu démarrer le suivi GPS.');}
 }
 async function guidanceStart(){
@@ -10848,7 +10924,7 @@ function guidanceOpen(){
  if(busy||guidance)return;let owner;try{owner=guidanceOwner()}catch{return}
  const g=guidance={offline:navigator.onLine===false,reconnectedAt:null,tilesSuspended:false,tollRevision:crypto.randomUUID(),tollProgress:null,trigger:document.activeElement,owner,nodes:structuredClone(owner.nodes),binding:guidanceBinding(),model:null,paused:true,watch:null,watchEpoch:0,wakeEpoch:0,epoch:0,follow:true,loading:false,invalid:false,lastRecalculate:-Infinity,recalculateFailed:false,map:null,wake:null,state:null};
  seedGuidanceStations(g);
- guidanceMore(false);$('guidanceSettings').open=false;$('guidanceInfo').open=false;$('guidanceVoice').checked=false;$('guidanceAwake').checked=true;$('guidanceSummary').textContent=owner.label+' · '+routingLabel(owner.routing);
+ guidanceMore(false);$('guidanceSettings').open=false;$('guidanceInfo').open=false;$('guidanceVoice').checked=false;$('guidanceAwake').checked=true;guidanceScreen(g,'ready');$('guidanceSummary').textContent=owner.label+' · '+routingLabel(owner.routing);
  prepareGuidancePreview(owner);guidanceVoiceControls();$('guidanceDialog').showModal();guidanceRender(g);
  ($('guidanceStart').disabled?($('guidanceStationReview').hidden?$('guidanceClose'):$('guidanceStationReview')):$('guidanceStart')).focus();
  g.timer=setInterval(()=>{if(guidance!==g)return;
@@ -11224,9 +11300,28 @@ function bindGuidance(){
   }
  });
  $('guidanceVoiceSelect').addEventListener('change',guidanceAudioChange);$('guidanceVoiceRate').addEventListener('change',guidanceAudioChange);
- $('guidanceAwake').addEventListener('change',()=>{const g=guidance;if(!g)return;if(!$('guidanceAwake').checked){g.wakeEpoch++;const lock=g.wake;g.wake=null;lock?.release().catch(()=>{});$('guidanceScreenNote').textContent='Maintien de l’écran désactivé.'}else if(!g.paused)guidanceWake(g)});
+ $('guidanceAwake').addEventListener('change',()=>{
+  const g=guidance;if(!g)return;
+  if(!$('guidanceAwake').checked)guidanceEndScreen(g,'off');
+  else if(g.paused)guidanceScreen(g,g.state?.status==='arrived'?'finished':g.model?'paused':'ready');
+  else guidanceWake(g);
+ });
+ $('guidanceScreenAlert').addEventListener('click',()=>{
+  if(!guidance||document.hidden||$('guidanceScreenAlert').hidden)return;
+  guidanceMore(true);$('guidanceSettings').open=true;
+  const target=$('guidanceScreenRetry').hidden?$('guidanceAwake'):$('guidanceScreenRetry');
+  target.focus({preventScroll:true});$('guidanceScreenNote').scrollIntoView({block:'center'});
+ });
+ $('guidanceScreenBack').addEventListener('click',()=>{
+  if(!guidance?.model||document.hidden)return;
+  guidanceMore(false);$('guidanceSettings').open=false;
+  $('guidanceDialog').scrollTop=0;$('guidanceMoreButton').focus({preventScroll:true});
+ });
+ $('guidanceScreenRetry').addEventListener('click',()=>{
+  if(guidance&&!$('guidanceScreenRetry').hidden)guidanceWake(guidance);
+ });
  window.speechSynthesis?.addEventListener('voiceschanged',guidanceVoiceControls);
- document.addEventListener('visibilitychange',()=>{if(document.hidden&&guidance){routeBookClose(false);stopSheetClose(false);skipClose(false);guidanceRangeClose(false);guidanceFuelClose(false);guidancePause('Application en arrière-plan : guidage en pause. Reprendre quand l’application est visible.')}});
+ document.addEventListener('visibilitychange',guidanceVisibility);
  window.addEventListener('pagehide',guidanceClose);
 }
 // END GUIDANCE CONTROLLER

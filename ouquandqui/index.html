@@ -504,6 +504,7 @@
    <ol id="guidanceTargetUpcoming" aria-label="Ensuite"></ol>
   </div>
  </details>
+ <button id="guidanceScreenAlert" type="button" class="ghost" hidden aria-controls="guidanceSettings" aria-label="Veille possible · voir les réglages de l’écran"><span aria-hidden="true">☾</span> Veille possible</button>
  <button id="guidanceClose" class="icon-btn" type="button" aria-label="Arrêter et fermer le guidage">×</button></div>
  <div class="guidance-instruction"><span id="guidanceArrow" class="guidance-arrow" aria-hidden="true">⌖</span><div><p id="guidanceDistance"></p><h3 id="guidanceInstruction">Prêt à partir</h3></div></div>
  <p id="guidanceNetwork" role="status" aria-atomic="true" hidden></p>
@@ -573,7 +574,10 @@
  <details id="guidanceSettings"><summary>⚙️ Voix et écran</summary>
  <div class="guidance-settings">
 
-  <label class="check-label"><input id="guidanceAwake" type="checkbox" checked> Garder l’écran allumé si l’appareil l’autorise</label>
+  <label class="check-label"><input id="guidanceAwake" type="checkbox" checked aria-describedby="guidanceScreenNote"> Garder l’écran allumé</label>
+  <p id="guidanceScreenNote" class="note" role="status" aria-atomic="true"></p>
+  <button id="guidanceScreenRetry" type="button" class="ghost" aria-describedby="guidanceScreenNote" hidden>Réessayer à l’arrêt</button>
+  <button id="guidanceScreenBack" type="button" class="ghost" hidden>↩ Retour au guidage</button>
  </div>
  <div class="two-fields"><div><label for="guidanceVoiceSelect">Voix française sur cet appareil</label><select id="guidanceVoiceSelect"></select></div><div><label for="guidanceVoiceRate">Débit de la voix</label><select id="guidanceVoiceRate"><option value="0.9">Plus posé</option><option value="1" selected>Normal</option><option value="1.1">Plus rapide</option></select></div></div>
  <label for="guidanceVoiceSample">Phrase d’essai</label>
@@ -584,7 +588,7 @@
   <option value="destination">La destination</option>
  </select>
  <button id="guidanceVoiceTest" type="button" class="ghost">Tester la voix à l’arrêt</button>
- <p id="guidanceVoiceNote" class="note" role="status"></p><p id="guidanceScreenNote" class="note"></p>
+ <p id="guidanceVoiceNote" class="note" role="status"></p>
  </details>
 
  </div>
