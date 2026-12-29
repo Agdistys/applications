@@ -9512,6 +9512,31 @@ function guidanceSpeechBand(distance,speed){
  if(distance<=Math.max(25,Math.min(160,v*4)))return 'now';
  return distance<=Math.max(120,Math.min(400,v*10))?'near':'far';
 }
+// The audio clock must not depend on device time corrections or GPS timestamps.
+function guidanceVoiceLimit(kind,distance,speed){
+ if(kind==='test')return 5000;
+ if(kind!=='direction'||!Number.isFinite(speed)||speed<=0||!Number.isFinite(distance))return 2000;
+ return Math.max(500,Math.min(2000,Math.floor(distance/speed*500)));
+}
+function guidanceVoicePhase(job,now){
+ const started=job.started!==null,elapsed=now-(started?job.started:job.requested);
+ if(!Number.isFinite(elapsed)||elapsed<0||elapsed>=(started?12000:job.startLimit))
+  return started?'stalled':'late';
+ return started?'active':'waiting';
+}
+// Only pending speech is compared with the distance it was going to read.
+// An ongoing instruction is preempted by the next cue or an invalid fix.
+function guidanceVoiceRelevant(job,state,now){
+ if(job.kind==='test')return true;
+ if(state?.status!=='active'||state.fork||state.leg!==job.leg||
+    !Number.isFinite(state.last?.at)||!Number.isFinite(now)||now<state.last.at||
+    now-state.last.at>2000||state.next?.index!==job.index)return false;
+ const d=state.next?.distance;
+ if(!Number.isFinite(d)||d<0)return false;
+ if(job.kind==='fuel')return true;
+ if(!Number.isFinite(job.distance)||(job.distance>=20&&d<20))return false;
+ return Math.abs(d-job.distance)<=Math.max(12,Math.min(50,job.distance*.2));
+}
 function guidancePastTurn(model,state){
  const step=model.steps[state.next.index];
  return step&&step.type!=='arrive'&&state.progress>step.at;
@@ -10536,31 +10561,99 @@ function guidanceVoiceControls(){
  for(const v of voices)select.add(new Option(v.name+' · '+v.lang,guidanceVoiceKey(v)));
  if(guidanceAudio.voice&&!voices.some(v=>guidanceVoiceKey(v)===guidanceAudio.voice))select.add(new Option('Voix choisie indisponible',guidanceAudio.voice));
  select.value=guidanceAudio.voice;select.disabled=!voices.length;$('guidanceVoiceSample').disabled=!guidanceVoice();$('guidanceVoiceRate').value=String(guidanceAudio.rate);
- const voice=guidanceVoice();$('guidanceAudioAlert').hidden=!!voice;$('guidanceAudioAlert').textContent=voice?'':'Voix indisponible · guidage visuel.';$('guidanceVoice').disabled=!voice;$('guidanceVoiceTest').disabled=!voice;if(!voice){$('guidanceVoice').checked=false;guidanceSilence()}
+ const voice=guidanceVoice();
+ const issue=guidance?.voiceProblem;
+ if(!voice||!guidance?.voiceRequest)guidanceAudioNotice(voice?issue?.label:'Voix indisponible · guidage visuel.',!!voice&&!!issue);
+ $('guidanceVoice').disabled=!voice;$('guidanceVoiceTest').disabled=!voice;if(!voice){$('guidanceVoice').checked=false;guidanceSilence()}
+ if(voice&&guidance?.voiceRequest)return;
+ if(voice&&issue){$('guidanceVoiceNote').textContent=issue.detail;return}
  $('guidanceVoiceNote').textContent=voice?'Voix locale disponible. Choisir la voix et le débit, puis tester à l’arrêt. La fluidité dépend des voix installées sur le téléphone.':'Voix française locale indisponible : guidage visuel uniquement sur cet appareil.';
 }
 function guidanceAudioChange(){
  const g=guidance;if(g&&(!g.paused||g.loading))guidancePause('Guidage en pause pendant le réglage vocal. Reprendre à l’arrêt.');else guidanceSilence();
  guidanceAudio.voice=$('guidanceVoiceSelect').value;const rate=Number($('guidanceVoiceRate').value);guidanceAudio.rate=[.9,1,1.1].includes(rate)?rate:1;if(g)g.spoken=null;guidanceVoiceControls();
 }
+function guidanceAudioNotice(message='',help=false){
+ const box=$('guidanceAudioAlert');
+ box.hidden=!message;$('guidanceAudioMessage').textContent=message;
+ $('guidanceAudioHelp').hidden=!message||!help;
+}
 function guidanceSilence(g=guidance){
- if(g){g.voiceEpoch=(g.voiceEpoch||0)+1;g.voiceBusy=null}
+ if(g){
+  const job=g.voiceRequest;
+  g.voiceEpoch=(g.voiceEpoch||0)+1;g.voiceBusy=null;g.voiceRequest=null;
+  if(job){
+   clearTimeout(job.timer);
+   if(job.kind==='test')$('guidanceVoiceNote').textContent='Essai interrompu.';
+  }
+ }
+ // cancel() can synchronously deliver old error/end events.
  try{window.speechSynthesis?.cancel()}catch{}
  $('guidanceVoiceTest').disabled=!guidanceVoice();
+}
+function guidanceVoiceProblem(g,job,reason){
+ guidanceSilence(g);
+ const late=reason==='late',blocked=reason==='stalled';
+ g.voiceMisses=(g.voiceMisses||0)+1;
+ const retry=late&&job.kind!=='test'&&g.voiceMisses===1;
+ if(!retry)$('guidanceVoice').checked=false;
+ const message=late?'Début de lecture non confirmé':blocked?'Fin de lecture non confirmée':'Voix interrompue';
+ const hint=retry?'Annonce annulée. La prochaine consigne reste activée.':'Annonces désactivées. Vérifier la voix à l’arrêt avant de réactiver « Son ».';
+ g.voiceProblem={label:message+(retry?'':' · guidage visuel.'),detail:message+'. '+hint};
+ guidanceAudioNotice(g.voiceProblem.label,true);
+ $('guidanceVoiceNote').textContent=g.voiceProblem.detail;
 }
 function guidanceSpeak(g,text,test=false,fuel=false){
  if(!guidanceCurrent(g)||document.hidden)return;const voice=guidanceVoice();if(!voice){guidanceVoiceControls();return}
  // Fuel never cancels a manoeuvre. A new manoeuvre still preempts fuel.
  if(fuel)g.voiceEpoch=(g.voiceEpoch||0)+1;
  else guidanceSilence(g);
- const epoch=g.voiceEpoch,current=()=>guidanceCurrent(g)&&g.voiceEpoch===epoch&&!document.hidden;
- g.voiceBusy=fuel?'fuel':'direction';
- const failed=()=>{if(!current())return;guidanceSilence(g);$('guidanceVoice').checked=false;$('guidanceAudioAlert').hidden=false;$('guidanceAudioAlert').textContent='Voix interrompue · guidage visuel.';$('guidanceVoiceNote').textContent='Lecture vocale indisponible ou interrompue. Annonces désactivées ; guidage visuel conservé. Vérifier le volume et la voix du téléphone à l’arrêt, puis refaire un essai.';};
+ const kind=test?'test':fuel?'fuel':'direction',s=g.state;
+ const job={kind,epoch:g.voiceEpoch,requested:performance.now(),started:null,timer:null,
+  leg:s?.leg,index:s?.next?.index,distance:s?.next?.distance,
+  startLimit:guidanceVoiceLimit(kind,s?.next?.distance,s?.last?.speed)};
+ g.voiceRequest=job;g.voiceBusy=kind;
+ const current=()=>g.voiceRequest===job&&g.voiceEpoch===job.epoch&&guidanceCurrent(g)&&!document.hidden;
+ const failed=()=>{if(current())guidanceVoiceProblem(g,job,'failed')};
+ // Recheck the deadline also on callbacks. Suspended tabs and busy event
+ // loops can deliver the timer after the engine has signalled a late start.
+ function check(){
+  if(!current())return false;
+  const phase=guidanceVoicePhase(job,performance.now());
+  if(phase==='late'||phase==='stalled'){guidanceVoiceProblem(g,job,phase);return false}
+  if(!test&&(g.paused||g.loading||!$('guidanceVoice').checked||
+    (phase==='waiting'&&!guidanceVoiceRelevant(job,g.state,Date.now())))){
+   guidanceSilence(g);return false;
+  }
+  return true;
+ }
+ function watch(){
+  if(!check())return;
+  const end=job.started===null?job.requested+job.startLimit:job.started+12000;
+  job.timer=setTimeout(watch,Math.max(1,Math.ceil(end-performance.now())));
+ }
+ function started(){
+  if(!check()||job.started!==null)return;
+  job.started=performance.now();clearTimeout(job.timer);watch();
+  if(test)$('guidanceVoiceNote').textContent='Début de lecture signalé. Vérifier le son à l’écoute.';
+ }
  try{
-  const u=new SpeechSynthesisUtterance(text);u.voice=voice;u.lang=voice.lang;u.rate=guidanceAudio.rate;$('guidanceVoiceTest').disabled=false;
-  u.onerror=failed;u.onend=()=>{if(!current())return;g.voiceBusy=null;g.voiceEndedAt=Date.now();$('guidanceVoiceTest').disabled=!guidanceVoice();$('guidanceVoiceNote').textContent=test?'Phrase terminée selon le téléphone : son audible à confirmer à l’écoute. Les annonces restent un choix séparé.':'Annonce terminée selon le téléphone. Le volume et l’audibilité restent à vérifier.';};
-  $('guidanceVoiceNote').textContent=test?'Phrase d’essai demandée : vérifier qu’elle est audible. Aucun GPS n’est démarré par cet essai.':'Annonce vocale demandée au téléphone.';
-  $('guidanceAudioAlert').hidden=true;window.speechSynthesis.speak(u);return current();
+  const u=new SpeechSynthesisUtterance(text);u.voice=voice;u.lang=voice.lang;u.rate=guidanceAudio.rate;
+  u.onerror=failed;u.onstart=started;u.onboundary=started;
+  u.onend=()=>{
+   if(!check())return;
+   clearTimeout(job.timer);g.voiceBusy=null;g.voiceRequest=null;g.voiceEndedAt=Date.now();
+   g.voiceMisses=0;g.voiceProblem=null;guidanceAudioNotice();
+   $('guidanceVoiceTest').disabled=!guidanceVoice();
+   const timing=job.started===null?'Début non mesuré. ':'Début signalé après '+Math.round(job.started-job.requested)+' ms. ';
+   $('guidanceVoiceNote').textContent=test?timing+'Fin signalée par l’appareil. Son à confirmer à l’écoute.':
+    'Annonce terminée selon le téléphone. Le volume et l’audibilité restent à vérifier.';
+  };
+  $('guidanceVoiceNote').textContent=test?'Essai demandé. Vérifier le son à l’écoute. Aucun suivi GPS lancé.':'Annonce demandée au téléphone.';
+  guidanceAudioNotice();watch();
+  if(!current())return false;
+  window.speechSynthesis.speak(u);
+  return g.voiceEpoch===job.epoch;
  }catch{failed()}
 }
 // Called only from the accepted GPS callback, after the normal cue.
@@ -10585,6 +10678,9 @@ function guidanceSay(g){
   if(g.spoken){g.spoken=null;guidanceSilence(g)}
   return;
  }
+ const pending=g.voiceRequest;
+ if(pending&&pending.kind!=='test'&&pending.started===null&&!guidanceVoiceRelevant(pending,g.state,Date.now()))
+  guidanceSilence(g);
  const cue=guidanceCue(g.model,g.state,g.spoken,Date.now());
  if(cue){g.spoken=cue;guidanceSpeak(g,cue.text)}
  else if(g.spoken&&g.state.next.index!==g.spoken.index){
@@ -11770,6 +11866,14 @@ function bindGuidance(){
   guidanceRender(g);
  });
  $('guidanceVoice').addEventListener('change',()=>{guidanceSilence();if(guidance)guidance.spoken=null;});
+ $('guidanceAudioHelp').addEventListener('click',()=>{
+  const g=guidance;
+  if(!g||!guidanceCurrent(g)||document.hidden||!g.voiceProblem||!guidanceVoice())return;
+  if(!g.paused||g.loading)guidancePause('Guidage en pause pour vérifier la voix à l’arrêt.');
+  guidanceMore(true);$('guidanceSettings').open=true;
+  $('guidanceVoiceTest').focus({preventScroll:true});
+  $('guidanceVoiceTest').scrollIntoView({block:'center'});
+ });
  $('guidanceVoiceTest').addEventListener('click',guidanceTestVoice);
  $('guidanceVoiceSample').addEventListener('change',()=>{
   if(guidance?.paused){

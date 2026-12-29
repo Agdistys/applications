@@ -278,3 +278,49 @@ test('écran • jamais de numéro ni de paire repris de la manœuvre précéden
  assert.equal(m.guidanceExitNumber(model,{...state,leg:1}),null);
  assert.equal(m.guidanceExitNumber(model,{...state,next:null}),null);
 });
+
+// Playback deadlines use a monotonic clock, independent from the GPS clock.
+const queued={kind:'direction',requested:300,startLimit:2000,started:null,index:0,distance:250,leg:0};
+const active={...queued,started:700};
+const following={status:'active',leg:0,next:{index:0,distance:249},last:{at:8000}};
+test('voix • limites séparées pour essai, carburant et consigne immédiate',()=>{
+ assert.equal(m.guidanceVoiceLimit('test'),5000);
+ assert.equal(m.guidanceVoiceLimit('fuel',10,10),2000);
+ assert.equal(m.guidanceVoiceLimit('direction',400,30),2000);
+ assert.equal(m.guidanceVoiceLimit('direction',20,10),1000);
+ assert.equal(m.guidanceVoiceLimit('direction',0,30),500);
+ assert.equal(m.guidanceVoiceLimit('direction',15,0),2000);
+ assert.equal(m.guidanceVoiceLimit('direction',20,null),2000);
+});
+test('voix • le dernier instant de départ exclut le délai dépassé',()=>{
+ assert.equal(m.guidanceVoicePhase(queued,2299),'waiting');
+ assert.equal(m.guidanceVoicePhase(queued,2300),'late');
+ assert.equal(m.guidanceVoicePhase(queued,9900),'late');
+ assert.equal(m.guidanceVoicePhase(queued,100),'late');
+ assert.equal(m.guidanceVoicePhase(queued,NaN),'late');
+});
+test('voix • la durée maximale court depuis le premier signal de lecture',()=>{
+ assert.equal(m.guidanceVoicePhase(active,2400),'active');
+ assert.equal(m.guidanceVoicePhase(active,12699),'active');
+ assert.equal(m.guidanceVoicePhase(active,12700),'stalled');
+ assert.equal(m.guidanceVoicePhase({...active,started:0},12000),'stalled');
+ assert.equal(m.guidanceVoicePhase(active,620),'stalled');
+});
+test('voix • un départ différé demande toujours le même virage et un relevé récent',()=>{
+ assert.equal(m.guidanceVoiceRelevant(queued,following,10000),true);
+ assert.equal(m.guidanceVoiceRelevant(queued,following,10001),false);
+ assert.equal(m.guidanceVoiceRelevant(queued,following,7999),false);
+ for(const change of [{leg:1},{next:{index:1,distance:249}},{last:null},{fork:{}},{status:'paused'},{status:'uncertain'},{status:'stop'},{status:'arrived'}]){
+  assert.equal(m.guidanceVoiceRelevant(queued,{...following,...change},8000),false);
+ }
+});
+test('voix • la distance en attente ne doit pas masquer une grande avancée',()=>{
+ const at=d=>({...following,next:{index:0,distance:d}});
+ assert.equal(m.guidanceVoiceRelevant(queued,at(201),8000),true);
+ assert.equal(m.guidanceVoiceRelevant(queued,at(199),8000),false);
+ assert.equal(m.guidanceVoiceRelevant({...queued,distance:27},at(18),8000),false);
+ assert.equal(m.guidanceVoiceRelevant({...queued,distance:12},at(8),8000),true);
+ assert.equal(m.guidanceVoiceRelevant(queued,at(NaN),8000),false);
+ assert.equal(m.guidanceVoiceRelevant({...queued,kind:'fuel'},at(199),8000),true);
+ assert.equal(m.guidanceVoiceRelevant({...queued,kind:'test'},null,8000),true);
+});

@@ -564,7 +564,10 @@
  <button id="guidanceFuelOpen" class="ghost" type="button" hidden>⛽ Station</button>
  <button id="guidanceMoreButton" class="ghost" type="button" aria-expanded="false" aria-controls="guidanceMore">••• Plus</button>
  </div>
- <p id="guidanceAudioAlert" class="app-notice" role="status" hidden></p>
+ <div id="guidanceAudioAlert" class="app-notice" hidden>
+  <span id="guidanceAudioMessage" role="status"></span>
+  <button type="button" class="ghost" id="guidanceAudioHelp" aria-controls="guidanceSettings" hidden>Régler à l’arrêt</button>
+ </div>
  <div id="guidanceMore" hidden>
  <div class="guidance-tools">
   <button id="guidanceRangeOpen" class="ghost" type="button" hidden>⛽ Autonomie</button>
