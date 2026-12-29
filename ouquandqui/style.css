@@ -1045,3 +1045,12 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 /* Shared first places, including shortcuts and the grouped map list. */
 .station-ties{display:inline-block;max-width:100%;font-size:.8125rem;font-weight:600;line-height:1.45;color:var(--blue);white-space:normal;overflow-wrap:anywhere;align-self:center}
 #guidanceFuelDialog .badges,.result-badges{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+
+/* Propositions distinctes du classement des détours. */
+.guidance-fuel-card[data-other-route]{border-inline-start:4px solid currentColor}
+.guidance-fuel-dialog .fuel-variant{font-size:.95rem;font-weight:750;margin:0 0 .6rem}
+#fuelVariantWarning{padding:.75rem;border:1px solid currentColor;border-radius:.65rem;align-items:flex-start}
+#fuelVariantWarning input{flex-shrink:0}
+#fuelVariantJump{width:100%;margin-block:.5rem}
+
+.guidance-fuel-card[data-other-route] .badges:empty{display:none}
