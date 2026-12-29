@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {fixture,begin,open,fix,start,watches} from '../helpers/navigation.mjs';
+import {fixture,open,fix,start,watches} from '../helpers/navigation.mjs';
 import {point} from '../helpers/close-roads.mjs';
 import {checkOverflow,checkAccessibility} from '../helpers/inspection.mjs';
 import {enlargeText,readingOverflow,reachable,target44} from '../helpers/reading-layout.mjs';
@@ -22,7 +22,12 @@ async function startCase(p,{ign=false,drive=true}={}){
   speechSynthesis.speak=u=>{gpsTest.jobs.push(u);speak(u)};
  });
  if(drive){
-  await begin(p);await voice(p).check();await stopClock();await fix(p,start);
+  // Freeze before requesting GPS. Jumping a minute with no fix pauses navigation.
+  await open(p,{settings:false});await stopClock();
+  await p.locator('#guidanceStart').click();
+  if(ign)await advance(p,1);
+  await expect.poll(()=>watches(p)).toBe(1);
+  await voice(p).check();await fix(p,start);
   await expect(instruction(p)).toContainText('Tourner à gauche');
  }else{
   await open(p);await stopClock();await sample(p).click();
