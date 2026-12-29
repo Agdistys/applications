@@ -10,8 +10,22 @@ const hours=JSON.stringify({'@automate-24-24':'',jour:Array.from({length:7},(_,i
  '@ferme':'',horaire:[{'@ouverture':'08.00','@fermeture':'12.00'}]
 }))});
 const setClock=(page,time)=>page.clock.setFixedTime(new Date('2026-09-17T'+time+'Z'));
-async function scenario(page){
+async function scenario(page,{detailed=false}={}){
  await mockDragonRoute(page);
+ if(detailed){
+  // The guidance fixture builds an orthogonal road through the station.
+  // Use the same geometry model for T1 so this opening-hours scenario
+  // doesn't introduce a second, artificially shorter route.
+  await page.route('https://router.project-osrm.org/route/v1/driving/**',r=>{
+   const data=reply(r.request().url()),route=data.routes[0];
+   route.duration=3900;
+   for(const leg of route.legs){
+    leg.duration=route.duration*leg.distance/route.distance;
+    for(const step of leg.steps)step.duration=leg.duration*step.distance/leg.distance;
+   }
+   return r.fulfill({json:data});
+  });
+ }
  const errors=[],settings={access:1200};page.on('pageerror',e=>errors.push(e.message));
  await page.route(fuel,r=>r.fulfill({json:{total_count:1,results:[{
   id:'B',adresse:'Station B',cp:'26000',ville:'Valence',geom:[45.5,4.87],e10_prix:1.75,
@@ -116,7 +130,7 @@ async function guidanceScenario(page){
    clearWatch(id){window.cancelled.push(id)}
   }});
  });
- const {errors}=await scenario(page);
+ const {errors}=await scenario(page,{detailed:true});
  const state={instructions:0,seconds:1200};
  await page.route('https://router.project-osrm.org/route/v1/driving/**',async r=>{
   const url=r.request().url(),steps=new URL(url).searchParams.get('steps')==='true';
@@ -133,6 +147,7 @@ async function guidanceScenario(page){
 }
 async function choose(page){
  await preview(page);
+ await expect(page.locator('#variantWarning')).toBeHidden();
  await page.locator('#stationPreviewConfirm').click();
  await expect(page.locator('#selectedStop')).toContainText('Station B');
 }
