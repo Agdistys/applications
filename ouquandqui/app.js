@@ -11136,6 +11136,7 @@ function guidanceFitOverview(g){
 }
 function guidanceUpdateFollow(g){
  const button=$('guidanceFollow');
+ button.setAttribute('aria-pressed',String(g.follow));
  button.hidden=!g.model||g.follow||!g.map||g.sketch;
  if(button.hidden||g.panning)return;
  const m=g.map,host=m.getContainer();
@@ -11153,11 +11154,21 @@ function guidanceUpdateFollow(g){
  const rect=host.getBoundingClientRect(),credits=m.attributionControl.getContainer().getBoundingClientRect();
  const box=button.parentElement.getBoundingClientRect();
  button.style.bottom=Math.ceil(box.bottom-credits.top+9)+'px';
- // Mirror the control only when its normal, right-hand slot covers the fix.
- const px=p&&rect.left+host.clientLeft+p.x,py=p&&rect.top+host.clientTop+p.y;
- const top=button.getBoundingClientRect().top;
- button.classList.toggle('follow-left',mode==='inside'&&px>box.left+box.width/2&&
-  px>box.right-10-button.offsetWidth-18&&py>top-18&&py<top+button.offsetHeight+18);
+ // If both lower corners would cover the fix with large text, prefer
+ // the upper right, below the GPS-only key. Keep the action reachable.
+ button.classList.remove('follow-left','follow-compact');
+ if(mode!=='inside')return;
+ const px=rect.left+host.clientLeft+p.x,py=rect.top+host.clientTop+p.y;
+ const r=button.getBoundingClientRect();
+ if(px<=r.left-18||py<=r.top-18||py>=r.bottom+18)return;
+ if(px>=box.left+10+r.width+18){button.classList.add('follow-left');return}
+ const key=$('guidanceLocationKey');
+ const top=key.hidden?rect.top+10:key.getBoundingClientRect().bottom+6;
+ if(top+r.height+18<=py)button.style.bottom=Math.floor(box.bottom-top-r.height)+'px';
+ else{
+  button.classList.add('follow-compact');
+  if(px>box.left+box.width/2)button.classList.add('follow-left');
+ }
 }
 function guidanceResumeCamera(g){
  if(!g.map||g.sketch)return;

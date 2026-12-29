@@ -38,10 +38,12 @@ async function pan(p,dx,dy=0){
 async function outside(p){
  const r=await map(p).boundingBox();await pan(p,r.width*.69);
  await expect(follow(p)).toHaveAttribute('data-view','outside');
+ await expect(follow(p)).toHaveAttribute('aria-pressed','false');
  await expect(follow(p)).toContainText('Hors cadre');
  await expect(follow(p)).toHaveAccessibleName(/Recentrer/);
 }
 async function centered(p){
+ await expect(follow(p)).toHaveAttribute('aria-pressed','true');
  await expect(follow(p)).toBeHidden();
  await expect.poll(async()=>{
   const a=await map(p).boundingBox(),b=await dot(p).boundingBox();
@@ -165,7 +167,15 @@ test('le bouton ne masque pas le disque GPS lors de l’exploration',async({page
  await pan(p,b.x+b.width/2-a.x-a.width/2,b.y+b.height/2-a.y-a.height/2);
  await expect(follow(p)).toHaveClass(/follow-left/);await readable(p);
  const x=await dot(p).boundingBox(),c=await follow(p).boundingBox();expect(x.x).toBeGreaterThan(c.x+c.width);
- await shot(p,info,'position');await follow(p).click();await centered(p);await intact(p,h);
+ await shot(p,info,'position');await follow(p).click();await centered(p);
+ await p.setViewportSize({width:360,height:844});await enlargeText(p);await zoom(p);
+ await map(p).scrollIntoViewIfNeeded();await expect(follow(p)).toBeVisible();
+ const host=await map(p).boundingBox();
+ await pan(p,10,host.height*.15);
+ await expect(follow(p)).toHaveAttribute('data-view','inside');await readable(p);
+ const large=await follow(p).boundingBox(),disc=await dot(p).boundingBox();
+ expect(large.y+large.height).toBeLessThan(disc.y);
+ await shot(p,info,'loupe');await follow(p).click();await centered(p);await intact(p,h);
 });
 test('le véhicule sort du cadre sans nouveau geste et les annonces continuent',async({page:p},info)=>{
  const h=await drive(p);await p.locator('#guidanceVoice').check();

@@ -425,6 +425,8 @@ html[data-map-theme=night] .leaflet-control-attribution{background:#18181de8!imp
 #guidanceFollowHint{display:block;font-size:.81em;margin-bottom:3px}
 #guidanceFollow svg{width:1.18em;height:1.18em;vertical-align:-.22em;margin-right:.3em}
 #guidanceFollow[data-view=overview] .follow-center,#guidanceFollow:not([data-view=overview]) .follow-fit{display:none}
+#guidanceFollow.follow-compact #guidanceFollowAction{display:none}
+#guidanceFollow.follow-compact svg{margin:0}
 #guidanceFollow:focus-visible{outline:3px solid #fff;box-shadow:0 0 0 6px #07448d}
 /* With enlarged text, keep each action legible on two rows. */
 @container guidance-controls (max-width:20em){
