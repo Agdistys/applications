@@ -3998,9 +3998,9 @@ function distSeg(p,a,b){
   const vx=bx-ax,vy=by-ay,wx=px-ax,wy=py-ay,c=vx*vx+vy*vy,t=c?Math.max(0,Math.min(1,(wx*vx+wy*vy)/c)):0;
   return Math.hypot(px-(ax+t*vx),py-(ay+t*vy));
 }
-// The collection corridor uses lat/lon and kilometres, unlike the GPS model.
-// Only skip blocks that cannot intersect the radius in distSeg's projection.
-function stationCorridor(coords,radius){
+// Collection and pre-departure ranking use lat/lon in kilometres. The
+// collection section may be shorter than the route used to rank the stops.
+function stationBlocks(coords){
  const blocks=[];
  for(let start=0;start<coords.length-1;start+=32){
   const end=Math.min(start+32,coords.length-1);
@@ -4012,11 +4012,18 @@ function stationCorridor(coords,radius){
   }
   blocks.push({start,end,south,north,west,east});
  }
+ return blocks;
+}
+// Lower bound in distSeg's projection. Leave the final decision to distSeg.
+function stationBlockBound(b,lat,lon,scale){
+ return Math.max(0,(b.south-lat)*110.574,(lat-b.north)*110.574,(b.west-lon)*scale,(lon-b.east)*scale);
+}
+function stationCorridor(coords,radius){
+ const blocks=stationBlocks(coords);
  return ({lat,lon})=>{
   const p=[lat,lon],scale=111.32*Math.cos(lat*Math.PI/180);
   for(const b of blocks){
-   if(Math.max(0,b.south-lat,lat-b.north)*110.574>radius+1e-9||
-      Math.max(0,b.west-lon,lon-b.east)*scale>radius+1e-9)continue;
+   if(stationBlockBound(b,lat,lon,scale)>radius+1e-9)continue;
    for(let i=b.start;i<b.end;i++){
     if(distSeg(p,coords[i],coords[i+1])<=radius)return true;
    }
@@ -4117,20 +4124,54 @@ async function collectStations(coords,fuel,settings,plan,isCurrent=()=>true,sign
   if(failed===pts.length)throw new Error("Service carburants indisponible. Le trajet reste disponible. Impossible de vérifier les stations dans cette zone.");
   return {stations:arr,issues:[...issues],partial,failed,limited,unrequested,waitMessage,samples:pts.length,answered,settings,plan};
 }
-function progressKm(station,coords,totalKm){
-  let length=0,best=Infinity,at=0;
-  const p=[station.lat,station.lon];
-  for(let i=1;i<coords.length;i++){
-    const a=coords[i-1],b=coords[i],segment=hav(a,b);
-    const k=Math.cos(p[0]*Math.PI/180),vx=(b[1]-a[1])*k,vy=b[0]-a[0];
-    const denominator=vx*vx+vy*vy;
-    const t=denominator?Math.max(0,Math.min(1,(((p[1]-a[1])*k)*vx+(p[0]-a[0])*vy)/denominator)):0;
-    const distance=distSeg(p,a,b);
-    if(distance<best){best=distance;at=length+segment*t}
-    length+=segment;
+// BEGIN STATION PREPARATION MODEL
+function stationProgress(coords,totalKm){
+ const blocks=stationBlocks(coords),lengths=new Float64Array(coords.length),prefix=new Float64Array(coords.length);
+ for(let i=1;i<coords.length;i++){
+  lengths[i]=hav(coords[i-1],coords[i]);
+  prefix[i]=prefix[i-1]+lengths[i];
+ }
+ const length=prefix[coords.length-1];
+ return ({lat,lon})=>{
+  if(!length)return 0;
+  const p=[lat,lon],k=Math.cos(lat*Math.PI/180),scale=111.32*k;
+  let best=Infinity,first=Infinity;
+  function scan(block){
+   for(let i=block.start+1;i<=block.end;i++){
+    const distance=distSeg(p,coords[i-1],coords[i]);
+    if(distance<best||distance===best&&i<first){best=distance;first=i}
+   }
   }
-  return length?at/length*totalKm:0;
+  // Start with a nearby block, then consider all possible improvements
+  // and ties. On a loop the first segment in travel order must win.
+  let nearest=null,bound=Infinity;
+  for(const block of blocks){
+   const gap=stationBlockBound(block,lat,lon,scale);
+   if(gap<bound){nearest=block;bound=gap}
+   if(!bound)break;
+  }
+  scan(nearest);
+  for(const block of blocks){
+   if(block!==nearest&&stationBlockBound(block,lat,lon,scale)<=best+1e-9)scan(block);
+  }
+  const a=coords[first-1],b=coords[first],vx=(b[1]-a[1])*k,vy=b[0]-a[0];
+  const denominator=vx*vx+vy*vy;
+  const t=denominator?Math.max(0,Math.min(1,(((lon-a[1])*k)*vx+(lat-a[0])*vy)/denominator)):0;
+  return (prefix[first-1]+lengths[first]*t)/length*totalKm;
+ };
 }
+async function chooseCandidates(stations,coords,w,onBatch){
+ if(!stations.length)return [];
+ const progressKm=stationProgress(coords,w.length),rows=[];
+ for(let i=0;i<stations.length;i++){
+  if(i&&i%32===0)await onBatch(i,stations.length);
+  const station=stations[i],progress=progressKm(station);
+  // This margin only shortlists candidates. The road check still enforces w.
+  if(progress>=Math.max(0,w.min-20)&&progress<=w.max+20)rows.push({...station,progress});
+ }
+ return rows.sort((a,b)=>w.mode==='around'?Math.abs(a.progress-w.target)-Math.abs(b.progress-w.target):a.progress-b.progress);
+}
+// END STATION PREPARATION MODEL
 // BEGIN STATION WINDOW MODEL
 function stationDistance(value){
  if(typeof value!=='number'&&typeof value!=='string'||typeof value==='string'&&!value.trim())return null;
@@ -4155,12 +4196,6 @@ function widerStationWindow(w){
 // END STATION WINDOW MODEL
 function stopWindow(){
  return stationWindow({mode:document.querySelector('input[name="stopMode"]:checked').value,target:$('stopKmInput').value,tolerance:$('stopTolerance').value,near:$('nearKm').value},trip?.base.distance/1000);
-}
-function chooseCandidates(stations,coords){
-  const w=stopWindow();
-  return stations.map(s=>({...s,progress:progressKm(s,coords,trip.base.distance/1000)}))
-    .filter(s=>s.progress>=Math.max(0,w.min-20)&&s.progress<=w.max+20)
-    .sort((a,b)=>w.mode==="around"?Math.abs(a.progress-w.target)-Math.abs(b.progress-w.target):a.progress-b.progress);
 }
 // BEGIN STATION PAGINATION MODEL
 function stationPageSize(limit){return Number.isInteger(limit)&&limit>0?Math.min(limit,20):20}
@@ -7492,7 +7527,13 @@ async function searchStations(more=false){
   if(!session){
    const fuel=$('fuel').value,liters=valueNum('liters',1,2000),cons=valueNum('cons',1,100),window=stopWindow();$('fuelStatus').textContent='Recherche des stations…';
    const found=await collectStations(trip.coords,fuel,settings,stationSamplingPlan(settings),current);if(!current())throw new Error('Recherche interrompue.');
-   session={found,queue:chooseCandidates(found.stations,trip.coords),cursor:0,rejected:0,outside:0,results:[],counts:{overLimit:0,unavailable:0,incomparable:0,matrix:0},liters,cons,fuel,window,trip,base:trip.base,signature:job.signature,at:new Date().toISOString()};stationSearch=session;
+   const queue=await chooseCandidates(found.stations,trip.coords,window,async(done,total)=>{
+    $('fuelStatus').textContent='Repérage sur le trajet… '+done+' / '+total;
+    await new Promise(resolve=>setTimeout(resolve,0));
+    if(!current())throw new Error('Recherche interrompue.');
+   });
+   if(!current())throw new Error('Recherche interrompue.');
+   session={found,queue,cursor:0,rejected:0,outside:0,results:[],counts:{overLimit:0,unavailable:0,incomparable:0,matrix:0},liters,cons,fuel,window,trip,base:trip.base,signature:job.signature,at:new Date().toISOString()};stationSearch=session;
    $('stationCount').textContent=String(found.stations.length);$('stationSummary').hidden=false;updateStationCoverage();
    if(!session.queue.length)throw new Error(`Aucune station ${fuel} reçue dans la zone demandée.`);
   }
