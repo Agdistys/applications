@@ -1484,7 +1484,7 @@
   <details id="guidanceFuelFilters" class="guidance-fuel-settings"><summary><span>⚙️ Détour, autonomie et services</span><small id="guidanceFuelFiltersSummary"></small></summary><div class="guidance-fuel-fields">
    <label>Détour maximal (km), facultatif<input id="guidanceFuelMaxKm" type="number" min="0" max="1000" step="0.1"></label>
    <label>Détour maximal (min), facultatif<input id="guidanceFuelMaxMin" type="number" min="0" max="1440" step="0.1"></label>
-   <label>Autonomie restante estimée maintenant (km), facultative<input id="guidanceFuelRange" type="number" min="0" max="5000" step="0.1"></label>
+   <label>Autonomie actuelle (km) · <span id="guidanceFuelRangeLabel">facultative</span><input id="guidanceFuelRange" type="number" min="0" max="5000" step="0.1"></label>
    <label>Réserve conservée (km)<input id="guidanceFuelReserve" type="number" min="0" max="500" step="1" value="30" required></label>
    <label>Horaires habituels à l’arrivée estimée<select id="guidanceFuelOpening"><option value="all">Toutes les informations</option><option value="compatible">Déclarations compatibles uniquement</option><option value="unknown">Inconnus, à vérifier</option><option value="outside">Hors guichet sans automate déclaré</option></select></label>
   </div><label class="check-label"><input id="guidanceFuelOnlyRange" type="checkbox"> Limiter à la portée estimée, réserve déduite</label>
@@ -1504,6 +1504,7 @@
    <p id="fuelGridHint" class="note"></p>
    <button id="fuelGridReset" class="ghost" type="button">Rétablir les valeurs de la zone</button>
   </details>
+  <button id="guidanceFuelRestore" type="button" class="ghost" hidden>↶ Reprendre les critères de cet arrêt</button>
   <button id="guidanceFuelSearch" class="primary" type="submit">Chercher depuis ma position actuelle</button>
  </form>
  <p id="guidanceFuelStatus" role="status"></p><button id="guidanceFuelCancel" class="ghost" type="button" hidden>Interrompre la recherche</button>

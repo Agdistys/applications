@@ -1020,3 +1020,4 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #guidanceRangeAlert:has(#guidanceReachOpen:not([hidden])){display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 #guidanceRangeNoticeText{flex:1 1 11rem}
 #guidanceReachOpen{flex:1 1 11rem;margin:0;min-height:44px;min-width:0;padding:7px;line-height:1.35;white-space:normal;overflow-wrap:anywhere;color:var(--gold);border-color:currentColor}
+#guidanceFuelRestore{width:100%;margin:0 0 10px;min-height:44px;line-height:1.35;white-space:normal;overflow-wrap:anywhere;border-color:var(--gold);color:var(--gold)}
