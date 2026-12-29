@@ -602,16 +602,21 @@ button.primary,button.primary:disabled,button.primary span,button.primary strong
 /* Préparer la voix avant le premier tracé. */
 #guidanceDialog .guidance-map-wrap:not(:has(.guidance-map:not([hidden]))){display:none}
 .guidance-primary:has(#guidanceFuelOpen[hidden]){grid-template-columns:repeat(3,minmax(0,1fr))}
-#guidanceSettings .two-fields{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
-#guidanceSettings label[for=guidanceVoiceSample]{margin-top:12px}
+#voiceEditor .two-fields{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+#voiceEditor label[for=guidanceVoiceSample]{margin-top:12px}
 #guidanceAudioAlert:not([hidden]){display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin:6px 0;padding:4px 8px;color:var(--gold)}
 #guidanceAudioMessage{flex:1 1 11em;min-width:0}
 #guidanceAudioHelp{min-height:44px;max-width:100%;padding:6px 10px;font-size:.875rem;overflow-wrap:anywhere;white-space:normal}
 #guidanceVoiceTest{display:block;width:100%;margin-top:10px;font-weight:650}
 #guidanceVoiceTest::before{content:'▶ ';color:var(--amber,#ffd06a)}
+#voiceSetupDialog #guidanceVoiceTest:not(:disabled){background:var(--gold);color:#000}
+#voiceSetupDialog #guidanceVoiceTest::before{color:inherit}
+#voiceSetupDialog #guidanceVoiceTest[data-stop]::before{content:'■ '}
+#voiceSetupClose{min-width:44px;min-height:44px}
+#voiceSetupPanel .note{color:var(--text);margin-bottom:0}
 #guidanceVoiceTest:disabled::before{color:inherit}
 @media(max-width:600px){
- #guidanceSettings .two-fields{grid-template-columns:minmax(0,1fr)}
+ #voiceEditor .two-fields{grid-template-columns:minmax(0,1fr)}
  .guidance-disclosures:has(details[open]){grid-template-columns:minmax(0,1fr)}
 }
 

@@ -15,7 +15,7 @@ export function reply(url){
  const u=new URL(url),p=u.searchParams,ign=u.pathname.includes('itineraire'),nodes=ign?[p.get('start'),...(p.get('intermediates')?.split('|')||[]),p.get('end')].map(x=>x.split(',').map(Number)):u.pathname.split('/').at(-1).split(';').map(x=>x.split(',').map(Number)),r=road(nodes,ign?'ign':'osrm');
  return ign?{...r,resource:'bdtopo-osrm',resourceVersion:'test',profile:p.get('profile'),optimization:p.get('optimization'),crs:'EPSG:4326',distanceUnit:'meter',timeUnit:'second',portions:r.legs,constraints:p.has('constraints')?[{type:'banned',key:'waytype',operator:'=',value:'autoroute'}]:[]}:{code:'Ok',routes:[r],waypoints:nodes.map(location=>({location}))};
 }
-export async function fixture(page,{ign=false,leaflet=false,routeReply=reply,freeze=true}={}){
+export async function fixture(page,{ign=false,leaflet=false,routeReply=reply,freeze=true,prepare=true}={}){
  await mockDragonRoute(page,{freeze});
  await page.route('**/applications/ouquandqui/app.js',async r=>{const response=await r.fetch();const source=await response.text();await r.fulfill({response,body:source.replace('// END GUIDANCE CONTROLLER',`window.navTest={route:()=>JSON.stringify(trip.base),stopPan:()=>{guidance.map.stop()},camera:()=>{const m=guidance.map,c=m.getCenter();return [c.lng,c.lat,m.getZoom()]},multi:(route,points)=>{multiActive={plan:{route,routing:structuredClone(trip.routing),nodes:points.map((p,i)=>({point:[p[1],p[0]],kind:i===0?'start':i===points.length-1?'end':'station',name:'Point public '+i})),name:'Parcours public'}}},station:(via,p,address='Station publique')=>{selectedStop={station:{id:'public',address,lat:p[1],lon:p[0]},via,confirmedAt:Date.now()}}};\n// END GUIDANCE CONTROLLER`)})});
  const calls=[],errors=[],control={};page.on('pageerror',e=>errors.push(e.message));
@@ -26,9 +26,10 @@ export async function fixture(page,{ign=false,leaflet=false,routeReply=reply,fre
   window.gpsTest={watches:[],cleared:[],callbacks:[],spoken:[],cancelled:0,wakes:[],released:0};
   Object.defineProperty(navigator,'geolocation',{configurable:true,value:{watchPosition(ok,fail,options){const id=gpsTest.watches.length;gpsTest.watches.push({id,options});gpsTest.callbacks.push({ok,fail});return id},clearWatch(id){gpsTest.cleared.push(id)}}});
   Object.defineProperty(navigator,'wakeLock',{configurable:true,value:{async request(){const lock={release:async()=>{gpsTest.released++},addEventListener(){}};gpsTest.wakes.push(lock);return lock}}});
-  Object.defineProperty(window,'speechSynthesis',{configurable:true,value:{getVoices:()=>[{localService:true,lang:'fr-FR',name:'Locale'},{localService:false,lang:'fr-FR',name:'Distante'}],speak:u=>gpsTest.spoken.push({text:u.text,local:u.voice.localService}),cancel:()=>gpsTest.cancelled++,addEventListener(){}}});
+  Object.defineProperty(window,'speechSynthesis',{configurable:true,value:{getVoices:()=>[{localService:true,lang:'fr-FR',name:'Locale'},{localService:false,lang:'fr-FR',name:'Distante'}],speak:u=>gpsTest.spoken.push({text:u.text,local:u.voice.localService}),cancel:()=>gpsTest.cancelled++,addEventListener(type,fn){if(type==='voiceschanged')gpsTest.voicesChanged=fn}}});
   window.SpeechSynthesisUtterance=function(text){this.text=text};
  });await page.goto('/applications/ouquandqui/');
+ if(!prepare)return {calls,errors,control,before:await page.evaluate(()=>({storage:JSON.stringify({...localStorage})}))};
  if(ign)await page.locator('#avoidHighways').check();await page.locator('#goBtn').click();await expect(page.locator('#status')).toContainText('Trajet prêt');
  const before=await page.evaluate(()=>({storage:JSON.stringify({...localStorage}),route:navTest.route()}));
  return {calls,errors,control,before};

@@ -599,6 +599,7 @@
   <button id="guidanceScreenRetry" type="button" class="ghost" aria-describedby="guidanceScreenNote" hidden>Réessayer à l’arrêt</button>
   <button id="guidanceScreenBack" type="button" class="ghost" hidden>↩ Retour au guidage</button>
  </div>
+ <div id="voiceEditor">
  <div class="two-fields"><div><label for="guidanceVoiceSelect">Voix française sur cet appareil</label><select id="guidanceVoiceSelect"></select></div><div><label for="guidanceVoiceRate">Débit de la voix</label><select id="guidanceVoiceRate"><option value="0.9">Plus posé</option><option value="1" selected>Normal</option><option value="1.1">Plus rapide</option></select></div></div>
  <label for="guidanceVoiceSample">Phrase d’essai</label>
  <select id="guidanceVoiceSample">
@@ -611,7 +612,8 @@
   <option value="shortage">⛽ Autonomie insuffisante</option>
  </select>
  <button id="guidanceVoiceTest" type="button" class="ghost">Tester la voix à l’arrêt</button>
- <p id="guidanceVoiceNote" class="note" role="status"></p>
+ <p id="guidanceVoiceNote" class="note" role="status" aria-atomic="true"></p>
+ </div>
  </details>
 
  </div>
@@ -1219,9 +1221,18 @@
  <div id="comparisonLibraryList"></div><section id="comparisonLibraryDetail" hidden aria-labelledby="comparisonDetailTitle"><h3 id="comparisonDetailTitle" tabindex="-1">Lecture historique</h3><div class="dialog-actions"><button id="comparisonExportJson" type="button" class="ghost">Exporter cette comparaison · JSON</button><button id="comparisonExportText" type="button" class="ghost">Exporter le document lisible · TXT</button></div><section id="comparisonPassengerResume" hidden aria-label="Reprendre les accès des passagers"><p id="comparisonResumeNote" class="note"></p><button id="comparisonResumePassenger" type="button" class="ghost" aria-describedby="comparisonResumeNote">Reprendre les lieux et réglages</button></section><div id="comparisonLibraryContent"></div></section>
 </dialog>
 
+<dialog id="voiceSetupDialog" aria-labelledby="voiceSetupTitle">
+ <div class="dialog-heading">
+  <h2 id="voiceSetupTitle" tabindex="-1">🔊 Voix du guidage</h2>
+  <button id="voiceSetupClose" type="button" class="ghost" aria-label="Retour aux réglages">×</button>
+ </div>
+ <div id="voiceSetupPanel"></div>
+ <p class="note">Choix conservés dans cet onglet jusqu’au rechargement. Le son reste à activer au départ.</p>
+</dialog>
+
 <dialog id="sourcesDialog" aria-labelledby="sourcesTitle">
   <div class="dialog-heading"><h2 id="sourcesTitle" tabindex="-1">Réglages et données</h2><button id="sourcesClose" class="ghost" type="button" aria-label="Fermer les sources et données">×</button></div>
-  <div class="dialog-actions"><button id="settingsRoute" class="ghost" type="button">🚘 Options du trajet</button><button id="settingsVoice" class="ghost" type="button">🔊 Voix du guidage</button></div><p id="settingsVoiceHint" class="note">Calculer un trajet pour préparer la voix du guidage.</p>
+  <div class="dialog-actions"><button id="settingsRoute" class="ghost" type="button">🚘 Options du trajet</button><button id="settingsVoice" class="ghost" type="button">🔊 Voix du guidage</button></div>
       <details id="diagWrap"><summary>État des services</summary><div class="health"><span id="hJS" class="pill">JS</span><span id="hMap" class="pill">carte</span><span id="hGeo" class="pill">géocodage</span><span id="hRoute" class="pill">routage</span><span id="hFuel" class="pill">carburants</span></div><pre id="diag"></pre></details>
   <h3>Sources et données</h3>
   <p>Sans compte ne signifie pas sans échanges. Les services consultés reçoivent l’adresse IP et des informations de connexion, en plus des éléments décrits ci-dessous. Leur conservation dépend de leurs règles.</p>
