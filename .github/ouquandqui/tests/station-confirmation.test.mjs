@@ -58,7 +58,7 @@ test('remplacement • limiter la recherche à la portion avant la prochaine ét
  const src=fs.readFileSync('../../ouquandqui/app.js','utf8');
  vm.runInContext(src.slice(src.indexOf('function stationDistance('),src.indexOf('function widerStationWindow(')),c);
  vm.runInContext(src.split('// BEGIN GUIDANCE FUEL MODEL\n')[1].split('// END GUIDANCE FUEL MODEL')[0],c);
- const b={route:{distance:100000},model:{meters:80000,ends:[{at:24000},{at:80000}]}};
+ const b={route:{distance:100000},model:{meters:80000,ends:[{at:24000,roadMeters:30000},{at:80000,roadMeters:70000}]}};
  const w=(mode,replacing=true)=>c.guidanceFuelWindow({mode,target:50,tolerance:10,near:12},b,replacing);
  assert.equal(w('soon').max,30);assert.equal(w('near').max,12);
  assert.equal(w('around').valid,false);assert.equal(w('around',false).valid,true);

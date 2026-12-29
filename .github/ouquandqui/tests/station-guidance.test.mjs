@@ -151,7 +151,7 @@ for(const section of ['STATION SAMPLING MODEL','STATION WINDOW MODEL','GUIDANCE 
  vm.runInContext(recoverySource.split('// BEGIN '+section+'\n')[1].split('// END '+section)[0],recoveryModel);
 }
 function emptyComparison(overrides={}){
- const baseline={route:{distance:100000},model:{ends:[{at:30000},{at:100000}],meters:100000}};
+ const baseline={route:{distance:100000},model:{ends:[{at:30000,roadMeters:30000},{at:100000,roadMeters:70000}],meters:100000}};
  const f={baseline,found:{stations:[],issues:[],plan:{}},options:{fuel:'E10',mode:'near',near:10},queue:[],cursor:0,...overrides};
  f.window=recoveryModel.guidanceFuelWindow(f.options,baseline,f.replacing);
  return f;

@@ -10645,7 +10645,7 @@ function guidanceSampling(raw,hasToll,cap){
 function guidanceFuelFootprint({answered,plan,settings}){
  const {length,section,distances}=plan,{from,to}=section;
  if(!length)return {gaps:to>from||!answered.length?[[from,to]]:[],unknown:true};
- const mark=d=>from+d/length*(to-from),gaps=[];
+ const mark=d=>section.marks?guidanceFuelMeasure(section.marks,d):from+d/length*(to-from),gaps=[];
  let end=0;
  for(const i of answered){
   const at=distances[i],start=Math.max(0,at-settings.radius);
@@ -10681,16 +10681,105 @@ function guidanceFuelMargin(access,options){
   margin<0?'reserve':margin===0?'limit':'margin';
  return {state,inside:margin>=0,remaining,useful,margin};
 }
+// The road total for each manoeuvre can differ from its polyline. Anchor
+// the two scales at every turn and retained stop, never across the whole trip.
+// Each pair is [metres on the guidance geometry, route kilometres].
+function guidanceFuelScale(model,length){
+ const fail=()=>{throw Error('Distances routières incomplètes. Impossible de situer la zone de recherche.')};
+ if(!model?.steps?.length||!model.ends?.length||!Number.isFinite(length)||length<=0)fail();
+ const scale=[[0,0]];
+ let index=0,at=0,reported=0;
+ for(const [leg,stop] of model.ends.entries()){
+  const first=index;
+  let sum=0;
+  while(index<model.steps.length&&model.steps[index].leg===leg){
+   const s=model.steps[index++];
+   if(!Number.isFinite(s.end)||s.at!==at||s.end<at||!Number.isFinite(s.roadMeters)||
+      s.roadMeters<0||(s.end===at)!==(s.roadMeters===0))fail();
+   sum+=s.roadMeters;at=s.end;
+  }
+  if(index===first||at!==stop.at||!Number.isFinite(stop.roadMeters)||stop.roadMeters<0||
+     (sum===0)!==(stop.roadMeters===0)||Math.abs(sum-stop.roadMeters)>Math.max(2,(index-first)*.15))fail();
+  // Keep the reported intermediate limits. Only absorb provider rounding.
+  const final=leg===model.ends.length-1;
+  const span=final?length*1000-reported:stop.roadMeters;
+  if(final&&Math.abs(span-stop.roadMeters)>Math.max(2,model.steps.length*.15))fail();
+  if(!sum){if(Math.abs(span)>1e-6)fail();continue}
+  if(span<=0)fail();
+  let passed=0;
+  for(let i=first;i<index;i++){
+   const s=model.steps[i];
+   if(!s.roadMeters)continue;
+   passed+=s.roadMeters;
+   scale.push([s.end,(reported+span*(passed/sum))/1000]);
+  }
+  reported+=span;
+ }
+ if(index!==model.steps.length||at!==model.meters||scale.length<2)fail();
+ scale.at(-1)[1]=length;
+ return scale;
+}
+function guidanceFuelMeasure(scale,value,axis=0){
+ let lo=0,hi=scale.length-1;
+ if(!Number.isFinite(value)||value<0||value>scale[hi][axis])return NaN;
+ while(hi-lo>1){
+  const mid=(lo+hi)>>1;
+  if(scale[mid][axis]<value)lo=mid;else hi=mid;
+ }
+ const a=scale[lo],b=scale[hi],other=1-axis;
+ if(value===b[axis])return b[other];
+ return a[other]+(value-a[axis])/(b[axis]-a[axis])*(b[other]-a[other]);
+}
+// Cut the sampling trace at the very same road marks used for ranking.
+// Sampling radii still refer to physical distances along the geometry.
+function guidanceFuelSection(model,window,scale){
+ const {min:from,max:to}=window;
+ const low=guidanceFuelMeasure(scale,from,1),high=guidanceFuelMeasure(scale,to,1);
+ if(!Number.isFinite(low)||!Number.isFinite(high)||low>=high)throw Error('Portion de recherche sans longueur vérifiable.');
+ const coords=[],marks=[[0,from]];
+ let distance=0,cursor=low;
+ function add(p){
+  const last=coords.at(-1);
+  if(last){
+   const delta=hav(last,p);
+   if(!delta)return;
+   distance+=delta;
+  }
+  coords.push(p);
+ }
+ for(const s of model.segments){
+  const end=s.at+s.length;
+  if(end<=low)continue;
+  if(s.at>=high)break;
+  if(Math.max(s.at,low)!==cursor)throw Error('Portion de recherche discontinue.');
+  cursor=end;
+  const point=at=>{
+   const t=(at-s.at)/s.length;
+   return [s.a[1]+t*(s.b[1]-s.a[1]),s.a[0]+t*(s.b[0]-s.a[0])];
+  };
+  add(s.at<low?point(low):[s.a[1],s.a[0]]);
+  add(end>high?point(high):[s.b[1],s.b[0]]);
+  if(end>=high||end===model.steps[s.step].end){
+   const km=end>=high?to:guidanceFuelMeasure(scale,end);
+   if(distance>marks.at(-1)[0])marks.push([distance,km]);
+   if(end>=high)break;
+  }
+ }
+ if(cursor<high||marks.length<2||Math.abs(marks.at(-1)[1]-to)>1e-8)throw Error('Portion de recherche incomplète.');
+ return {scope:'window',coords,from,to,marks};
+}
 function guidanceFuelWindow(options,baseline,replacing){
  const w=stationWindow(options,baseline.route.distance/1000);
- if(!replacing||!w.valid||baseline.model.ends.length<2)return w;
- // The replacement occupies the same slot. Do not collect points beyond
- // the next retained stop or silently broaden a distance request.
- const limit=w.length*baseline.model.ends[0].at/baseline.model.meters;
- if(!Number.isFinite(limit)||limit<=0||w.min>limit)
-  return {...w,valid:false,error:'Zone hors de la portion avant la prochaine étape.'};
- return {...w,max:Math.min(w.max,limit)};
+ if(!replacing||(!w.valid&&!w.beyond)||baseline.model.ends.length<2)return w;
+ const meters=baseline.model.ends[0].roadMeters;
+ if(!Number.isFinite(meters)||meters<=0||meters>baseline.route.distance)
+  return {...w,valid:false,field:null,error:'Distance avant la prochaine étape non vérifiable.'};
+ const limit=meters/1000;
+ if(w.mode==='around'&&w.target>limit)
+  return {...w,valid:false,field:'target',limit,error:'La cible dépasse la prochaine étape.'};
+ return {...w,max:Math.min(w.max,limit),limit};
 }
+
 // STA-08. Two distant visits to the same place can belong to one leg.
 // Contiguous segments on one approach count only once, regardless of density.
 function guidanceFuelLocation(p,model){
@@ -10719,14 +10808,14 @@ function guidanceFuelLocation(p,model){
   (p[1]-first.a[1])*(first.b[1]-first.a[1]))<0;
  return behind?{reason:'behind'}:{best};
 }
-function guidanceFuelSelection(model,nodes,window,replacing=null){
+function guidanceFuelSelection(model,nodes,window,replacing=null,scale=guidanceFuelScale(model,window.length)){
  const reserved=nodes.filter(n=>n.kind==='station'),seen=new Set(),rows=[],reasons={behind:0,ambiguous:0};let excluded=0;
  function add(s){
   if(!s.id||s.id==='undefined'||seen.has(s.id)||reserved.some(node=>sameFuelStop(s,node))||sameFuelStop(s,replacing)||![s.lat,s.lon,s.price].every(Number.isFinite)||Math.abs(s.lat)>90||Math.abs(s.lon)>180||s.price<=.2||s.price>=4){excluded++;return}seen.add(s.id);
   const {best,reason}=guidanceFuelLocation([s.lon,s.lat],model);
   if(reason){reasons[reason]++;excluded++;return}
-  const progress=best.at/model.meters*window.length;
-  if(replacing&&best.leg!==0||!Number.isFinite(progress)||progress<window.min||progress>window.max){excluded++;return}
+  const progress=guidanceFuelMeasure(scale,best.at);
+  if(replacing&&best.leg!==0||!Number.isFinite(progress)||progress<window.min-1e-9||progress>window.max+1e-9){excluded++;return}
   rows.push({...s,progress,insertion:best.leg+1});
  }
  function finish(){
@@ -10892,6 +10981,7 @@ function guidanceFuelSketch(base,via,insertion,near){
 }
 function guidanceFuelRevision(station,score,before,after){
  const changes=[];
+ if(Math.abs(score.progress-station.progress)>.1)changes.push('Repère sur le trajet révisé.');
  if((station.approach||'')!==(score.approach||''))changes.push('Sens d’accès révisé.');
  if(Math.abs(score.accessSeconds-station.accessSeconds)>60)
   changes.push('Accès à la station de '+Math.ceil(station.accessSeconds/60)+' à '+Math.ceil(score.accessSeconds/60)+' min.');
@@ -10964,7 +11054,7 @@ function guidanceFuelRecoveryPlan(f,filtered,renew){
  // A local text filter, expired position or an interrupted request is not
  // evidence that there is no station in this area.
  if(f.busy||filtered.expired||filtered.rows.length||renew)return null;
- if(f.zoneError)return {reason:'zone',actions:['target']};
+ if(f.zoneError)return {reason:'zone',actions:[f.zoneError==='mode'?'zone':'target']};
  if(f.problem)return null;
  const found=f.found;
  if(!found)return null;
@@ -13416,9 +13506,10 @@ function guidanceFuelDescribe(s,f,view=fuelMarginView(s,f)){
  return fuelMemoryTag(f,s)+'<div class="guidance-station-title"><strong><span aria-hidden="true">⛽ </span>Station '+s.number+'</strong><p>'+escapeHtml(s.address)+'</p></div>'+
  (s.approach?'<p class="fuel-approach">↶ '+guidanceApproachLabel(s.approach)+'</p>':'')+
  '<div class="guidance-station-prices"><div><strong>'+fmt(s.price,3)+' <small>€/L</small></strong><span>'+escapeHtml(f.options.fuel)+'</span></div><div><strong>'+money(s.real)+'</strong><span>Achat + détour</span></div></div><p class="guidance-station-price-note">'+escapeHtml(stationPriceText(s))+' · hors péages et autres frais</p>'+
+ (f.options.mode!=='soon'&&Number.isFinite(s.progress)?'<p class="guidance-station-price-note">Repère sur le trajet ≈ '+fuelAccessText(s.progress)+'</p>':'')+
  '<dl class="guidance-station-metrics"><div><dt><span aria-hidden="true">📍 </span>Jusqu’à la station</dt><dd>'+fuelAccessText(s.distanceFromStart)+' · environ '+Math.ceil(s.accessSeconds/60)+' min</dd></div><div><dt><span aria-hidden="true">↗ </span>Détour ajouté</dt><dd>+'+fmt(s.extraKm,1)+' km · +'+fmt(s.extraMin,1)+' min</dd></div></dl>'+
  '<ul class="guidance-station-alerts"><li data-margin="'+view.state+'">'+escapeHtml(view.text)+'</li><li>'+escapeHtml(openingShort)+'</li></ul>'+
- '<details class="guidance-station-info" data-guidance-info="'+escapeHtml(s.id)+'"><summary><span aria-hidden="true">ⓘ </span>Horaires, services et prix</summary><p class="fuel-range-detail">'+escapeHtml(view.detail)+'</p><p>Depuis la position relevée le '+new Date(f.origin.at).toLocaleString('fr-FR')+'. Insertion avant '+escapeHtml(next?.name||'l’étape suivante')+'. Temps de conduite estimé, hors pauses et trafic.</p><p>'+money(s.real)+' : achat '+money(s.purchase)+' + carburant du détour '+money(s.detourFuelCost)+'. Péages, stationnement et autres frais non compris.</p><p>'+escapeHtml(eta+openingNote)+'</p>'+
+ '<details class="guidance-station-info" data-guidance-info="'+escapeHtml(s.id)+'"><summary><span aria-hidden="true">ⓘ </span>Horaires, services et prix</summary><p class="fuel-range-detail">'+escapeHtml(view.detail)+'</p>'+(f.options.mode!=='soon'?'<p>Le repère situe la station le long du trajet initial. La distance jusqu’à la pompe inclut la route d’accès. Elle sert au calcul de la portée.</p>':'')+'<p>Depuis la position relevée le '+new Date(f.origin.at).toLocaleString('fr-FR')+'. Insertion avant '+escapeHtml(next?.name||'l’étape suivante')+'. Temps de conduite estimé, hors pauses et trafic.</p><p>'+money(s.real)+' : achat '+money(s.purchase)+' + carburant du détour '+money(s.detourFuelCost)+'. Péages, stationnement et autres frais non compris.</p><p>'+escapeHtml(eta+openingNote)+'</p>'+
  stationCounterInfo(s)+'<p><strong>Services déclarés</strong></p><p>'+escapeHtml(s.services?.length?s.services.join(' · '):'Services non renseignés')+'</p>'+
  stationFuelList(s,view.state==='stale')+'</details>';
 }
@@ -13796,12 +13887,23 @@ async function guidanceFuelSearch(more=false){
    }else if(g.owner.toll)selectedTollFix(g,origin);
    const nodes=[{kind:'start',name:'Position relevée',point:[origin.point[1],origin.point[0]]},...structuredClone(f.remaining)];if(nodes.length>=12)throw Error('Le parcours comporte déjà le maximum d’étapes. Atteindre une étape avant d’ajouter une station.');
    $('guidanceFuelStatus').textContent='Calcul de la suite du trajet avec les mêmes options…';const baseline=await guidanceFetch(g,nodes,null,controller.signal,origin,f.progress);if(!current())return;
-   const window=guidanceFuelWindow(options,baseline,f.replacing);if(!window.valid){f.zoneError=options.mode==='around';throw Error(window.error+' Longueur restante : '+fmt(window.length,1)+' km.')}
-   f.origin=origin;f.nodes=nodes;f.baseline=baseline;f.basePath=guidanceFuelPath(baseline);f.window=window;const section=stationCollectionSection(baseline.model.points.map(p=>[p[1],p[0]]),window,'window'),plan={...stationSampling(section.coords,settings.spacing,settings.maxPoints),section};
-   $('guidanceFuelOrigin').textContent='Position relevée le '+new Date(origin.at).toLocaleString('fr-FR')+' · précision ±'+Math.ceil(origin.accuracy)+' m. Recherche de '+fmt(window.min,1)+' à '+fmt(window.max,1)+' km sur la suite du trajet ; '+f.remaining.length+' étape(s) conservée(s).';
+   const window=guidanceFuelWindow(options,baseline,f.replacing);
+   if(!window.valid){
+    const limit=window.limit??window.length;
+    f.zoneError=window.field==='target'&&(limit<.1?'mode':'target');
+    if(f.zoneError){
+     const bound=window.limit?'La prochaine étape est à '+fuelAccessText(limit)+'.':window.error+' Longueur restante : '+fuelAccessText(limit)+'.';
+     const hint=limit<.1?' Choisir « Au plus tôt ».':' Choisir au plus '+fmt(Math.floor(limit*10)/10,1)+' km.';
+     throw Error(bound+hint);
+    }
+    throw Error(window.error);
+   }
+   const scale=guidanceFuelScale(baseline.model,window.length);
+   f.origin=origin;f.nodes=nodes;f.baseline=baseline;f.basePath=guidanceFuelPath(baseline);f.window=window;const section=guidanceFuelSection(baseline.model,window,scale),plan={...stationSampling(section.coords,settings.spacing,settings.maxPoints),section};
+   $('guidanceFuelOrigin').textContent='Position relevée le '+new Date(origin.at).toLocaleString('fr-FR')+' · précision ±'+Math.ceil(origin.accuracy)+' m. Recherche de '+fmt(window.min,1)+' à '+fmt(window.max,1)+' km '+(window.limit?'avant la prochaine étape':'sur la suite du trajet')+'.';
    $('guidanceFuelStatus').textContent='Consultation des stations sur la portion choisie…';const found=await collectStations(section.coords,options.fuel,settings,plan,current,controller.signal);
    if(!current())return;
-   const selection=guidanceFuelSelection(baseline.model,nodes,window,f.replacing);
+   const selection=guidanceFuelSelection(baseline.model,nodes,window,f.replacing,scale);
    for(let i=0;i<found.stations.length;i++){
     if(i&&i%64===0){
      $('guidanceFuelStatus').textContent='Repérage des stations sur le trajet… '+i+' / '+found.stations.length;
