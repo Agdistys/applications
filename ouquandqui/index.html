@@ -1519,6 +1519,16 @@
   <button id="guidanceFuelSearch" class="primary" type="submit">Chercher depuis ma position actuelle</button>
  </form>
  <p id="guidanceFuelStatus" role="status"></p><button id="guidanceFuelCancel" class="ghost" type="button" hidden>Interrompre la recherche</button>
+ <section id="fuelResume" hidden aria-labelledby="fuelResumeTitle">
+  <h3 id="fuelResumeTitle"></h3>
+  <p id="fuelResumePlace"></p>
+  <p class="note" id="fuelResumeCount"></p>
+  <p class="note" id="fuelResumeWait" hidden></p>
+  <div class="fuel-resume-actions">
+   <button id="fuelResumeRetry" type="button" class="primary">Réessayer cette station</button>
+   <button id="fuelResumePass" type="button" class="ghost">Passer à la suivante</button>
+  </div>
+ </section>
  <section id="fuelEmpty" aria-label="Poursuivre la recherche de station" hidden>
   <p id="fuelEmptyNote"></p>
   <div id="fuelEmptyNext"></div>
