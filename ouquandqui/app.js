@@ -9888,8 +9888,34 @@ function guidanceRangeDeclare(input,state,revision,now){
  if(!Number.isFinite(now)||state.status!=='active'||!state.last||state.last.at>now||now-state.last.at>15000||!Number.isFinite(state.progress))throw Error('Position fiable sur la portion courante nécessaire. Reprendre ou recalculer le guidage avant cette déclaration.');
  return {...input,remaining:input.km,consumedKm:0,consumedLiters:0,declaredAt:now,updatedAt:state.last.at,status:'current',reason:'',anchor:{progress:state.progress,at:state.last.at,revision,leg:state.leg}};
 }
-function guidanceRangeStale(r,reason){return r&&r.status!=='stale'?{...r,status:'stale',reason,anchor:null}:r}
+// Off the routed road, keep only the driver's note for this visit. There
+// is no known mileage back to the route and no usable range for filtering.
+function guidanceAtPump(state){
+ return state?.status==='stop'&&state.stationVisit?.phase==='stopped'&&
+  state.stationVisit.leg===state.leg;
+}
+function guidancePumpNote(input,state,revision,now){
+ if(!guidanceAtPump(state))throw Error('Arrêt à la station non confirmé.');
+ const {mode,amount,cons,reserve}=input;
+ return {status:'pending',mode,amount,cons,reserve,declaredAt:now,revision,leg:state.leg+1};
+}
+function guidancePumpReady(r,state,revision){
+ return r?.status==='pending'&&r.revision===revision&&r.leg===state?.leg&&
+  ['active','paused'].includes(state.status)&&!state.entry&&!state.stationVisit&&
+  !!state.last&&state.confirmedAt===state.last.at&&state.last.at>r.declaredAt&&
+  state.last.accuracy<=20&&!!state.snapped&&guidanceMeters(state.last.point,state.snapped)<=15;
+}
+function guidancePumpCheck(r,state,revision,now){
+ if(!guidancePumpReady(r,state,revision)||state.last.at>now||now-state.last.at>2000)
+  throw Error('Une position récente et précise sur le trajet est nécessaire.');
+ if(state.last.speed!==null&&state.last.speed>2)throw Error('Véhicule en mouvement. Confirmer à l’arrêt.');
+}
+function guidanceRangeStale(r,reason){return r?.status==='current'?{...r,status:'stale',reason,anchor:null}:r}
 function guidanceRangeAdvance(r,state,revision,now){
+ if(r?.status==='pending'){
+  if(state.ignored)return r;
+  return revision!==r.revision||state.leg!==r.leg||['stop','arrived'].includes(state.status)?null:r;
+ }
  if(!r||r.status!=='current'||state.ignored)return r;
  if(now<r.declaredAt)return guidanceRangeStale(r,'Horloge incohérente.');
  if(!['active','stop','arrived'].includes(state.status)||!state.last)return guidanceRangeStale(r,'Progression GPS non fiable.');
@@ -11223,7 +11249,7 @@ async function guidanceRecalculate(){
   if(g.state.leg!==leg)throw Error('Étape modifiée.');
   const state=guidanceRecalculationState(data.model,job,g.lastRaw,Date.now());
   selectedTollAdoptGuidance(g,data,state.last);
-  guidanceRangeInvalidate(g,'Tracé recalculé ; distance hors suivi inconnue.');g.rangeRevision=(g.rangeRevision||0)+1;
+  guidanceRangeRouteChanged(g,'Tracé recalculé ; distance hors suivi inconnue.');
   // A selected paid section needs a new observation bound to its new revision.
   if(g.owner.toll)Object.assign(state,{status:'waiting',next:null,message:'Confirmation GPS de la portion en cours…'});
   Object.assign(g,data,{nodes,state,spoken:null});guidanceStepsRender(g);
@@ -11530,8 +11556,7 @@ function adoptRemainingGuidance(g,data,nodes,progress,fix,reason,stationRules=g.
  Object.assign(g,data,{nodes:nodes,state:null,spoken:null,recalculateFailed:false,lastRaw:null,follow:true,
   tollRevision:trial.tollRevision,tollProgress:trial.tollProgress,stationHold:null,stationEstimate:null,acceptedWindow:null,
   stationRules,hasAddedStation:nodes.some(n=>stationRules.get(guidanceStationKey(n))?.source==='added')});
- guidanceRangeInvalidate(g,reason);
- g.rangeRevision=(g.rangeRevision||0)+1;
+ guidanceRangeRouteChanged(g,reason);
  guidanceWatch(g,true);
  if(g.watch===null&&g.paused){
   // A synchronous refusal must not replace the only usable itinerary.
@@ -12889,44 +12914,152 @@ function bindGuidanceFuel(){
 
 // BEGIN GUIDANCE RANGE CONTROLLER
 function guidanceRangeInvalidate(g,reason){if(g)g.range=guidanceRangeStale(g.range,reason)}
+function guidanceRangeRouteChanged(g,reason){
+ if(g.range?.status==='pending')g.range=null;
+ else guidanceRangeInvalidate(g,reason);
+ g.rangeRevision=(g.rangeRevision||0)+1;
+}
+function guidancePumpLabel(r){
+ return fmt(r.amount,Number.isInteger(r.amount)?0:1)+(r.mode==='liters'?' L':' km');
+}
 function guidanceRangeRender(g){
- const r=g.range,alert=$('guidanceRangeAlert');
- const stale=r&&r.status!=='current',reserve=r&&r.status==='current'&&r.remaining<=r.reserve;
- alert.hidden=!g.model||!r||g.state?.status==='arrived'||(!stale&&!reserve);
- alert.textContent=stale?'Autonomie à réactualiser.':reserve?'Réserve atteinte selon l’estimation.':'';
+ const r=g.range,alert=$('guidanceRangeAlert'),shortcut=$('guidancePumpOpen');
+ const pump=guidanceAtPump(g.state),pending=r?.status==='pending';
+ const ready=guidancePumpReady(r,g.state,g.rangeRevision||0);
+ const disabled=g.loading||g.invalid||!!g.rangeJob||!!g.fuel;
+ shortcut.hidden=!g.model||(!pump&&!ready);
+ shortcut.disabled=disabled||(ready&&!g.paused&&g.state.last.speed>2);
+ const label=pending?'⛽ '+guidancePumpLabel(r)+' · '+(pump?'Modifier':'Vérifier à l’arrêt'):'⛽ Noter mon autonomie';
+ if(shortcut.textContent!==label)shortcut.textContent=label;
+ const stale=r?.status==='stale',reserve=r?.status==='current'&&r.remaining<=r.reserve;
+ const waiting=pending&&shortcut.hidden;
+ alert.hidden=!g.model||!r||g.state?.status==='arrived'||(!stale&&!reserve&&!waiting);
+ const notice=waiting?'Autonomie notée · position sur le trajet en attente.':stale?'Autonomie à réactualiser.':reserve?'Réserve atteinte selon l’estimation.':'';
+ if(alert.textContent!==notice)alert.textContent=notice;
  $('guidanceRangeOpen').textContent=r&&r.status==='current'?'⛽ '+fmt(Math.max(0,r.remaining-r.reserve),0)+' km estimés':'⛽ Autonomie';
  $('guidanceRangeOpen').setAttribute('aria-label',r&&r.status==='current'?'Actualiser mon autonomie, portée estimée '+fmt(Math.max(0,r.remaining-r.reserve),0)+' kilomètres':'Actualiser mon autonomie');
- $('guidanceRangeSummary').hidden=!g.model;$('guidanceRangeOpen').hidden=!g.model||g.state?.status==='arrived';$('guidanceRangeOpen').disabled=g.loading||g.invalid||!!g.rangeJob||!!g.fuel;
+ $('guidanceRangeSummary').hidden=!g.model;
+ $('guidanceRangeOpen').hidden=!g.model||g.state?.status==='arrived'||!shortcut.hidden;
+ $('guidanceRangeOpen').disabled=disabled||waiting;
+ if(pending){
+  $('guidanceRangeStatus').textContent='Note de '+guidancePumpLabel(r)+' à la station · réserve '+fmt(r.reserve,0)+' km.';
+  $('guidanceRangeEvidence').textContent=new Date(r.declaredAt).toLocaleString('fr-FR')+' · Distance hors tracé inconnue. Aucune portée calculée avant confirmation à l’arrêt sur le trajet.';
+  return;
+ }
  if(!r){$('guidanceRangeStatus').textContent='Autonomie inconnue.';$('guidanceRangeEvidence').textContent='Estimation facultative, distincte des litres à acheter.';return}
  const current=r.status==='current',useful=Math.max(0,r.remaining-r.reserve);
  $('guidanceRangeStatus').textContent=(current?'Autonomie estimée : ':'Dernière estimation, à réactualiser : ')+fmt(r.remaining,1)+' km · réserve '+fmt(r.reserve,1)+' km'+(current?' · portée estimée '+fmt(useful,1)+' km.':'.');
  $('guidanceRangeEvidence').textContent='Déclaration du '+new Date(r.declaredAt).toLocaleString('fr-FR')+' · dernière progression '+new Date(r.updatedAt).toLocaleTimeString('fr-FR')+'. '+fmt(r.consumedKm,2)+' km de progression estimée, soit '+(r.consumedLiters>0&&r.consumedLiters<.01?'<0,01':fmt(r.consumedLiters,2))+' L à '+fmt(r.cons,1)+' L/100 km. '+(current?(useful===0?'Réserve atteinte selon cette estimation. ':''):r.reason+' Distance depuis l’interruption inconnue. ')+'Aucune lecture de jauge ni garantie de portée.';
 }
 function guidanceRangeRead(){return guidanceRangeInput({mode:$('guidanceRangeMode').value,amount:$('guidanceRangeAmount').value,cons:$('guidanceRangeCons').value,reserve:$('guidanceRangeReserve').value})}
+function guidanceRangeFields(mode){
+ const liters=mode==='liters';
+ $('guidanceRangeAmount').max=liters?'2000':'5000';
+ $('guidanceRangeAmountLabel').textContent=liters?'Litres restants estimés maintenant':'Autonomie restante estimée maintenant (km)';
+}
 function guidanceRangeOpen(){
- const g=guidance;if(!g?.model||g.skip||g.loading||g.rangeJob||g.fuel||g.state?.status==='arrived'||!guidanceCurrent(g))return;
- if(g.state?.status!=='stop')guidancePause('Guidage en pause pendant la déclaration d’autonomie.');else guidanceRangeInvalidate(g,'Arrêt à une étape.');
- $('guidanceRangeMode').value='km';$('guidanceRangeAmount').value='';$('guidanceRangeCons').value=String(g.range?.cons||Number($('cons').value)||6.2);$('guidanceRangeReserve').value=String(g.range?.reserve??30);$('guidanceRangeAmount').max='5000';$('guidanceRangeAmountLabel').textContent='Autonomie restante estimée maintenant (km)';
- $('guidanceRangeNote').textContent='Déclarer la quantité restante actuelle, après le plein le cas échéant. Les litres achetés et l’autonomie du départ ne sont pas repris.';$('guidanceRangeSave').textContent=g.state?.status==='stop'?'Confirmer puis reprendre après cette étape':'Confirmer puis reprendre le guidage';$('guidanceRangeSave').disabled=false;$('guidanceRangeDialog').showModal();$('guidanceRangeTitle').focus();guidanceRangeRender(g);
+ const g=guidance;
+ if(!g?.model||g.skip||g.loading||g.rangeJob||g.fuel||g.state?.status==='arrived'||document.hidden||!guidanceCurrent(g))return;
+ const stop=g.state?.status==='stop',pump=guidanceAtPump(g.state);
+ const memo=g.range?.status==='pending'?g.range:null;
+ if(memo&&!pump&&!guidancePumpReady(memo,g.state,g.rangeRevision||0))return;
+ if(!stop)guidancePause('Guidage en pause pendant la déclaration d’autonomie.');
+ else guidanceRangeInvalidate(g,'Arrêt à une étape.');
+ $('guidanceRangeMode').value=memo?.mode||'km';guidanceRangeFields($('guidanceRangeMode').value);
+ $('guidanceRangeAmount').value=memo?String(memo.amount):'';
+ $('guidanceRangeCons').value=String(g.range?.cons||Number($('cons').value)||6.2);
+ $('guidanceRangeReserve').value=String(g.range?.reserve??30);
+ $('guidanceRangeTitle').textContent=pump?'À la station':memo?'Vérifier mon autonomie':'Autonomie actuelle';
+ $('guidanceRangeNote').textContent=pump?'Indiquer ce qui reste dans le réservoir après le plein éventuel. La note reste dans ce guidage.':
+  memo?'Note de '+guidancePumpLabel(memo)+' à la station le '+new Date(memo.declaredAt).toLocaleString('fr-FR')+'. Distance hors tracé inconnue. Corriger la valeur si nécessaire.':
+  'Déclarer la quantité restante actuelle, après le plein le cas échéant. Les litres achetés et l’autonomie du départ ne sont pas repris.';
+ $('guidanceRangeHelp').textContent=pump?'Le GPS reste en pause. Après « Repartir », confirmer à l’arrêt sur le trajet pour estimer la portée.':
+  memo?'Une position GPS actuelle est nécessaire à l’arrêt. L’estimation commencera ici.':
+  'La confirmation demande une position GPS actuelle, puis reprend le suivi. Cette estimation reste dans la session. Aucun plein, budget ni déplacement enregistré. Une interruption exige une nouvelle déclaration. Aucune lecture de jauge.';
+ $('guidanceRangeSave').textContent=pump?'Noter sans repartir':memo?'Confirmer la valeur actuelle et reprendre':
+  stop?'Confirmer puis reprendre après cette étape':'Confirmer puis reprendre le guidage';
+ $('guidanceRangeClear').textContent=memo?'Effacer la note':'Effacer cette estimation';
+ $('guidanceRangeClear').hidden=!g.range;
+ $('guidanceRangeSave').disabled=false;
+ $('guidanceRangeDialog').showModal();$('guidanceRangeTitle').focus();guidanceRangeRender(g);
 }
-function guidanceRangeClose(restore=true){const g=guidance;if(g){g.rangeJob?.abort();g.rangeJob=null}if($('guidanceRangeDialog').open)$('guidanceRangeDialog').close();if(g){$('guidanceRangeSave').disabled=false;guidanceRangeRender(g);if(restore)$('guidanceRangeOpen').focus()}}
+function guidanceRangeClose(restore=true){
+ const g=guidance;
+ if(g){g.rangeJob?.abort();g.rangeJob=null}
+ if($('guidanceRangeDialog').open)$('guidanceRangeDialog').close();
+ if(!g)return;
+ $('guidanceRangeSave').disabled=false;guidanceRangeRender(g);
+ if(restore){
+  const button=$('guidancePumpOpen');
+  if(!button.hidden)button.focus();
+  else if(!$('guidanceMore').hidden&&!$('guidanceRangeOpen').disabled)$('guidanceRangeOpen').focus();
+  else $('guidanceMoreButton').focus();
+ }
+}
 async function guidanceRangeSave(){
- const g=guidance;if(!g||g.rangeJob||!g.paused||!guidanceCurrent(g)||!$('guidanceRangeDialog').open)return;let input;try{input=guidanceRangeRead()}catch(e){$('guidanceRangeNote').textContent=e.message;return}
- const controller=new AbortController();g.rangeJob=controller;const current=()=>guidanceCurrent(g)&&g.rangeJob===controller&&!controller.signal.aborted&&$('guidanceRangeDialog').open;const key=JSON.stringify(input);$('guidanceRangeSave').disabled=true;$('guidanceRangeNote').textContent='Vérification ponctuelle de la position avant reprise…';guidanceRangeRender(g);
- try{const fix=await guidanceFuelPosition(controller.signal);if(!current())return;if(JSON.stringify(guidanceRangeRead())!==key)throw Error('Déclaration modifiée. Confirmer de nouveau.');
-  const previous=g.state,leg=(previous?.leg||0)+(previous?.status==='stop'?1:0),progress=previous?.status==='stop'?g.model.ends[previous.leg].at:previous?.progress||0,raw={coords:{longitude:fix.point[0],latitude:fix.point[1],accuracy:fix.accuracy},timestamp:fix.at};
-  const resume=previous?.status==='stop'?guidanceNextLeg(g.model,previous):{leg,progress:0,last:null,nearSince:null};const s=guidanceTrack(g.model,resume,raw,Date.now(),previous?.status==='stop');if(s.ignored)throw Error('Nouveau relevé GPS nécessaire après cet arrêt.');if(s.status!=='active'||!s.last)throw Error('Position fiable sur la portion courante nécessaire. '+s.message);if(guidanceDistantResume(previous,s.progress))throw Error('Position éloignée. Reprendre le guidage pour la confirmer avant la déclaration.');if(s.progress<progress-50)throw Error('Position en amont de la progression connue. Recalculer le guidage avant cette déclaration.');const range=guidanceRangeDeclare(input,s,g.rangeRevision||0,Date.now());if(!current())return;
-  g.range=range;g.state={...s,entry:resume.entry||null};g.lastRaw=raw;g.rangeJob=null;guidanceRangeClose(false);guidanceWatch(g);$('guidanceInstruction').setAttribute('tabindex','-1');$('guidanceInstruction').focus();
- }catch(e){if(current())$('guidanceRangeNote').textContent=e.message+' Aucune nouvelle estimation enregistrée ; guidage en pause.';}
- finally{if(guidance===g&&g.rangeJob===controller){g.rangeJob=null;$('guidanceRangeSave').disabled=false;guidanceRangeRender(g)}}
+ const g=guidance;
+ if(!g||g.rangeJob||!g.paused||document.hidden||!guidanceCurrent(g)||!$('guidanceRangeDialog').open)return;
+ let input;
+ try{input=guidanceRangeRead()}catch(e){$('guidanceRangeNote').textContent=e.message;return}
+ const requestedAt=Date.now(),revision=g.rangeRevision||0,memo=g.range?.status==='pending'?g.range:null;
+ if(guidanceAtPump(g.state)){
+  g.range=guidancePumpNote(input,g.state,revision,requestedAt);
+  guidanceRangeClose();return;
+ }
+ if(memo&&!guidancePumpReady(memo,g.state,revision))return;
+ const controller=new AbortController(),key=JSON.stringify(input);
+ g.rangeJob=controller;
+ const current=()=>!document.hidden&&guidanceCurrent(g)&&g.rangeJob===controller&&
+  !controller.signal.aborted&&$('guidanceRangeDialog').open;
+ $('guidanceRangeSave').disabled=true;
+ $('guidanceRangeNote').textContent='Vérification ponctuelle de la position avant reprise…';
+ guidanceRangeRender(g);
+ try{
+  const fix=await guidanceFuelPosition(controller.signal);
+  if(!current())return;
+  if(memo&&(g.range!==memo||revision!==(g.rangeRevision||0)||fix.at<requestedAt))
+   throw Error('Nouveau relevé GPS nécessaire après confirmation.');
+  if(JSON.stringify(guidanceRangeRead())!==key)throw Error('Déclaration modifiée. Confirmer de nouveau.');
+  const previous=g.state,stop=previous?.status==='stop';
+  const progress=stop?g.model.ends[previous.leg].at:previous?.progress||0;
+  const raw={coords:{longitude:fix.point[0],latitude:fix.point[1],accuracy:fix.accuracy,speed:fix.speed},timestamp:fix.at};
+  const resume=stop?guidanceNextLeg(g.model,previous):{leg:previous?.leg||0,progress:0,last:null,nearSince:null};
+  const s=guidanceTrack(g.model,resume,raw,Date.now(),stop);
+  if(s.ignored)throw Error('Nouveau relevé GPS nécessaire après cet arrêt.');
+  if(s.status!=='active'||!s.last)throw Error('Position fiable sur la portion courante nécessaire. '+s.message);
+  if(guidanceDistantResume(previous,s.progress))throw Error('Position éloignée. Reprendre le guidage pour la confirmer avant la déclaration.');
+  if(s.progress<progress-50)throw Error('Position en amont de la progression connue. Recalculer le guidage avant cette déclaration.');
+  if(memo)guidancePumpCheck(memo,s,revision,Date.now());
+  const range=guidanceRangeDeclare(input,s,revision,Date.now());
+  if(!current())return;
+  g.range=range;g.state={...s,entry:resume.entry||null};g.lastRaw=raw;g.rangeJob=null;
+  guidanceRangeClose(false);guidanceWatch(g);
+  $('guidanceInstruction').setAttribute('tabindex','-1');$('guidanceInstruction').focus();
+ }catch(e){
+  if(current())$('guidanceRangeNote').textContent=e.message+' Aucune nouvelle estimation enregistrée. Guidage en pause.';
+ }finally{
+  if(guidance===g&&g.rangeJob===controller){
+   g.rangeJob=null;$('guidanceRangeSave').disabled=false;guidanceRangeRender(g);
+  }
+ }
 }
-function guidanceRangeFuelSuggestion(g){const r=g.range;$('guidanceFuelRangeReuse').hidden=!r;$('guidanceFuelRangeSnapshot').textContent=r?'Dernière estimation du guidage : '+fmt(r.remaining,1)+' km, réserve '+fmt(r.reserve,1)+' km, datée du '+new Date(r.updatedAt).toLocaleString('fr-FR')+'. '+(r.status==='stale'?r.reason+' Distance depuis l’interruption inconnue. ':'')+'Ne la reprendre que si elle correspond encore à la situation actuelle.':'';}
+function guidanceRangeFuelSuggestion(g){
+ const r=g.range;
+ if(r?.status==='pending'){
+  $('guidanceFuelRangeReuse').hidden=true;
+  $('guidanceFuelRangeSnapshot').textContent='Note à la station en attente de confirmation. Portée inconnue.';
+  return;
+ }
+ $('guidanceFuelRangeReuse').hidden=!r;$('guidanceFuelRangeSnapshot').textContent=r?'Dernière estimation du guidage : '+fmt(r.remaining,1)+' km, réserve '+fmt(r.reserve,1)+' km, datée du '+new Date(r.updatedAt).toLocaleString('fr-FR')+'. '+(r.status==='stale'?r.reason+' Distance depuis l’interruption inconnue. ':'')+'Ne la reprendre que si elle correspond encore à la situation actuelle.':'';}
 function bindGuidanceRange(){
+ $('guidancePumpOpen').addEventListener('click',guidanceRangeOpen);
  $('guidanceRangeOpen').addEventListener('click',guidanceRangeOpen);$('guidanceRangeClose').addEventListener('click',()=>guidanceRangeClose());$('guidanceRangeDialog').addEventListener('cancel',e=>{e.preventDefault();guidanceRangeClose()});$('guidanceRangeDialog').addEventListener('close',()=>{if(!$('guidanceRangeDialog').open)guidanceRangeClose(false)});
  $('guidanceRangeForm').addEventListener('submit',e=>{e.preventDefault();guidanceRangeSave()});$('guidanceRangeForm').addEventListener('input',()=>{const g=guidance;if(g?.rangeJob){g.rangeJob.abort();g.rangeJob=null;$('guidanceRangeSave').disabled=false;$('guidanceRangeNote').textContent='Déclaration modifiée. Confirmer de nouveau.';guidanceRangeRender(g)}});
- $('guidanceRangeMode').addEventListener('change',()=>{$('guidanceRangeAmount').value='';const liters=$('guidanceRangeMode').value==='liters';$('guidanceRangeAmount').max=liters?'2000':'5000';$('guidanceRangeAmountLabel').textContent=liters?'Litres restants estimés maintenant':'Autonomie restante estimée maintenant (km)'});
+ $('guidanceRangeMode').addEventListener('change',()=>{
+  $('guidanceRangeAmount').value='';guidanceRangeFields($('guidanceRangeMode').value);
+ });
  $('guidanceRangeClear').addEventListener('click',()=>{const g=guidance;if(!g)return;g.range=null;guidanceRangeClose();guidanceRender(g)});
- $('guidanceFuelRangeReuse').addEventListener('click',()=>{const g=guidance,f=g?.fuel;if(!g?.range||!f||f.busy||!guidanceFuelCurrent(g,f))return;const r=g.range;$('guidanceFuelRange').value=String(Math.floor(r.remaining*10)/10);$('guidanceFuelReserve').value=String(r.reserve);$('guidanceFuelCons').value=String(r.cons);$('guidanceFuelFilters').open=true;guidanceFuelFieldsChanged();$('guidanceFuelRangeSnapshot').textContent='Estimation reprise sur confirmation personnelle. Vérifier la valeur avant la recherche ; le suivi d’autonomie du guidage reste à réactualiser.';$('guidanceFuelRange').focus();});
+ $('guidanceFuelRangeReuse').addEventListener('click',()=>{const g=guidance,f=g?.fuel;if(!g?.range||g.range.status==='pending'||!f||f.busy||!guidanceFuelCurrent(g,f))return;const r=g.range;$('guidanceFuelRange').value=String(Math.floor(r.remaining*10)/10);$('guidanceFuelReserve').value=String(r.reserve);$('guidanceFuelCons').value=String(r.cons);$('guidanceFuelFilters').open=true;guidanceFuelFieldsChanged();$('guidanceFuelRangeSnapshot').textContent='Estimation reprise sur confirmation personnelle. Vérifier la valeur avant la recherche ; le suivi d’autonomie du guidage reste à réactualiser.';$('guidanceFuelRange').focus();});
 }
 // END GUIDANCE RANGE CONTROLLER
 

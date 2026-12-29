@@ -326,6 +326,9 @@ html{scroll-padding-bottom:calc(var(--bottom-nav-height) + 12px)}
 .guidance-disclosures summary{min-height:44px;display:flex;align-items:center;font-size:.95rem;cursor:pointer;padding:6px 0;gap:6px}
 .guidance-disclosures summary::after{content:'+';margin-left:auto}.guidance-disclosures details[open]>summary::after{content:'−'}
 .guidance-disclosures p,.guidance-disclosures li{overflow-wrap:anywhere}
+#guidancePumpOpen{width:100%;margin-top:8px;min-height:46px;color:var(--gold);border-color:var(--gold);white-space:normal;overflow-wrap:anywhere}
+#guidanceRangeForm :is(button,input,select){min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#guidanceRangeDialog{overflow-wrap:anywhere;scroll-padding-block:5rem 1rem}
 #guidanceRangeAlert{margin:6px 0;border-left:3px solid #f3cd7a;padding:6px 10px;color:#f3cd7a}
 #guidanceInfo ol{padding-left:24px}#guidanceInfo li{margin:8px 0}
 @media(max-width:600px){

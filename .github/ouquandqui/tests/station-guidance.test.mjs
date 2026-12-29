@@ -499,3 +499,65 @@ test('arrêt en retrait • une destination seule ne bénéficie jamais de la to
  const m=engine.guidanceModel(road([start,target]),'osrm',[{point:start.slice().reverse()},{point:point(30,130).reverse(),kind:'station'}]);
  assert.equal(enter(m).stationVisit,null);
 });
+
+// A note made off the road has neither a measured origin nor a remaining range.
+vm.runInContext(fs.readFileSync('../../ouquandqui/app.js','utf8').split('// BEGIN GUIDANCE RANGE MODEL\n')[1].split('// END GUIDANCE RANGE MODEL')[0],engine);
+const pumpStop={leg:0,status:'stop',stationVisit:{leg:0,phase:'stopped'}};
+const roadFix={point:second,speed:0,at:now+60000,accuracy:4};
+const roadState={leg:1,status:'active',progress:500,last:roadFix,snapped:second,confirmedAt:roadFix.at};
+function pumpNote(amount='5'){
+ const entry=engine.guidanceRangeInput({mode:'liters',amount,cons:5,reserve:30});
+ return engine.guidancePumpNote(entry,pumpStop,1,now);
+}
+test('pompe • seule une halte confirmée hors tracé permet la note sans GPS',()=>{
+ assert.ok(engine.guidanceAtPump(pumpStop));
+ for(const state of [null,{}, {...pumpStop,status:'waiting'}, {...pumpStop,leg:1},{...pumpStop,stationVisit:null},
+  {...pumpStop,stationVisit:{leg:0,phase:'checking'}}]){
+  assert.ok(!engine.guidanceAtPump(state));
+  assert.throws(()=>engine.guidancePumpNote({},state,1,now));
+ }
+});
+test('pompe • ni portée ni débit avant confirmation personnelle, même après retour',()=>{
+ const r=pumpNote();
+ assert.equal(r.amount,5);assert.equal(r.status,'pending');assert.equal(r.declaredAt,now);
+ for(const key of ['remaining','km','anchor','consumedKm','updatedAt'])assert.ok(!(key in r));
+ assert.equal(engine.guidanceRangeStale(r,'Pause'),r);
+ for(const status of ['waiting','uncertain','paused','active','offroute']){
+  assert.equal(engine.guidanceRangeAdvance(r,{...roadState,status},1,now+60000),r);
+ }
+});
+test('pompe • zéro et réserve nulle admis, champ vide refusé',()=>{
+ assert.equal(pumpNote('0').amount,0);assert.throws(()=>pumpNote(''));
+ const r=engine.guidancePumpNote(engine.guidanceRangeInput({mode:'km',amount:0,cons:6.2,reserve:0}),pumpStop,1,now);
+ assert.equal(r.reserve,0);assert.equal(r.mode,'km');
+});
+test('pompe • fin à la prochaine halte, destination ou nouvelle portion',()=>{
+ const r=pumpNote();
+ for(const s of [{...roadState,status:'arrived'},{...roadState,status:'stop'},{...roadState,leg:2}]){
+  assert.equal(engine.guidanceRangeAdvance(r,s,1,now+60000),null);
+ }
+ assert.equal(engine.guidanceRangeAdvance(r,roadState,2,now+60000),null);
+});
+test('pompe • le retour exige une projection confirmée, sans ambiguïté',()=>{
+ const r=pumpNote();
+ assert.ok(engine.guidancePumpReady(r,roadState,1));
+ assert.ok(engine.guidancePumpReady(r,{...roadState,status:'paused'},1));
+ for(const patch of [{leg:0},{entry:{}},{stationVisit:{}},{status:'uncertain'},{snapped:null},{last:null},
+  {confirmedAt:now},{last:{...roadFix,point:first}},{last:{...roadFix,accuracy:35}}]){
+  assert.ok(!engine.guidancePumpReady(r,{...roadState,...patch},1));
+ }
+ assert.ok(!engine.guidancePumpReady(r,roadState,2));
+});
+test('pompe • nouvelle origine datée, arrêt et position ponctuelle obligatoires',()=>{
+ const r=pumpNote(),t=roadFix.at;
+ const check=(patch={},at=t)=>engine.guidancePumpCheck(r,{...roadState,last:{...roadFix,...patch}},1,at);
+ check();check({speed:null});check({speed:2,accuracy:20},t+2000);
+ for(const patch of [{accuracy:21},{speed:2.1},{at:t-1},{at:t+1},{point:first}])assert.throws(()=>check(patch));
+ assert.throws(()=>check({},t+2001));
+ assert.throws(()=>engine.guidancePumpCheck({...r,declaredAt:t},roadState,1,t));
+ const input=engine.guidanceRangeInput({...r,amount:'4.5'});
+ const current=engine.guidanceRangeDeclare(input,roadState,1,t);
+ assert.equal(current.remaining,90);assert.equal(current.declaredAt,t);
+ const after=engine.guidanceRangeAdvance(current,{...roadState,progress:600,last:{...roadFix,at:t+10000}},1,t+10000);
+ assert.equal(after.remaining,89.9);assert.equal(after.consumedKm,.1);
+});

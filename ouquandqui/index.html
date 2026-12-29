@@ -551,6 +551,7 @@
   <button id="guidanceRetryMap" class="ghost" type="button" aria-describedby="guidanceMapMessage">Réessayer</button>
  </div>
  <div id="guidanceTripStats" class="guidance-trip-stats" hidden><strong id="guidanceArrival" aria-label="Arrivée estimée"></strong><strong id="guidanceMinutes"></strong><span id="guidanceKilometers"></span><small>Estimations · hors trafic</small></div>
+ <button id="guidancePumpOpen" type="button" class="ghost" aria-haspopup="dialog" aria-controls="guidanceRangeDialog" hidden>⛽ Noter mon autonomie</button>
  <p id="guidanceRangeAlert" class="app-notice" role="status" hidden></p>
  <div class="guidance-primary">
  <div class="guidance-actions">
@@ -1553,7 +1554,7 @@
  <label id="guidanceRangeAmountLabel" for="guidanceRangeAmount">Autonomie restante estimée maintenant (km)</label><input id="guidanceRangeAmount" type="number" min="0" max="5000" step="0.1" required>
  <label for="guidanceRangeCons">Consommation retenue (L/100 km)</label><input id="guidanceRangeCons" type="number" min="1" max="100" step="0.1" required>
  <label for="guidanceRangeReserve">Réserve conservée (km)</label><input id="guidanceRangeReserve" type="number" min="0" max="500" step="1" required>
- </div><p id="guidanceRangeNote" class="note" role="status"></p><p class="note">La confirmation demande une position GPS actuelle, puis reprend le suivi. Cette estimation reste dans la session ; aucun plein, budget ni déplacement n’est enregistré. Une interruption exige une nouvelle déclaration. Aucune lecture de jauge.</p>
+ </div><p id="guidanceRangeNote" class="note" role="status"></p><p id="guidanceRangeHelp" class="note"></p>
  <button id="guidanceRangeSave" class="primary" type="submit">Confirmer puis reprendre le guidage</button><button id="guidanceRangeClear" class="ghost" type="button">Effacer cette estimation</button></form>
 </dialog>
 </body>
