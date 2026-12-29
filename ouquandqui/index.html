@@ -520,6 +520,10 @@
     <progress id="guidanceGpsMeter" aria-hidden="true" max="30" value="30"></progress>
     <span id="guidanceGpsSeconds" role="timer" aria-live="off"></span>
    </div><span class="sr-only" id="guidanceExitLabel"></span></div>
+  <div id="guidanceGap" hidden>
+   <div><strong>Reprise automatique</strong><span id="guidanceGapAge" role="timer" aria-live="off"></span></div>
+   <button id="guidanceRetryGps" type="button" class="ghost" hidden><span aria-hidden="true">↻ </span>Relancer le GPS à l’arrêt</button>
+  </div>
   <div id="guidanceEndNote" role="status" aria-atomic="true" hidden></div>
   <button type="button" class="ghost" id="guidancePlaceOpen" hidden aria-haspopup="dialog" aria-controls="guidancePlaceDialog"><span class="place-dot" aria-hidden="true"></span><span id="guidancePlaceLabel"></span></button>
   <div id="guidanceThen" hidden><span>Puis <span id="guidanceThenArrow" aria-hidden="true"></span></span> <span id="guidanceThenLabel"></span></div>
