@@ -9972,6 +9972,35 @@ function guidanceRangeRest(previous,fix,now){
   return {point:fix.point,since:fix.at,lastAt:fix.at,stopped:false};
  return {...previous,lastAt:fix.at,stopped:fix.at-previous.since>=2000};
 }
+// A fuel notice is optional. Leave time for the next turn or reminder,
+// even before a second fix confirms the higher-speed announcement bands.
+function guidanceRangeCue(model,state,r,revision,spoken,heard,now){
+ const fix=state?.last,next=state?.next;
+ if(!next||!fix||state.ignored||!Number.isFinite(fix.accuracy)||fix.accuracy>20||
+    now-fix.at>2000||fix.at>now||!Number.isFinite(next.distance)||
+    !model?.steps?.[next.index]||guidancePastTurn(model,state))return null;
+ const view=guidanceRangeOutlook(model,state,r,revision,now);
+ if(!view||!['end','station'].includes(view.kind)||
+    !['low','limit','reserve','empty','short'].includes(view.state))return null;
+ const speed=Math.max(12,Number.isFinite(fix.speed)?fix.speed:30,state.pace?.speed||0);
+ const told=spoken?.index===next.index;
+ if(told&&(spoken.band!=='far'||fix.at-spoken.at<6000))return null;
+ const upcoming=told?Math.max(120,Math.min(400,10*speed)):Math.max(500,Math.min(1000,24*speed));
+ if(next.distance<=upcoming+7*speed)return null;
+ // Same stop after a rejoin or recalculation keeps its history. Never
+ // persist a position or a speech history outside this guidance session.
+ const key=view.kind+':'+model.ends[state.leg].node.point.join(',');
+ const level=view.state==='short'||view.state==='empty'?2:1;
+ if((heard?.get(key)||0)>=level)return null;
+ const place=view.kind==='station'?'la station':'la destination';
+ let text;
+ if(view.state==='short')text='Autonomie estimée insuffisante pour atteindre '+place+'.';
+ else if(view.state==='empty')text='Autonomie estimée à zéro à '+place+'.';
+ else if(view.state==='low')text='Réserve déjà entamée selon l’estimation.';
+ else if(view.state==='limit')text='Seuil de réserve estimé à '+place+'.';
+ else text='Risque d’entamer la réserve avant '+place+'.';
+ return {key,level,text:'Carburant. '+text};
+}
 // END GUIDANCE RANGE MODEL
 
 // BEGIN GUIDANCE FUEL MODEL
@@ -10515,20 +10544,40 @@ function guidanceAudioChange(){
  guidanceAudio.voice=$('guidanceVoiceSelect').value;const rate=Number($('guidanceVoiceRate').value);guidanceAudio.rate=[.9,1,1.1].includes(rate)?rate:1;if(g)g.spoken=null;guidanceVoiceControls();
 }
 function guidanceSilence(g=guidance){
- if(g)g.voiceEpoch=(g.voiceEpoch||0)+1;
+ if(g){g.voiceEpoch=(g.voiceEpoch||0)+1;g.voiceBusy=null}
  try{window.speechSynthesis?.cancel()}catch{}
  $('guidanceVoiceTest').disabled=!guidanceVoice();
 }
-function guidanceSpeak(g,text,test=false){
+function guidanceSpeak(g,text,test=false,fuel=false){
  if(!guidanceCurrent(g)||document.hidden)return;const voice=guidanceVoice();if(!voice){guidanceVoiceControls();return}
- guidanceSilence(g);const epoch=g.voiceEpoch,current=()=>guidanceCurrent(g)&&g.voiceEpoch===epoch&&!document.hidden;
+ // Fuel never cancels a manoeuvre. A new manoeuvre still preempts fuel.
+ if(fuel)g.voiceEpoch=(g.voiceEpoch||0)+1;
+ else guidanceSilence(g);
+ const epoch=g.voiceEpoch,current=()=>guidanceCurrent(g)&&g.voiceEpoch===epoch&&!document.hidden;
+ g.voiceBusy=fuel?'fuel':'direction';
  const failed=()=>{if(!current())return;guidanceSilence(g);$('guidanceVoice').checked=false;$('guidanceAudioAlert').hidden=false;$('guidanceAudioAlert').textContent='Voix interrompue · guidage visuel.';$('guidanceVoiceNote').textContent='Lecture vocale indisponible ou interrompue. Annonces désactivées ; guidage visuel conservé. Vérifier le volume et la voix du téléphone à l’arrêt, puis refaire un essai.';};
  try{
   const u=new SpeechSynthesisUtterance(text);u.voice=voice;u.lang=voice.lang;u.rate=guidanceAudio.rate;$('guidanceVoiceTest').disabled=false;
-  u.onerror=failed;u.onend=()=>{if(!current())return;$('guidanceVoiceTest').disabled=!guidanceVoice();$('guidanceVoiceNote').textContent=test?'Phrase terminée selon le téléphone : son audible à confirmer à l’écoute. Les annonces restent un choix séparé.':'Annonce terminée selon le téléphone. Le volume et l’audibilité restent à vérifier.';};
+  u.onerror=failed;u.onend=()=>{if(!current())return;g.voiceBusy=null;g.voiceEndedAt=Date.now();$('guidanceVoiceTest').disabled=!guidanceVoice();$('guidanceVoiceNote').textContent=test?'Phrase terminée selon le téléphone : son audible à confirmer à l’écoute. Les annonces restent un choix séparé.':'Annonce terminée selon le téléphone. Le volume et l’audibilité restent à vérifier.';};
   $('guidanceVoiceNote').textContent=test?'Phrase d’essai demandée : vérifier qu’elle est audible. Aucun GPS n’est démarré par cet essai.':'Annonce vocale demandée au téléphone.';
-  $('guidanceAudioAlert').hidden=true;window.speechSynthesis.speak(u);
+  $('guidanceAudioAlert').hidden=true;window.speechSynthesis.speak(u);return current();
  }catch{failed()}
+}
+// Called only from the accepted GPS callback, after the normal cue.
+// No waiting utterance, timeout or completion callback may replay it.
+function guidanceSayRange(g,state){
+ if(!g.range||g.state!==state||g.paused||g.invalid||g.loading||g.watch===null||
+    g.voiceBusy||!$('guidanceVoice').checked||document.hidden||!guidanceCurrent(g))return;
+ const now=Date.now();
+ if(g.voiceEndedAt!=null&&now-g.voiceEndedAt<2000)return;
+ const cue=guidanceRangeCue(g.model,state,g.range,g.rangeRevision||0,g.spoken,g.rangeHeard,now);
+ if(!cue||guidanceLocation(state,g.lastRaw,now)?.mode!=='route')return;
+ const synth=window.speechSynthesis;
+ if(!synth||synth.pending||synth.speaking||synth.paused)return;
+ if(guidanceSpeak(g,cue.text,false,true)){
+  g.rangeHeard??=new Map();
+  g.rangeHeard.set(cue.key,cue.level);
+ }
 }
 function guidanceSay(g){
  if(!guidanceCurrent(g)||!$('guidanceVoice').checked||document.hidden)return;
@@ -10549,7 +10598,9 @@ function guidanceTestVoice(){
  const samples={turn:'Dans deux cents mètres, tournez à droite. Puis continuez tout droit.',
   exit:'Dans 670 mètres, prenez la sortie à droite.',
   pair:'Dans 100 mètres, tournez à gauche, puis à droite 50 mètres plus loin.',
-  station:'Station-service dans 90 mètres.',destination:'Destination à proximité.'};
+  station:'Station-service dans 90 mètres.',destination:'Destination à proximité.',
+  reserve:'Carburant. Risque d’entamer la réserve avant la destination.',
+  shortage:'Carburant. Autonomie estimée insuffisante pour atteindre la station.'};
  guidanceSpeak(g,samples[$('guidanceVoiceSample').value]||samples.turn,true);
 }
 // A screen request belongs to exactly one visible, running watch. Releasing
@@ -11235,6 +11286,7 @@ function guidanceWatch(g,requireFresh=false){
    guidanceCancelRecalculation(g);
   }else if(s.status==='uncertain'&&!s.offCount&&!s.stationVisit)guidanceLostFix(g);
   guidanceRender(g);
+  guidanceSayRange(g,s);
   if(guidanceAutoRouteDue(g,performance.now()))guidanceRecalculate();
  },e=>{if(!guidanceCurrent(g)||document.hidden||g.paused||g.watchEpoch!==epoch)return;if(e.code===1){guidancePause('Accès GPS refusé. Autoriser la position dans le navigateur puis reprendre.');return}guidanceLostFix(g);guidanceRangeInvalidate(g,'Position GPS indisponible.');g.state=guidanceUncertain(g.state,e.code===3?'Position GPS non reçue à temps : indications suspendues.':'Position GPS indisponible : indications suspendues.');guidanceRender(g);},{enableHighAccuracy:true,maximumAge:0,timeout:10000});if(g.paused||g.watchEpoch!==epoch||!guidanceCurrent(g)){navigator.geolocation.clearWatch(watch);return}g.watch=watch;guidanceWake(g);guidanceRender(g);
  }catch{guidancePause('Le navigateur n’a pas pu démarrer le suivi GPS.');}
@@ -13045,6 +13097,8 @@ function guidanceRangeRender(g){
  const waiting=pending&&shortcut.hidden;
  const now=Date.now();
  const view=g.paused||g.invalid||g.loading?null:guidanceRangeOutlook(g.model,g.state,r,g.rangeRevision||0,now);
+ if(g.voiceBusy==='fuel'&&(!view||view.kind==='stop'||view.state==='margin'||view.state==='unknown'))
+  guidanceSilence(g);
  const forecast=$('guidanceRangeForecast');
  forecast.hidden=!view;
  const detail=view?guidanceRangeDetail(view):'';

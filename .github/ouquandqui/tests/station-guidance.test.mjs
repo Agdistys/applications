@@ -650,3 +650,65 @@ test('raccourci • deux relevés stables, vitesse absente possible, fin au mouv
  }
  assert.equal(engine.guidanceRangeRest(still,f(3),now+8000),null);
 });
+
+// Short fuel notices share the voice with manoeuvres. A timer or a speech
+// completion alone must never trigger one.
+function rangeSpeech({via=false,risk='reserve',distance=810,age=0,previous=null,heard=new Map(),speed=10,change=()=>{}}={}){
+ const h=forecastCase({direct:!via});
+ const r=h.estimate;
+ r.remaining={reserve:30.1,limit:30,low:20,short:.1,margin:55}[risk];
+ const s=h.state;
+ s.next={...s.next,distance};s.last={...s.last,speed};
+ change(h);
+ return engine.guidanceRangeCue(h.model,s,r,0,previous,heard,now+age);
+}
+test('voix autonomie • cible immédiate et gravité exprimées sans adresse',()=>{
+ const a=rangeSpeech(),b=rangeSpeech({via:true,risk:'short'});
+ assert.equal(a.text,'Carburant. Risque d’entamer la réserve avant la destination.');
+ assert.equal(a.level,1);
+ assert.equal(b.text,'Carburant. Autonomie estimée insuffisante pour atteindre la station.');
+ assert.equal(b.level,2);
+ assert.notEqual(a.key,b.key);
+ assert.equal(rangeSpeech({risk:'low'}).text,'Carburant. Réserve déjà entamée selon l’estimation.');
+ assert.equal(rangeSpeech({risk:'margin'}),null);
+});
+test('voix autonomie • ne pas annoncer un résultat incertain ou périmé',()=>{
+ for(const change of [
+  h=>h.estimate.status='pending',h=>h.estimate.status='stale',
+  h=>h.estimate.anchor.revision++,h=>h.state.fork={},h=>h.state.ignored=true,
+  h=>h.state.status='stop',h=>h.state.reacquiring=true,
+  h=>h.state.last.accuracy=23,h=>h.model.ends[0].node.point[0]+=.01,
+  h=>h.state.progress=h.model.steps[h.state.next.index].at+2
+ ])assert.equal(rangeSpeech({change}),null,String(change));
+ for(const age of [-1,2001,15001])assert.equal(rangeSpeech({age}),null);
+ assert.ok(rangeSpeech({age:2000}));
+ assert.equal(rangeSpeech({via:true,change:h=>h.model.ends[0].node.kind='pickup'}),null);
+});
+test('voix autonomie • une alerte par niveau et par objectif, sans rétrograder',()=>{
+ const a=rangeSpeech(),heard=new Map([[a.key,1]]);
+ assert.equal(rangeSpeech({heard}),null);
+ assert.ok(rangeSpeech({heard,via:true}));
+ const b=rangeSpeech({risk:'short',heard});
+ assert.equal(b.key,a.key);assert.equal(b.level,2);
+ heard.set(b.key,2);
+ assert.equal(rangeSpeech({risk:'short',heard}),null);
+ assert.equal(rangeSpeech({risk:'reserve',heard}),null);
+});
+test('voix autonomie • dégager la prochaine annonce et le prochain rappel',()=>{
+ assert.equal(rangeSpeech({distance:570}),null);
+ assert.equal(rangeSpeech({distance:650,speed:null}),null);
+ assert.equal(rangeSpeech({distance:900,speed:30}),null);
+ assert.ok(rangeSpeech({distance:1000,speed:30}));
+ const previous={index:1,band:'far',at:now-6000};
+ assert.ok(rangeSpeech({distance:320,previous}));
+ assert.equal(rangeSpeech({distance:320,previous:{...previous,at:now-5999}}),null);
+ assert.equal(rangeSpeech({distance:320,previous:{...previous,band:'near'}}),null);
+ assert.equal(rangeSpeech({distance:320,previous:{...previous,index:2}}),null);
+ assert.equal(rangeSpeech({distance:202,previous}),null);
+ assert.equal(rangeSpeech({distance:320,previous,speed:10,change:h=>h.state.pace={speed:24}}),null);
+});
+test('voix autonomie • la vitesse mesurée peut manquer, sans relâcher la priorité',()=>{
+ assert.ok(rangeSpeech({distance:1150,speed:null}));
+ assert.equal(rangeSpeech({distance:1150,speed:51}),null);
+ assert.equal(rangeSpeech({distance:NaN}),null);
+});
