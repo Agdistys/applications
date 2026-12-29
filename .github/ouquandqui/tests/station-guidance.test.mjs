@@ -368,3 +368,134 @@ test('ni une ancienne arrivée ni un changement d’étape ne confirment la suiv
  assert.equal(confirmed.status,'active');assert.equal(confirmed.nearSince,now+12000);
  assert.equal(arrivalTick(m,confirmed,14000).status,'stop');
 });
+
+// Parked at the listed station, beyond the router's access point.
+function recessed(provider='osrm',gap=90,kind='station'){
+ const points=[start,first,second,end];
+ const stops=points.map(([lon,lat],i)=>({kind:['start',kind,'station','end'][i],point:[lat,lon]}));
+ stops[1].point=point(120-gap,130).reverse();
+ return engine.guidanceModel(road(points,provider),provider,stops);
+}
+function visitSample(m,s,t,west,{north=0,speed=5,accuracy=4,age=0}={}){
+ const [longitude,latitude]=point(120-west,130+north),timestamp=now+t*1000;
+ return engine.guidanceTrack(m,s,{coords:{longitude,latitude,speed,accuracy},timestamp},timestamp+age);
+}
+function enter(m){
+ let s=visitSample(m,null,0,0);
+ for(const [t,x] of [[4,22],[8,45],[12,67]])s=visitSample(m,s,t,x);
+ return s;
+}
+for(const provider of ['ign','osrm']){
+ test(provider+' • approche progressive, arrêt stable hors tracé puis retour sans sauter la deuxième station',()=>{
+  const m=recessed(provider),copy=JSON.stringify(m);
+  let s=enter(m);
+  assert.equal(s.status,'uncertain');assert.equal(s.stationVisit?.phase,'approach');
+  assert.equal(s.offCount,0);assert.equal(s.snapped,null);assert.equal(s.next,null);
+  s=visitSample(m,s,16,90,{speed:0});assert.equal(s.stationVisit.phase,'checking');
+  assert.equal(visitSample(m,s,17.999,89,{speed:0}).status,'uncertain');
+  s=visitSample(m,s,18,89,{speed:0});assert.equal(s.status,'stop');assert.equal(s.leg,0);
+  assert.equal(s.snapped,null);assert.equal(s.remaining,null);
+  s=engine.guidanceNextLeg(m,s);
+  assert.equal(visitSample(m,s,18,86).ignored,true);
+  for(const [t,x] of [[500,90],[504,68],[508,45],[512,21]]){
+   s=visitSample(m,s,t,x);assert.equal(s.status,'uncertain');assert.equal(s.stationVisit.phase,'leaving');
+   assert.equal(s.offCount,0);assert.equal(s.next,null);assert.equal(s.leg,1);
+  }
+  s=visitSample(m,s,516,0);assert.equal(s.status,'active');assert.equal(s.leg,1);
+  assert.equal(s.stationVisit,null);assert.equal(s.entry,null);assert.ok(s.next);
+  assert.equal(JSON.stringify(m),copy);
+ });
+ test(provider+' • l’approche du lieu ne déclenche pas de recalcul tant que les relevés convergent',()=>{
+  const m=recessed(provider);
+  let s=enter(m);
+  for(const [t,x] of [[15,78],[17,87],[19,94]]){
+   s=visitSample(m,s,t,x);
+   assert.equal(s.stationVisit?.phase,'approach');
+   assert.equal(engine.guidanceAutoRouteDue({state:s,auto:true,lastRecalculate:0},65000),false);
+  }
+  for(const [t,x] of [[21,112],[24,131],[27,151]])s=visitSample(m,s,t,x,{speed:10});
+  assert.equal(s.status,'offroute');assert.equal(s.stationVisit,null);
+  assert.equal(engine.guidanceAutoRouteDue({state:s,auto:true,lastRecalculate:0},65000),true);
+ });
+ test(provider+' • les mêmes coordonnées sans approche routière ne valent pas un arrêt',()=>{
+  const m=recessed(provider);
+  const a=visitSample(m,null,0,90,{speed:0});
+  assert.equal(visitSample(m,a,3,90,{speed:0}).status,'uncertain');
+  assert.equal(visitSample(m,visitSample(m,a,3,90,{speed:0}),6,90,{speed:0}).status,'offroute');
+  const ab=visitSample(m,null,0,0);
+  const leap=visitSample(m,ab,2,90,{speed:0});
+  assert.equal(leap.stationVisit,null);
+  assert.notEqual(visitSample(m,leap,5,90,{speed:0}).status,'stop');
+ });
+}
+test('arrêt en retrait • les deux secondes et les six mètres restent requis sans vitesse',()=>{
+ const m=recessed();let s=enter(m);
+ for(const [t,x] of [[16,78],[17,83],[18,87],[19,92],[20,97]]){
+  s=visitSample(m,s,t,x,{speed:null});assert.equal(s.status,'uncertain');
+ }
+ assert.equal(visitSample(m,s,22,97,{speed:null}).status,'stop');
+});
+test('arrêt en retrait • doublon, retour tardif, signal dégradé et pause ne complètent aucune série',()=>{
+ const m=recessed();const s=visitSample(m,enter(m),16,90,{speed:0});
+ assert.equal(s.stationVisit?.phase,'checking');
+ assert.equal(visitSample(m,s,16,90,{speed:0}).ignored,true);
+ assert.equal(visitSample(m,s,15,90,{speed:0}).ignored,true);
+ for(const alt of [visitSample(m,s,17,90,{accuracy:22}),visitSample(m,s,17,90,{age:2100}),visitSample(m,s,17,90,{speed:12}),engine.guidanceUncertain(s,'GPS'),{...s,status:'paused'}]){
+  assert.notEqual(visitSample(m,alt,20,90,{speed:0}).status,'stop');
+ }
+ assert.notEqual(visitSample(m,s,37,90,{speed:0}).status,'stop');
+});
+test('arrêt en retrait • fin de la tolérance en cas de stagnation, d’éloignement ou de retour en arrière',()=>{
+ const m=recessed(),s=enter(m);
+ for(const variant of [{x:52,n:0},{x:58,n:48},{x:70,n:0,speed:13}]){
+  const next=visitSample(m,s,16,variant.x,{north:variant.n,speed:variant.speed});
+  assert.equal(next.stationVisit,null);assert.equal(next.offCount,1);
+ }
+ let stuck=s;
+ for(let t=16;t<=36;t+=4)stuck=visitSample(m,stuck,t,67,{speed:0});
+ assert.equal(stuck.status,'offroute');
+});
+test('arrêt en retrait • ni rendez-vous ni destination, ni station proche, ni mauvaise branche',()=>{
+ for(const m of [recessed('ign',90,'pickup'),recessed('osrm',90,'dropoff'),recessed('osrm',22)]){
+  assert.equal(enter(m).stationVisit,null);
+ }
+ const m=recessed();const s=visitSample(m,null,0,0);
+ for(const blocked of [{fork:{observedAt:now}},{reacquiring:true},{status:'uncertain'},{status:'offroute'},{status:'paused'},{projectedAt:s.progress-25}]){
+  assert.equal(visitSample(m,{...s,...blocked},4,22).stationVisit,null);
+ }
+});
+test('arrêt en retrait • un petit écart admis reste distinct de l’arrivée routière',()=>{
+ const m=recessed('osrm',33);
+ const road=visitSample(m,null,0,0,{speed:0});
+ const inside=visitSample(m,road,3,29,{speed:0});
+ assert.equal(inside.status,'uncertain');assert.equal(inside.stationVisit?.phase,'checking');
+ assert.equal(visitSample(m,inside,5,31,{speed:0}).status,'stop');
+});
+test('arrêt en retrait • abandon réel après le plein, aucune tolérance sans limite au départ',()=>{
+ const m=recessed(),s=visitSample(m,enter(m),16,90,{speed:0});
+ const stopped=visitSample(m,s,18,90,{speed:0});assert.equal(stopped.status,'stop');
+ let state=engine.guidanceNextLeg(m,stopped);
+ for(const [t,x] of [[33,89],[36,116],[39,140],[42,165]])state=visitSample(m,state,t,x);
+ assert.equal(state.status,'offroute');assert.equal(state.leg,1);assert.equal(state.stationVisit,null);
+});
+test('arrêt en retrait • une approche datée avec retard ne peut pas amorcer la séquence',()=>{
+ const m=recessed(),late=visitSample(m,null,0,0,{age:2500});
+ assert.equal(late.arrivalPhase,'precision');
+ const moved=visitSample(m,late,5,25);
+ assert.equal(moved.stationVisit,null);
+});
+test('arrêt en retrait • la fenêtre totale reste bornée même avec une lente progression régulière',()=>{
+ const m=recessed();
+ let s=visitSample(m,null,0,0);
+ for(let t=4;t<=48;t+=4){
+  s=visitSample(m,s,t,18+t,{speed:1});
+  assert.equal(s.stationVisit?.phase,'approach');
+ }
+ s=visitSample(m,s,52,70,{speed:1});
+ assert.equal(s.stationVisit,null);assert.equal(s.offCount,1);
+});
+test('arrêt en retrait • une destination seule ne bénéficie jamais de la tolérance de la station',()=>{
+ const target=point(120,130);
+ const m=engine.guidanceModel(road([start,target]),'osrm',[{point:start.slice().reverse()},{point:point(30,130).reverse(),kind:'station'}]);
+ assert.equal(enter(m).stationVisit,null);
+});
