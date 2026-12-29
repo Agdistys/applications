@@ -1017,3 +1017,6 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
  #guidanceDialog:has(#guidanceAccess:not([hidden])) .guidance-primary:has(#guidanceFuelOpen[hidden]){grid-template-columns:repeat(2,minmax(0,1fr))}
  #guidanceDialog:has(#guidanceAccess:not([hidden])) .guidance-actions{grid-column:1/-1}
 }
+#guidanceRangeAlert:has(#guidanceReachOpen:not([hidden])){display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#guidanceRangeNoticeText{flex:1 1 11rem}
+#guidanceReachOpen{flex:1 1 11rem;margin:0;min-height:44px;min-width:0;padding:7px;line-height:1.35;white-space:normal;overflow-wrap:anywhere;color:var(--gold);border-color:currentColor}

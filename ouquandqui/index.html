@@ -598,7 +598,10 @@
  </div>
  <div id="guidanceTripStats" class="guidance-trip-stats" hidden><strong id="guidanceArrival" aria-label="Arrivée estimée"></strong><strong id="guidanceMinutes"></strong><span id="guidanceKilometers"></span><small>Estimations · hors trafic</small></div>
  <button id="guidancePumpOpen" type="button" class="ghost" aria-haspopup="dialog" aria-controls="guidanceRangeDialog" hidden>⛽ Noter mon autonomie</button>
- <p id="guidanceRangeAlert" class="app-notice" role="status" hidden></p>
+ <div id="guidanceRangeAlert" class="app-notice" hidden>
+  <span id="guidanceRangeNoticeText" role="status"></span>
+  <button id="guidanceReachOpen" type="button" class="ghost" aria-haspopup="dialog" aria-controls="guidanceRangeDialog" hidden></button>
+ </div>
  <div class="guidance-primary">
  <div class="guidance-actions">
   <button id="guidanceStart" class="primary" type="button">▶ Démarrer</button>
