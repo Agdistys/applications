@@ -1000,3 +1000,11 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #variantStations button{margin:0;display:grid;gap:6px;white-space:normal;overflow-wrap:anywhere;text-align:left;line-height:1.4;padding:12px}
 #variantStations span{font-size:.92em}
 #variantStations [data-variant-info]{display:block;text-align:center;margin-bottom:8px}
+
+/* The final detour and its limits stay together, above the map. */
+#stationQuote{margin:12px 0;padding:12px 14px;border:1px solid currentColor;border-radius:12px;line-height:1.45;overflow-wrap:anywhere}
+#stationQuote h3,#stationQuote p{margin:0 0 6px}
+#stationQuote h3{font-size:1.05em}
+#stationQuote summary{display:list-item;padding:10px 0;min-height:44px}
+#stationQuoteBlock{font-weight:700;color:var(--amber,#ffd06a)}
+#stationQuote[data-state="blocked"]{border-color:var(--amber,#ffd06a)}
