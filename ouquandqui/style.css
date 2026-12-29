@@ -967,3 +967,18 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
  #guidanceScreenAlert{order:2;max-width:none;flex-basis:100%}
  #guidanceClose{width:46px;padding-inline:0}
 }
+
+/* A changed route cannot be resumed from its obsolete guidance session. */
+#guidanceDialog[data-changed]{
+ width:min(28rem,calc(100% - 24px));height:fit-content;min-height:0;max-height:calc(100dvh - 24px);
+ margin:auto;padding:16px;border:1px solid var(--line);border-radius:14px;
+}
+#guidanceDialog[data-changed] .dialog-heading{
+ display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;
+ margin:0;padding:0;top:-16px;
+}
+#guidanceDialog[data-changed] #guidanceClose{height:46px;padding:0;line-height:1}
+#guidanceDialog[data-changed] > :not(.dialog-heading,#guidanceStatus,#guidanceReturn),
+#guidanceDialog[data-changed] #guidanceScreenAlert{display:none}
+#guidanceDialog[data-changed] #guidanceStatus{margin-block:1rem;line-height:1.45}
+#guidanceReturn{width:100%;min-height:48px;color:#09090e;background:var(--gold);font-weight:700}
