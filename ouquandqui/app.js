@@ -9869,6 +9869,59 @@ function guidanceTargets(model,leg){
 }
 // The last accepted fix can outlive a dropout for continuity checks.
 // A map position always needs an independently current, matching raw fix.
+// Movement is inferred from accepted fixes, never from a future maneuver,
+// a road bearing, a phone compass or an unconfirmed GPS heading.
+const MOTION_MAX_AGE=5000;
+function guidanceMotionBearing(a,b){
+ const rad=Math.PI/180;
+ const east=(b[0]-a[0])*Math.cos((a[1]+b[1])*rad/2);
+ return (Math.atan2(east,b[1]-a[1])/rad+360)%360;
+}
+function guidanceMotionLabel(angle){
+ const sectors=['le nord','le nord-est','l’est','le sud-est','le sud','le sud-ouest','l’ouest','le nord-ouest'];
+ return 'Déplacement observé vers '+sectors[Math.round(angle/45)%8];
+}
+function guidanceMotionDelta(a,b){
+ return Math.abs((a-b+540)%360-180);
+}
+function guidanceMotionSpan(samples,index){
+ const b=samples[index];
+ for(let i=index-1;i>=0;i--){
+  const a=samples[i],seconds=(b.at-a.at)/1000;
+  if(seconds>5)break;
+  const distance=guidanceMeters(a.point,b.point);
+  if(seconds<.5||distance<Math.max(13,a.accuracy+b.accuracy+4))continue;
+  const progress=b.progress-a.progress;
+  if(distance>55*seconds+a.accuracy+b.accuracy||progress<distance*.5||progress>distance*1.5+5)return null;
+  return {i,angle:guidanceMotionBearing(a.point,b.point)};
+ }
+ return null;
+}
+function guidanceMotionAdvance(previous,state,now,clock){
+ const fix=state?.last;
+ if(state?.status!=='active'||state.fork||state.offUnstable||!fix||
+    !Number.isInteger(state.leg)||!Number.isFinite(state.projectedAt)||
+    ![fix.at,fix.accuracy,now,clock].every(Number.isFinite)||fix.accuracy<0||fix.accuracy>20||
+    fix.at>now||now-fix.at>=MOTION_MAX_AGE||
+    (fix.speed!=null&&(!Number.isFinite(fix.speed)||fix.speed<1.6||fix.speed>55)))return null;
+ const sample={point:fix.point,at:fix.at,accuracy:fix.accuracy,progress:state.projectedAt};
+ const prior=previous?.leg===state.leg?previous.samples.at(-1):null;
+ if(prior&&fix.at<=prior.at)return previous;
+ const motion={leg:state.leg,samples:[sample],angle:null,deadline:clock+MOTION_MAX_AGE-(now-fix.at)};
+ if(!prior||fix.at-prior.at>MOTION_MAX_AGE||clock>=previous.deadline)return motion;
+ const seconds=(fix.at-prior.at)/1000,step=guidanceMeters(prior.point,fix.point);
+ if(step<1.6*seconds||step>55*seconds+prior.accuracy+fix.accuracy||sample.progress<=prior.progress)return motion;
+ // Several short samples may establish one leg of motion. A stationary
+ // vehicle, a gap or a sharp turn must not inherit the previous direction.
+ const samples=previous.samples.filter(p=>fix.at-p.at<=8000).slice(-23).concat(sample);
+ motion.samples=samples;
+ const last=guidanceMotionSpan(samples,samples.length-1);
+ const first=last&&guidanceMotionSpan(samples,last.i);
+ if(!first||guidanceMotionDelta(first.angle,last.angle)>25)return motion;
+ if(step>=Math.max(3,fix.accuracy)&&guidanceMotionDelta(last.angle,guidanceMotionBearing(prior.point,fix.point))>35)return motion;
+ motion.angle=last.angle;
+ return motion;
+}
 function guidanceLocation(state,raw,now){
  if(!state?.last||state.fork||state.offUnstable)return null;
  let fix;try{fix=guidanceFix(raw,now)}catch{return null}
@@ -10947,6 +11000,7 @@ function guidanceGpsFailure(g,code){
  guidanceRender(g);
 }
 function guidanceReleaseWatch(g){
+ guidanceMotionReset(g);
  g.watchEpoch++;
  guidanceEndWait(g);guidanceGapClear(g);g.reception=null;
  const id=g.watch,provider=g.watchProvider;
@@ -11163,9 +11217,58 @@ function guidanceLoadTiles(g,retry=false){
  }
  watchMapTiles(g,status=>{if(status!=='pending')guidanceMapNotice(status)},retry,()=>guidance===g);
 }
+function guidanceMotionReset(g){
+ clearTimeout(g.motionTimer);g.motionTimer=null;g.motion=null;
+ $('guidanceMotion').hidden=true;
+}
+function guidanceMotionUpdate(g,s,now){
+ const clock=performance.now();
+ const motion=guidanceMotionAdvance(g.motion,s,now,clock);
+ guidanceMotionReset(g);g.motion=motion;
+ if(!Number.isFinite(motion?.angle))return;
+ // A direction ages out sooner than the dot. Never extend its lifetime
+ // when the user pans, changes zoom, or switches to the sketch.
+ function expire(){
+  if(guidance!==g||g.motion!==motion)return;
+  const left=motion.deadline-performance.now();
+  if(left>0)g.motionTimer=setTimeout(expire,Math.ceil(left));
+  else guidanceMotionReset(g);
+ }
+ expire();
+}
+function guidancePinObstacles(host,extra){
+ const reserved=host.querySelectorAll('.guidance-pin,.guidance-waypoint,.guidance-toll-landmark,.guidance-toll-point,g[aria-label],.leaflet-control');
+ return [...reserved,$('guidanceFollow'),...extra].filter(el=>!el.hidden)
+  .map(el=>el.getBoundingClientRect()).filter(rect=>rect.width&&rect.height);
+}
+function guidanceDrawMotion(g){
+ const badge=$('guidanceMotion'),motion=g.motion;
+ badge.hidden=true;
+ if(guidance!==g||!Number.isFinite(motion?.angle)||g.invalid||g.loading||g.paused||g.panning||
+    g.stationHold||g.recalculation||document.hidden||g.motion.leg!==g.state?.leg)return;
+ const now=Date.now(),at=motion.samples.at(-1).at;
+ if(at!==g.state.last?.at||now<at||now-at>=MOTION_MAX_AGE||performance.now()>=motion.deadline||
+    guidanceLocation(g.state,g.lastRaw,now)?.mode!=='route')return;
+ // Use the rendered dot itself as the anchor, also on the scaled SVG.
+ const host=$(g.sketch?'guidanceFallback':'guidanceMap');
+ const dot=host.querySelector('.guidance-location[data-mode="route"]')?.getBoundingClientRect();
+ if(!dot?.width||!dot.height)return;
+ const x=dot.left+dot.width/2,y=dot.top+dot.height/2;
+ const obstacles=guidancePinObstacles(host,[$('guidanceTurnPoint'),$('guidancePlacePin')]);
+ if(!guidancePointFits(x,y,host.getBoundingClientRect(),obstacles))return;
+ const box=badge.parentElement.getBoundingClientRect();
+ badge.style.left=(x-box.left)+'px';badge.style.top=(y-box.top)+'px';
+ badge.querySelector('path').setAttribute('transform','rotate('+motion.angle.toFixed(1)+' 12 12)');
+ badge.setAttribute('aria-label',guidanceMotionLabel(motion.angle));
+ badge.hidden=false;
+}
+function guidanceDrawPins(g,project){
+ guidanceDrawTarget(g,project);
+ guidanceDrawMotion(g);
+}
 // Shared projection for a turn in motion or a requested place at rest.
 // Omit the pin when it would cover a symbol or control. Never move it.
-function guidanceDrawPins(g,project){
+function guidanceDrawTarget(g,project){
  const turn=$('guidanceTurnPoint'),place=$('guidancePlacePin');
  turn.hidden=true;place.hidden=true;
  if(guidance!==g||!g.model||g.invalid||g.loading||g.recalculation||g.stationHold||g.panning||document.hidden)return;
@@ -11185,8 +11288,7 @@ function guidanceDrawPins(g,project){
   x=view.left+host.clientLeft+p.x;
   y=view.top+host.clientTop+p.y;
  }
- const reserved=host.querySelectorAll('.guidance-location,.guidance-pin,.guidance-waypoint,.guidance-toll-landmark,.guidance-toll-point,g[aria-label],.leaflet-control');
- const obstacles=[...reserved,$('guidanceFollow')].filter(el=>!el.hidden).map(el=>el.getBoundingClientRect());
+ const obstacles=guidancePinObstacles(host,host.querySelectorAll('.guidance-location'));
  if(!guidancePointFits(x,y,view,obstacles))return;
  const box=ring.parentElement.getBoundingClientRect();
  ring.style.left=(x-box.left)+'px';
@@ -11194,6 +11296,7 @@ function guidanceDrawPins(g,project){
  ring.hidden=false;
 }
 function guidanceRemoveMap(g){
+ $('guidanceMotion').hidden=true;
  $('guidanceTurnPoint').hidden=true;$('guidancePlacePin').hidden=true;g.panning=false;
  removeMapTiles(g);
  g.observer?.disconnect();g.map?.remove();
@@ -11224,13 +11327,15 @@ function guidanceOpenMap(g){
  m.attributionControl.addAttribution('© OpenStreetMap contributors');
  m.on('dragstart movestart zoomstart',()=>{
   if(g.adjustingCamera||g.map!==m)return;
-  g.panning=true;$('guidanceTurnPoint').hidden=true;$('guidancePlacePin').hidden=true;
+  g.panning=true;$('guidanceMotion').hidden=true;$('guidanceTurnPoint').hidden=true;$('guidancePlacePin').hidden=true;
   g.follow=false;$('guidanceFollow').hidden=false;$('guidanceFollow').setAttribute('aria-pressed','false');
  });
  m.on('moveend',()=>{
   if(g.map!==m||g.adjustingCamera)return;
   g.panning=false;
-  guidanceDrawPins(g);
+  // The SVG renderer subscribes after this listener. Read its final position
+  // only once all moveend listeners have applied the current zoom transform.
+  queueMicrotask(()=>{if(guidance===g&&g.map===m&&!g.panning)guidanceDrawPins(g)});
  });
  g.observer=new ResizeObserver(()=>{
   if(g.map!==m)return;
@@ -11571,6 +11676,7 @@ function guidanceRecalculationError(g,message){
  g.state={...guidanceUncertain(g.state,'Recalcul impossible. '+message+' Réessayer à l’arrêt.'),status:'recalculation-error'};
 }
 function guidanceLostFix(g){
+ guidanceMotionReset(g);
  g.lastRaw=null;
  if(g.recalculation){guidanceCancelRecalculation(g);g.recalculateFailed=true;}
 }
@@ -11632,6 +11738,7 @@ function guidanceWatch(g,requireFresh=false){
   }else if(s.status==='uncertain'&&s.offCount&&s.offUnstable){
    guidanceCancelRecalculation(g);
   }else if(s.status==='uncertain'&&!s.offCount&&!s.stationVisit)guidanceLostFix(g);
+  guidanceMotionUpdate(g,s,now);
   guidanceRender(g);
   guidanceSayRange(g,s);
   if(guidanceAutoRouteDue(g,performance.now()))guidanceRecalculate();
@@ -11698,6 +11805,7 @@ async function guidanceRecalculate(){
   guidanceRangeRouteChanged(g,'Tracé recalculé ; distance hors suivi inconnue.');
   // A selected paid section needs a new observation bound to its new revision.
   if(g.owner.toll)Object.assign(state,{status:'waiting',next:null,message:'Confirmation GPS de la portion en cours…'});
+  guidanceMotionReset(g);
   Object.assign(g,data,{nodes,state,spoken:null});guidanceStepsRender(g);
   $('guidanceSummary').textContent=g.owner.label+' · guidage recalculé depuis la dernière position. Préparation et budgets initiaux conservés, non actualisés.';
   guidanceMapDraw(g,true);
