@@ -66,7 +66,21 @@ test('réseau • GPS et voix locale continuent sur le tracé chargé, fond sur 
  const spoken=await voice(page);await network(page,true);
  await expect(link(page)).toBeHidden();await expect(page.locator('#guidanceRetryMap')).toBeEnabled();
  expect(h.tiles).toBe(tiles);expect(await voice(page)).toBe(spoken);
- await page.locator('#guidanceRetryMap').click();await expect.poll(()=>h.tiles).toBeGreaterThan(tiles);
+ const map=page.locator('#guidanceMap'),images=map.locator('img.leaflet-tile');
+ await expect(map).toHaveAttribute('data-base','missing');
+ await expect(images).toHaveCount(0);
+ await page.locator('#guidanceRetryMap').click();
+ // A browser may reuse decoded images. Check that the layer was rebuilt
+ // and that a real tile has loaded inside the current viewport.
+ await expect(map).toHaveAttribute('data-base','ready');
+ await expect(page.locator('#guidanceMapNotice')).toBeHidden();
+ await expect.poll(()=>images.evaluateAll(nodes=>nodes.some(img=>{
+  const view=img.closest('#guidanceMap').getBoundingClientRect(),r=img.getBoundingClientRect();
+  return img.complete&&img.naturalWidth===256&&img.naturalHeight===256&&
+   img.classList.contains('leaflet-tile-loaded')&&r.right>view.left&&r.left<view.right&&r.bottom>view.top&&r.top<view.bottom;
+ }))).toBe(true);
+ await info.attach('fond-apres-reprise',{body:JSON.stringify({before:tiles,after:h.tiles}),contentType:'application/json'});
+ expect(await voice(page)).toBe(spoken);
  expect(await watches(page)).toBe(1);expect(h.calls).toHaveLength(h.initial);await preserved(page,h);
 });
 test('réseau • sortie confirmée pendant la coupure, nouveau relevé requis au retour',async({page},info)=>{
