@@ -1056,7 +1056,9 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 .guidance-fuel-card[data-other-route] .badges:empty{display:none}
 
 /* Une comparaison suspendue conserve les résultats et le guidage. */
-#fuelCollectMore{width:100%;margin-top:8px;min-height:44px;white-space:normal}
+#fuelPageArea{margin-top:8px}
+#fuelPagePoint{min-width:0;width:100%;min-height:44px;text-overflow:ellipsis}
+#fuelPageMore,#fuelCollectMore{width:100%;margin-top:8px;min-height:44px;white-space:normal}
 #fuelCollect,#fuelResume{margin:12px 0;padding:12px 14px;border:1px solid var(--gold);border-radius:12px;overflow-wrap:anywhere}
 #fuelCollect h3,#fuelResume h3{margin:0 0 6px;font-size:1.04rem}
 #fuelCollect p,#fuelResume p{margin:6px 0;line-height:1.4}
