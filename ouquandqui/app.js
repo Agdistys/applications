@@ -4096,7 +4096,7 @@ async function stationsAround(p,fuel,radius=C.corridorRadiusKm,signal=activeAbor
   const q=new URLSearchParams({limit:"100",where,select:stationFields});
   const d=await getJSON(`${C.fuelApi}?${q}`,"Carburants",18000,signal,null,"fuel");
   if(!Array.isArray(d?.results))throw Error('Réponse carburants incomplète.');
-  const rows=d.results,stations=[],issues=new Set();
+  const rows=d.results,stations=[],issues=new Set(),unavailable=[];
   for(const row of rows){
    if(!row||typeof row!=='object'||row.id==null||!String(row.id).trim()){
     issues.add('record');continue;
@@ -4104,32 +4104,54 @@ async function stationsAround(p,fuel,radius=C.corridorRadiusKm,signal=activeAbor
    const station=stationFrom(row,fuel);
    if(station){stations.push(station);continue}
    const quote=stationQuotes(row).find(q=>q.fuel===fuel);
+   if(quote?.outage||quote?.price==null)unavailable.push(String(row.id));
    issues.add(quote?.outage?'outage':quote?.price==null?'price':'record');
   }
-  return {stations,issues,limited:rows.length>=100||Number(d.total_count)>rows.length};
+  return {stations,issues,unavailable,limited:rows.length>=100||Number(d.total_count)>rows.length};
 }
-async function collectStations(coords,fuel,settings,plan,isCurrent=()=>true,signal=activeAbort?.signal){
+async function collectStations(coords,fuel,settings,plan,isCurrent=()=>true,signal=activeAbort?.signal,grid=null){
   health("hFuel","busy","carburants…");
-  const pts=plan.points,all=[],answered=[],issues=new Set();let failed=0,limited=0,unrequested=0,waitMessage='';
-  dbg("Échantillons du corridor",pts.length);
-  for(let i=0;i<pts.length;i+=4){
+  const previous=grid?.previous,points=fuelMissingPoints(plan,previous?.answered);
+  const replies=[],attempted=[],timeouts=new Set(previous?.timeouts);let waitMessage='';
+  dbg("Échantillons du corridor",points.length);
+  for(let i=0;i<points.length;i+=4){
     if(!isCurrent())throw new Error("Recherche interrompue.");
-    try{serviceWaitGuard('fuel')}catch(e){unrequested=pts.length-i;waitMessage=e.message;break}
-    const batch=pts.slice(i,i+4);
-    const rs=await Promise.all(batch.map(p=>stationsAround(p,fuel,settings.radius,signal).catch(e=>{failed++;if(e.serviceWait)waitMessage=e.message;dbg("Carburants partiel",e.message);return null})));
+    if(grid?.expired())throw Error('Position à actualiser pour continuer.');
+    try{serviceWaitGuard('fuel')}catch(e){waitMessage=e.message;break}
+    const batch=points.slice(i,i+4);
+    attempted.push(...batch);
+    const rs=await Promise.all(batch.map(index=>stationsAround(plan.points[index],fuel,settings.radius,signal).catch(e=>{
+     if(e.serviceWait)waitMessage=e.message;
+     if(e.name==='TimeoutError'||/délai dépassé/i.test(e.message))timeouts.add(index);
+     else timeouts.delete(index);
+     dbg("Carburants partiel",e.message);return null;
+    })));
     if(!isCurrent())throw new Error("Recherche interrompue.");
-    for(const [offset,result] of rs.entries()){
-     if(!result)continue;
-     answered.push(i+offset);
-     all.push(...result.stations);for(const issue of result.issues||[])issues.add(issue);if(result.limited)limited++}
-    if(waitMessage){unrequested=pts.length-i-batch.length;break}
+    for(const [offset,result] of rs.entries())if(result)replies.push([batch[offset],result]);
+    if(waitMessage)break;
   }
-  const uniq=new Map();all.forEach(s=>uniq.set(s.id,s));
-  const arr=[...uniq.values()].filter(stationCorridor(plan.section.coords,settings.radius)),partial=failed>0||unrequested>0;
+  if(grid?.expired())throw Error('Position à actualiser pour continuer.');
+  const inside=stationCorridor(plan.section.coords,settings.radius);
+  if(grid){
+   const found=fuelCollectionMerge(previous,replies,attempted,plan,settings,inside);
+   found.timeouts=found.missing.filter(i=>timeouts.has(i));
+   health("hFuel",found.partial||!found.stations.length?'err':'ok',found.partial?'carburants partiels':found.stations.length?'carburants ✓':'carburants ✕');
+   return found;
+  }
+  // Planning uses its existing one-shot result and error semantics.
+  const uniq=new Map(),issues=new Set(),answered=[];let limited=0;
+  for(const [index,result] of replies){
+   answered.push(index);
+   for(const station of result.stations)uniq.set(station.id,station);
+   for(const issue of result.issues)issues.add(issue);
+   if(result.limited)limited++;
+  }
+  const arr=[...uniq.values()].filter(inside),failed=attempted.length-answered.length,unrequested=points.length-attempted.length;
+  const partial=failed>0||unrequested>0;
   health("hFuel",partial?'err':arr.length?'ok':'err',partial?'carburants partiels':arr.length?'carburants ✓':'carburants ✕');
   if(!arr.length&&waitMessage)throw new Error(waitMessage+' Recherche incomplète ; aucune absence de station déduite.');
-  if(failed===pts.length)throw new Error("Service carburants indisponible. Le trajet reste disponible. Impossible de vérifier les stations dans cette zone.");
-  return {stations:arr,issues:[...issues],partial,failed,limited,unrequested,waitMessage,samples:pts.length,answered,settings,plan};
+  if(failed===points.length)throw new Error("Service carburants indisponible. Le trajet reste disponible. Impossible de vérifier les stations dans cette zone.");
+  return {stations:arr,issues:[...issues],partial,failed,limited,unrequested,waitMessage,samples:points.length,answered,settings,plan};
 }
 // BEGIN STATION PREPARATION MODEL
 function stationProgress(coords,totalKm){
@@ -11245,7 +11267,88 @@ function guidanceAccessContinue(f,action,group){
  // Retry or move on by one only. Never cycle through deferred failures.
  return 1;
 }
-function guidanceAccessComplete(f){
+// The grid stays fixed until a new position or a change of search criteria.
+// An unanswered point, a truncated reply and a gap in the grid are distinct.
+function fuelMissingPoints(plan,answered=[]){
+ const done=new Set(answered);
+ return plan.points.map((_,i)=>i).filter(i=>!done.has(i));
+}
+function fuelCollectionMerge(previous,replies,attempted,plan,settings,inCorridor,now=Date.now()){
+ const answered=new Set(previous?.answered),failed=new Set(previous?.failedPoints);
+ const issues=new Set(previous?.issues),unavailable=new Set(previous?.unavailable);
+ let limited=previous?.limited||0;
+ const known=new Map((previous?.stations||[]).map(s=>[s.id,s]));
+ for(const i of attempted)if(!answered.has(i))failed.add(i);
+ for(const [i,result] of replies){
+  if(answered.has(i))continue;
+  answered.add(i);failed.delete(i);
+  if(result.limited)limited++;
+  for(const reason of result.issues)issues.add(reason);
+  for(const id of result.unavailable)unavailable.add(id);
+  for(const s of result.stations){
+   const old=known.get(s.id);
+   if(old){
+    // A later response is not necessarily a later declaration at the pump.
+    const a=priceFreshness(old.updated,now,old.receivedAt),b=priceFreshness(s.updated,now,s.receivedAt);
+    if(a.eligible&&(!b.eligible||a.at>b.at))continue;
+    if(a.eligible&&b.eligible&&a.at===b.at&&old.price!==s.price){
+     unavailable.add(s.id);issues.add('conflict');continue;
+    }
+   }
+   known.set(s.id,s);
+  }
+ }
+ const missing=fuelMissingPoints(plan,[...answered]);
+ return {stations:[...known.values()].filter(s=>!unavailable.has(s.id)&&inCorridor(s)),
+  answered:[...answered].sort((a,b)=>a-b),failedPoints:[...failed],failed:failed.size,
+  missing,unrequested:missing.length-failed.size,limited,partial:missing.length>0,
+  issues:[...issues],unavailable:[...unavailable],samples:plan.points.length,plan,settings};
+}
+// Reuse a measured detour only at the same pump location on the same leg.
+// Keep the original marker numbers, including after a withdrawal.
+function fuelCollectionQueue(f,candidates){
+ const previous=new Map(f.queue.map(s=>[s.id,s]));
+ const scored=new Map(f.rows.map(s=>[s.id,s]));
+ const rows=[],done=[],next=[],later=[],outcomes=new Map(),deferred=new Set();
+ const counts={noRoute:0,rejected:0,stalePrices:0};
+ let blocked=null,keepChoice=false;
+ for(const s of candidates.rows){
+  const before=previous.get(s.id);
+  const same=before&&before.lat===s.lat&&before.lon===s.lon&&before.insertion===s.insertion;
+  if(same&&f.outcomes.has(s.id)){
+   const result=f.outcomes.get(s.id);
+   const row=scored.get(s.id);
+   if(row){
+    const purchase=s.price*f.options.liters;
+    const cost=row.variant?null:row.extraKm*f.options.cons/100*s.price;
+    rows.push({...row,...s,purchase,detourFuelCost:cost,real:row.variant?null:purchase+cost});
+    if(f.selected?.id===s.id){
+     const offer=({receivedAt,...data})=>JSON.stringify(data);
+     keepChoice=offer(s)===offer(before);
+    }
+   }else if(result==='stalePrices'&&priceFreshness(s.updated,Date.now(),s.receivedAt).eligible){
+    next.push(s);continue;
+   }else counts[result]++;
+   done.push(s);outcomes.set(s.id,result);
+  }else if(same&&f.deferred.has(s.id)){
+   deferred.add(s.id);later.push(s);
+  }else next.push(s);
+ }
+ const first=f.queue[f.cursor]?.id;
+ if(f.blocked){
+  const list=deferred.has(first)?later:next;
+  const prior=previous.get(first);
+  const index=list.findIndex(s=>s.id===first&&s.lat===prior.lat&&s.lon===prior.lon&&s.insertion===prior.insertion);
+  if(index!==-1&&(!next.length||list===next)){
+   list.unshift(...list.splice(index,1));blocked=f.blocked;
+  }
+ }
+ return {rows,queue:[...done,...next,...later],cursor:done.length,blocked,deferred,outcomes,
+  ...counts,geographicExcluded:candidates.excluded,geographicReasons:candidates.reasons,
+  selected:keepChoice?f.selected:null,review:keepChoice?f.review:null};
+}
+function guidanceAccessComplete(f,result='row'){
+ f.outcomes?.set(f.queue[f.cursor].id,result);
  f.deferred.delete(f.queue[f.cursor].id);
  f.cursor++;
 }
@@ -12941,7 +13044,10 @@ function guidanceOpen(){
   if(g.fuel&&!g.fuel.busy){
    const f=g.fuel,key=guidanceFuelViewKey(g,f);
    if(f.priceKey!==key)guidanceFuelRender(g,f);
-   else if(!$('fuelResume').hidden)fuelResumeWait(g);
+   else{
+    if(!$('fuelResume').hidden)fuelResumeWait(g);
+    if(!$('fuelCollect').hidden)fuelCollectionWait();
+   }
   }
   if(g.fuel&&g.fuel.origin&&(Date.now()<g.fuel.origin.at||Date.now()-g.fuel.origin.at>300000)&&!g.fuel.expiryShown){g.fuel.expiryShown=true;g.fuel.controller?.abort();g.fuel.busy=false;guidanceFuelRender(g,g.fuel);}
   if(!guidanceCurrent(g))return;
@@ -13869,6 +13975,28 @@ function bindFuelEmpty(){
   field.focus({preventScroll:true});field.scrollIntoView({block:'center'});
  });
 }
+function fuelCollectionHold(){
+ const state=serviceWaits.get('fuel');
+ if(serviceWaitRemaining(state,performance.now())>0)return serviceWaitError('fuel',state).brief;
+ return navigator.onLine===false?'Sans réseau. Reprendre après reconnexion.':'';
+}
+function fuelCollectionWait(){
+ const text=fuelCollectionHold(),label=$('fuelCollectWait');
+ if(label.textContent!==text)label.textContent=text;
+ label.hidden=!text;
+ $('fuelCollectMore').disabled=!!text;
+}
+function fuelCollectionView(f,current,renew){
+ const box=$('fuelCollect'),count=f.found?.missing?.length;
+ box.hidden=!current||!count||renew||f.busy;
+ if(box.hidden)return;
+ $('fuelCollectCount').textContent='Réponses reçues · '+f.found.answered.length+' sur '+f.found.samples+' points';
+ const button=$('fuelCollectMore'),primary=$('fuelResume').hidden;
+ button.classList.toggle('primary',primary);
+ button.classList.toggle('ghost',!primary);
+ button.textContent=count===1?'Reprendre le point manquant':'Reprendre les '+count+' points manquants';
+ fuelCollectionWait();
+}
 function fuelAccessHold(g,brief=false){
  const service='routing:'+g.owner.routing.provider;
  const state=serviceWaits.get(service);
@@ -13889,9 +14017,10 @@ function fuelResumeView(g,f,current,renew){
  const root=$('fuelResume'),{station,paused,canPass,deferred}=guidanceAccessPlan(f);
  root.hidden=!current||!f.origin||renew||f.busy||!paused;
  const start=$('guidanceFuelSearch');
- start.classList.toggle('ghost',!root.hidden);
- start.classList.toggle('primary',root.hidden);
- start.textContent=root.hidden?'Chercher depuis ma position actuelle':'Nouvelle recherche depuis ma position';
+ const resume=!root.hidden||!!(current&&!renew&&!f.busy&&f.found?.partial);
+ start.classList.toggle('ghost',resume);
+ start.classList.toggle('primary',!resume);
+ start.textContent=!resume?'Chercher depuis ma position actuelle':'Nouvelle recherche depuis ma position';
  if(root.hidden){
   $('fuelResumePlace').textContent='';$('fuelResumeWait').textContent='';
   return;
@@ -13919,7 +14048,10 @@ function fuelCoverage(f,filtered,current){
   'Depuis la position relevée · '+span([plan.section.from,plan.section.to])+'.',
   answered.length+' sur '+plan.points.length+' points avec réponse · rayon '+km(settings.radius)+' km · écart maximal '+km(plan.maxGap)+' km.',
   plan.capped?'Plafond atteint · '+plan.requested+' points prévus avant limitation.':'',
+  f.found.issues.includes('conflict')?'Prix contradictoires pour une même date. Station écartée.':'',
+  f.found.issues.includes('outage')?'Rupture signalée. Station écartée.':'',
   failed?'Sans réponse exploitable · '+failed+'.':'',
+  f.found.timeouts?.length?'Délai dépassé · '+f.found.timeouts.length+'.':'',
   unrequested?'Points non interrogés · '+unrequested+'.':'',
   limited?'Réponses potentiellement tronquées · '+limited+' (100 lignes au plus par point).':'',
   unknown?'Étendue impossible à estimer.':gaps.length?
@@ -14192,6 +14324,7 @@ function guidanceFuelRender(g,f){
  const access=guidanceAccessPlan(f);
  const nextCount=Math.min(f.sampling?.group??20,access.fresh);
  fuelResumeView(g,f,current,renew);
+ fuelCollectionView(f,current,renew);
  $('guidanceFuelMore').hidden=!current||f.busy||!renew&&(access.paused||filtered.expired||!f.baseline||nextCount<=0);
  $('guidanceFuelMore').dataset.action=renew?'refresh':'more';
  $('guidanceFuelMore').textContent=renew?'Actualiser ma position et les stations':
@@ -14227,7 +14360,9 @@ async function guidanceFuelSearch(more=false,action=null){
  try{options=guidanceFuelRead();settings=guidanceSamplingRead();key=JSON.stringify([options,settings])}catch(e){$('guidanceFuelStatus').textContent=e.message;stationFeedback('guidanceFuelStatus');return}
  if(more&&(!f.key||f.key!==key||!f.origin||guidanceFuelRenew(g,f))){guidanceFuelRender(g,f);$('guidanceFuelStatus').textContent='Position à actualiser pour continuer. Utiliser « Actualiser ma position et les stations ».';stationFeedback('guidanceFuelStatus');return}
  // Do not discard the list or request a new fix during a known outage.
- const hold=fuelAccessHold(g);
+ const collect=more&&action==='collect';
+ if(collect&&!f.found?.missing?.length)return;
+ const hold=collect?fuelCollectionHold():fuelAccessHold(g);
  if(hold){
   if(guidanceAccessPlan(f).paused)fuelResumeView(g,f,true,guidanceFuelRenew(g,f));
   $('guidanceFuelStatus').textContent=$('fuelResume').hidden?hold:'Comparaison partielle. Guidage en pause.';
@@ -14238,8 +14373,8 @@ async function guidanceFuelSearch(more=false,action=null){
    $('guidanceFuelStatus').textContent=e.message;stationFeedback('guidanceFuelStatus');return;
   }
  }
- if(more&&guidanceAccessPlan(f).paused!==!!action)return;
- const quota=more?guidanceAccessContinue(f,action,settings.group):settings.group;
+ if(more&&!collect&&guidanceAccessPlan(f).paused!==!!action)return;
+ let quota=more&&!collect?guidanceAccessContinue(f,action,settings.group):settings.group;
  if(!quota)return;
  let verifying=false;
  const previous=!more&&f.origin&&f.rows.length&&f.options&&f.nodes?structuredClone({rows:f.rows.map(({path,...row})=>row),options:f.options,window:f.window,nodes:f.nodes,origin:f.origin}):null;
@@ -14247,7 +14382,7 @@ async function guidanceFuelSearch(more=false,action=null){
  if(!more){f.selected=null;f.review=null;f.distanceHint=null}
  f.options=options;f.sampling=settings;f.key=key;guidanceFuelRender(g,f);
  try{
-  if(!more){if(previous){f.previous=previous;$('guidanceFuelPrevious').open=false;}f.rows=[];f.queue=[];f.cursor=0;f.blocked=null;f.deferred.clear();f.rejected=0;f.noRoute=0;f.stalePrices=0;f.zoneError=false;f.geographicExcluded=0;f.geographicReasons=null;f.found=null;f.baseline=null;f.origin=null;f.expiryShown=false;guidanceFuelRender(g,f);$('guidanceFuelOrigin').textContent='Nouvelle position non encore confirmée. Guidage en pause ; '+f.remaining.length+' étape(s) conservée(s).';$('guidanceFuelStatus').textContent='Recherche de la position GPS…';const requested=Date.now(),origin=await guidanceFuelPosition(controller.signal);if(!current())return;
+  if(!more){if(previous){f.previous=previous;$('guidanceFuelPrevious').open=false;}f.rows=[];f.queue=[];f.cursor=0;f.outcomes=new Map();f.lastMarker=0;f.blocked=null;f.deferred.clear();f.rejected=0;f.noRoute=0;f.stalePrices=0;f.zoneError=false;f.geographicExcluded=0;f.geographicReasons=null;f.found=null;f.baseline=null;f.origin=null;f.expiryShown=false;guidanceFuelRender(g,f);$('guidanceFuelOrigin').textContent='Nouvelle position non encore confirmée. Guidage en pause ; '+f.remaining.length+' étape(s) conservée(s).';$('guidanceFuelStatus').textContent='Recherche de la position GPS…';const requested=Date.now(),origin=await guidanceFuelPosition(controller.signal);if(!current())return;
    if(f.replacing){
     if(!skipPositionValid(origin,requested,Date.now(),0))throw Error('Nouvelle position requise pour remplacer la station.');
     f.progress=skipTollProgress(g,origin);
@@ -14267,11 +14402,19 @@ async function guidanceFuelSearch(more=false,action=null){
     }
     throw Error(window.error);
    }
-   const scale=guidanceFuelScale(baseline.model,window.length);
-   f.origin=origin;f.nodes=nodes;f.baseline=baseline;f.basePath=guidanceFuelPath(baseline);f.window=window;const section=guidanceFuelSection(baseline.model,window,scale),plan={...stationSampling(section.coords,settings.spacing,settings.maxPoints),section};
+   f.origin=origin;f.nodes=nodes;f.baseline=baseline;f.basePath=guidanceFuelPath(baseline);f.window=window;
    $('guidanceFuelOrigin').textContent='Position relevée le '+new Date(origin.at).toLocaleString('fr-FR')+' · précision ±'+Math.ceil(origin.accuracy)+' m. Recherche de '+fmt(window.min,1)+' à '+fmt(window.max,1)+' km '+(window.limit?'avant la prochaine étape':'sur la suite du trajet')+'.'+
     (options.mode==='soon'?'':' Accès à la pompe compris dans ces limites.');
-   $('guidanceFuelStatus').textContent='Consultation des stations sur la portion choisie…';const found=await collectStations(section.coords,options.fuel,settings,plan,current,controller.signal);
+  }
+  let update='';
+  if(!more||collect){
+   const {baseline,nodes,window}=f,scale=guidanceFuelScale(baseline.model,window.length);
+   const previous=collect?f.found:null;
+   const section=previous?.plan.section??guidanceFuelSection(baseline.model,window,scale);
+   const plan=previous?.plan??{...stationSampling(section.coords,settings.spacing,settings.maxPoints),section};
+   $('guidanceFuelStatus').textContent=collect?'Consultation des points manquants…':'Consultation des stations sur la portion choisie…';
+   const found=await collectStations(section.coords,options.fuel,settings,plan,current,controller.signal,
+    {previous,expired:()=>guidanceFuelRenew(g,f)});
    if(!current())return;
    const selection=guidanceFuelSelection(baseline.model,nodes,window,f.replacing,scale);
    for(let i=0;i<found.stations.length;i++){
@@ -14284,9 +14427,29 @@ async function guidanceFuelSearch(more=false,action=null){
     selection.add(found.stations[i]);
    }
    const candidates=selection.finish();
+   if(guidanceFuelRenew(g,f))throw Error('Position à actualiser pour continuer.');
+   if(collect){
+    const waiting=guidanceAccessPlan(f).remaining;
+    const queue=fuelCollectionQueue(f,candidates);
+    const added=found.answered.length-previous.answered.length;
+    update=added?added+(added===1?' point récupéré. ':' points récupérés. '):'Aucune nouvelle réponse. ';
+    if(f.selected&&!queue.selected){
+     update+='Fiche modifiée ou retirée. Sélection à revoir. ';
+     for(const id of ['guidanceFuelRangeConsent','fuelVariantConsent','fuelApproachConsent'])$(id).checked=false;
+    }
+    Object.assign(f,queue);
+    // Filling the grid never retries a pending road check or skips a quota.
+    if(!added||waiting||fuelAccessHold(g))quota=0;
+   }else{
+    f.queue=candidates.rows;f.geographicExcluded=candidates.excluded;f.geographicReasons=candidates.reasons;
+   }
    f.found=found;f.footprint=guidanceFuelFootprint(found);
-   f.queue=candidates.rows;f.geographicExcluded=candidates.excluded;f.geographicReasons=candidates.reasons;
    const services=[...new Set([...options.services,...found.stations.flatMap(s=>s.services||[])])].sort((a,b)=>a.localeCompare(b,'fr'));$('guidanceFuelServices').innerHTML=services.map(x=>'<label class="check-label"><input type="checkbox" data-guidance-service value="'+escapeHtml(x)+'" '+(options.services.includes(x)?'checked':'')+'> '+escapeHtml(x)+'</label>').join('');
+  }
+  if(f.found&&!f.found.answered.length){
+   f.problem=(f.found.timeouts.length?'Délai du service carburants dépassé. ':'Service carburants indisponible. ')+
+    'Recherche incomplète. Guidage en pause.';
+   $('guidanceFuelStatus').textContent=f.problem;stationFeedback('guidanceFuelStatus');return;
   }
   const end=Math.min(f.cursor+quota,f.queue.length);
   while(f.cursor<end){
@@ -14295,26 +14458,28 @@ async function guidanceFuelSearch(more=false,action=null){
    const s=f.queue[f.cursor];
    $('guidanceFuelStatus').textContent='Vérification routière de la station '+(f.cursor+1)+' sur '+f.queue.length+'…';
    if(!priceFreshness(s.updated,Date.now(),s.receivedAt).eligible){
-    guidanceAccessComplete(f);f.stalePrices++;continue;
+    guidanceAccessComplete(f,'stalePrices');f.stalePrices++;continue;
    }
    verifying=true;
    let data;
    try{data=await guidanceFetch(g,guidanceFuelNodes(f.nodes,s),null,controller.signal,f.origin,f.progress)}
    catch(e){
     if(!current()||!e.noRoute||guidanceFuelRenew(g,f))throw e;
-    guidanceAccessComplete(f);f.noRoute++;verifying=false;continue;
+    guidanceAccessComplete(f,'noRoute');f.noRoute++;verifying=false;continue;
    }
    if(!current())return;
    if(guidanceFuelRenew(g,f))throw Error('Position à actualiser pour continuer.');
    const row=guidanceAccessScore(s,data,f.baseline,options);
-   if(row)f.rows.push({...row,path:guidanceFuelPath(data),number:f.rows.length+1});
+   if(row)f.rows.push({...row,path:guidanceFuelPath(data),number:++f.lastMarker});
    else f.rejected++;
-   guidanceAccessComplete(f);verifying=false;
+   guidanceAccessComplete(f,row?'row':'rejected');verifying=false;
   }
   const plan=guidanceAccessPlan(f);
-  $('guidanceFuelStatus').textContent=plan.deferred?
-   (plan.paused?'Comparaison partielle. Guidage en pause.':'Comparaison partielle · '+plan.deferred+' de côté.'):
-   plan.remaining?'Groupe terminé · '+plan.remaining+' à vérifier.':'Comparaison terminée pour ce groupe.';
+  const progress=plan.paused?'Comparaison partielle. Guidage en pause.':
+   plan.deferred?'Comparaison partielle · '+plan.deferred+' de côté.':
+   plan.remaining?plan.remaining+' à vérifier.':
+   f.found.partial?'Recherche incomplète.':'Comparaison terminée pour ce groupe.';
+  $('guidanceFuelStatus').textContent=update+progress;
  }catch(e){
   if(guidanceFuelCurrent(g,f)&&f.controller===controller&&f.key===key){
    const cancelled=controller.signal.aborted;
@@ -14336,7 +14501,7 @@ async function guidanceFuelSearch(more=false,action=null){
    f.busy=false;f.controller=null;guidanceFuelRender(g,f);
    // Surface the recovery actions even when the keyboard or a small screen
    // left the submit button at the bottom. Keep focus if the user moved on.
-   if(action&&!f.problem&&[document.body,$('guidanceFuelDialog'),$('fuelResumeRetry'),$('fuelResumePass')].includes(document.activeElement))
+   if(action&&!f.problem&&[document.body,$('guidanceFuelDialog'),$('fuelResumeRetry'),$('fuelResumePass'),$('fuelCollectMore')].includes(document.activeElement))
     stationFeedback('guidanceFuelStatus');
    if(!$('fuelEmpty').hidden&&!f.problem&&
     [document.body,$('guidanceFuelDialog'),$('guidanceFuelSearch'),$('guidanceFuelMore')].includes(document.activeElement))
@@ -14839,6 +15004,7 @@ function bindGuidanceFuel(){
  $('fuelVariantConsent').addEventListener('change',()=>{if(guidance?.fuel)guidanceFuelRender(guidance,guidance.fuel)});
  $('fuelApproachConsent').addEventListener('change',()=>{if(guidance?.fuel)guidanceFuelRender(guidance,guidance.fuel)});
  $('guidanceFuelRangeConsent').addEventListener('change',()=>{if(guidance?.fuel)guidanceFuelRender(guidance,guidance.fuel)});
+ $('fuelCollectMore').addEventListener('click',()=>guidanceFuelSearch(true,'collect'));
  $('fuelResumeRetry').addEventListener('click',()=>guidanceFuelSearch(true,'retry'));
  $('fuelResumePass').addEventListener('click',()=>guidanceFuelSearch(true,'pass'));
  $('guidanceFuelMore').addEventListener('click',()=>guidanceFuelSearch($('guidanceFuelMore').dataset.action!=='refresh'));$('guidanceFuelCancel').addEventListener('click',()=>guidance?.fuel?.controller?.abort());$('guidanceFuelCards').addEventListener('click',e=>{const b=e.target.closest('[data-guidance-station]');if(b)guidanceFuelSelect(b.dataset.guidanceStation)});$('guidanceFuelApply').addEventListener('click',guidanceFuelApply);$('guidanceFuelBack').addEventListener('click',guidanceFuelBack);
