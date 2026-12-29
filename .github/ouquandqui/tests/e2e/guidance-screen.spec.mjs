@@ -179,7 +179,10 @@ test('écran • interruption du premier chargement, aucune activation au retour
  await visibility(page,true);done();h.control.reply=null;await visibility(page,false);
  await expect(status(page)).toContainText('Préparation interrompue');await expect(run(page)).toContainText('Démarrer');
  expect(await state(page)).toMatchObject({requests:[],watches:0});
- await run(page).click();await fix(page,start);await expect(stats(page)).toBeVisible();await stable(page,h);
+ await run(page).click();
+ // After cancellation the route loads again before the first GPS subscription.
+ await expect.poll(()=>watches(page)).toBe(1);
+ await fix(page,start);await expect(stats(page)).toBeVisible();await stable(page,h);
 });
 test('écran • écart en cours de calcul, retour sans consigne ni redémarrage automatique',async({page})=>{
  const h=await device(page);await drive(page);const count=h.calls.length;
