@@ -561,3 +561,92 @@ test('pompe • nouvelle origine datée, arrêt et position ponctuelle obligatoi
  const after=engine.guidanceRangeAdvance(current,{...roadState,progress:600,last:{...roadFix,at:t+10000}},1,t+10000);
  assert.equal(after.remaining,89.9);assert.equal(after.consumedKm,.1);
 });
+
+// The banner compares a confirmed estimate with the road to the next
+// station, not the straight-line gap or the distance to the final town.
+vm.runInContext(fs.readFileSync('../../ouquandqui/app.js','utf8').split('// BEGIN GUIDANCE FUEL MODEL\n')[1].split('// END GUIDANCE FUEL MODEL')[0],engine);
+function forecastCase({provider='osrm',direct=false,offset=0,kind='station'}={}){
+ const via=point(120,130);
+ const coords=direct?[start,end]:[start,via,end];
+ const nodes=coords.map(([x,y],i)=>({point:[y,x],kind:i===0?'start':i===coords.length-1?'end':kind}));
+ nodes[1].point[0]+=offset/111195;
+ const route=road(coords,provider),model=engine.guidanceModel(route,provider,nodes);
+ const state=tick(model,null,start,0);
+ const estimate=engine.guidanceRangeDeclare({mode:'km',amount:31,km:31,reserve:30,cons:5},state,0,now);
+ return {model,state,estimate,route};
+}
+function forecast({model,state,estimate},range=estimate.remaining,reserve=estimate.reserve,at=now){
+ return engine.guidanceRangeOutlook(model,state,{...estimate,remaining:range,reserve},0,at);
+}
+for(const provider of ['ign','osrm']){
+ test(provider+' • la station sur la première portion prime sur la destination',()=>{
+  const h=forecastCase({provider});
+  const t=forecast(h,30.2);
+  assert.equal(t.kind,'station');assert.equal(t.state,'reserve');
+  assert.ok(Math.abs(t.access*1000-h.route.legs[0].distance)<.001);
+  assert.ok(t.access>.249&&t.access<.251);assert.ok(t.remaining>29.94&&t.remaining<29.96);
+  assert.equal(forecast(h,30.3).state,'margin');
+  const end=forecast(forecastCase({provider,direct:true}),.3,0);
+  assert.equal(end.kind,'end');assert.equal(end.state,'short');assert.ok(end.access>.94);
+ });
+}
+test('seuils au mètre • le classement précède l’arrondi',()=>{
+ const h=forecastCase();
+ const leg=h.model.ends[0],step=h.model.steps[0];
+ step.roadMeters+=250-leg.roadMeters;leg.roadMeters=250;
+ for(const [km,reserve,state] of [[.249,0,'short'],[.25,0,'empty'],[.251,0,'margin'],[30.249,30,'reserve'],
+   [30.25,30,'limit'],[30.251,30,'margin'],[1,30,'low'],[0,0,'short']]){
+  assert.equal(forecast(h,km,reserve).state,state);
+ }
+});
+test('distances routières • fraction courante et instructions suivantes sans double débit',()=>{
+ const h=forecastCase(),step=h.model.steps[0];
+ step.roadMeters=126;h.model.steps[1].roadMeters=130;h.model.ends[0].roadMeters=256;
+ h.state.projectedAt=h.state.progress=step.end/2;
+ h.estimate.anchor.progress=h.state.progress;
+ assert.ok(Math.abs(forecast(h).access-.193)<1e-10);
+ h.state.projectedAt=h.state.progress=step.end;
+ h.estimate.anchor.progress=step.end;
+ assert.ok(Math.abs(forecast(h).access-.130)<1e-10);
+});
+test('aucune prévision avec une portée périmée ou une position non qualifiée',()=>{
+ const h=forecastCase();
+ assert.ok(forecast(h,31,30,now+15000));
+ for(const t of [now-1,now+15001,NaN])assert.equal(forecast(h,31,30,t),null);
+ for(const patch of [{status:'paused'},{status:'uncertain'},{status:'offroute'},{status:'stop'},
+  {status:'arrived'},{entry:{}},{fork:{}},{stationVisit:{}},{last:null},{confirmedAt:now-1}]){
+  assert.equal(forecast({...h,state:{...h.state,...patch}}),null);
+ }
+ const anchor=h.estimate.anchor;
+ for(const patch of [{status:'pending'},{status:'stale'},{anchor:null},{anchor:{...anchor,leg:1}},
+  {anchor:{...anchor,revision:1}},{updatedAt:now-1},{remaining:null},{reserve:NaN}]){
+  assert.equal(forecast({...h,estimate:{...h.estimate,...patch}}),null);
+ }
+});
+test('accès incomplet • aucune marge sur une station en retrait, une destination décalée ou une rencontre',()=>{
+ for(const options of [{offset:90},{direct:true,offset:90},{kind:'pickup'},{kind:'dropoff'}]){
+  const t=forecast(forecastCase(options));
+  assert.equal(t.state,'unknown');assert.ok(!('margin' in t));assert.ok(!('access' in t));
+ }
+});
+test('portions incomplètes ou incohérentes • ne pas supposer une distance nulle',()=>{
+ for(const damage of [
+  h=>h.model.steps.shift(),h=>h.model.steps.splice(1,1),h=>h.model.steps[0].roadMeters=null,
+  h=>h.model.steps[0].end=NaN,h=>h.model.steps[1].at+=20,h=>h.model.ends[0].roadMeters+=50,
+  h=>h.state.projectedAt=-1,h=>h.model.ends[0].roadMeters=0
+ ]){
+  const h=forecastCase();damage(h);assert.equal(forecast(h).state,'unknown');
+ }
+});
+test('raccourci • deux relevés stables, vitesse absente possible, fin au mouvement',()=>{
+ const f=(seconds,speed=0,offset=0,accuracy=4)=>({at:now+seconds*1000,speed,point:point(offset,0),accuracy});
+ const first=engine.guidanceRangeRest(null,f(0),now);
+ assert.ok(!first.stopped);
+ assert.ok(!engine.guidanceRangeRest(first,f(1),now+1000).stopped);
+ const still=engine.guidanceRangeRest(first,f(2,null),now+2000);
+ assert.ok(still.stopped);
+ for(const last of [f(3,3),f(3,0,8),f(3,0,0,35),f(13)]){
+  assert.ok(!engine.guidanceRangeRest(still,last,last.at)?.stopped);
+ }
+ assert.equal(engine.guidanceRangeRest(still,f(3),now+8000),null);
+});

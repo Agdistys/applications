@@ -329,6 +329,10 @@ html{scroll-padding-bottom:calc(var(--bottom-nav-height) + 12px)}
 #guidancePumpOpen{width:100%;margin-top:8px;min-height:46px;color:var(--gold);border-color:var(--gold);white-space:normal;overflow-wrap:anywhere}
 #guidanceRangeForm :is(button,input,select){min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 #guidanceRangeDialog{overflow-wrap:anywhere;scroll-padding-block:5rem 1rem}
+#guidanceFuelRangeReuse[data-review]{display:block;color:var(--gold);border-color:var(--gold);width:100%;margin-block:8px;min-height:44px;white-space:normal;overflow-wrap:anywhere;line-height:1.4}
+#guidanceRangeForecast{font-weight:600;line-height:1.45}
+#guidanceDialog #guidanceFuelOpen:is([data-range-action="search"],[data-range-action="replace"]){background:var(--gold);color:#09090e;border-color:var(--gold);font-weight:700}
+#guidanceRangeAlert[data-level="short"]{border-color:var(--red);color:var(--red);font-weight:700}
 #guidanceRangeAlert{margin:6px 0;border-left:3px solid #f3cd7a;padding:6px 10px;color:#f3cd7a}
 #guidanceInfo ol{padding-left:24px}#guidanceInfo li{margin:8px 0}
 @media(max-width:600px){
@@ -402,7 +406,11 @@ html[data-map-theme=night] .leaflet-control-attribution{background:#18181de8!imp
 /* Connected guidance: four primary controls, supporting actions on request. */
 .trip-shortcuts{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}.trip-shortcuts button{min-height:44px;margin:0}
 .guidance-map-wrap{position:relative;min-height:0}.guidance-map-wrap #guidanceFollow{position:absolute;right:10px;bottom:calc(20px + 1.8rem);z-index:500;min-height:48px;background:var(--panel)}
-.guidance-primary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:8px;align-items:stretch}
+/* With enlarged text, keep each action legible on two rows. */
+@container guidance-controls (max-width:20em){
+ .guidance-primary:has(#guidanceFuelOpen:not([hidden])) > *{grid-column:span 2}
+}
+.guidance-primary{container:guidance-controls / inline-size;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:8px;align-items:stretch}
 .guidance-primary>button,.guidance-primary .guidance-actions button,.guidance-primary .guidance-voice{min-width:0;min-height:54px;margin:0;padding:8px 4px;font-size:.88rem;line-height:1.35;overflow-wrap:anywhere;white-space:normal}
 .guidance-primary .guidance-actions{display:flex;flex-direction:column;margin:0;gap:4px}.guidance-primary .guidance-actions button{width:100%;flex:1}
 .guidance-primary .guidance-voice{display:flex;flex-direction:column;justify-content:center;gap:2px;border:1px solid var(--line);border-radius:8px}.guidance-primary .guidance-voice input{width:20px;height:20px;margin:0}
@@ -873,6 +881,8 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
  #guidanceDialog .guidance-arrow{font-size:2.4rem}
  #guidanceDialog #guidanceNetwork{grid-area:3/1}
  #guidanceDialog #guidanceStatus{grid-area:4/1}
+ #guidanceDialog #guidanceRangeAlert{grid-area:5/1;margin-block:4px 0}
+ #guidanceDialog:has(#guidanceRangeAlert:not([hidden])) .guidance-primary{grid-area:6/1/8/2}
  #guidanceDialog .guidance-primary{grid-area:5/1/8/2;align-self:start;grid-template-columns:repeat(4,minmax(0,1fr))}
  #guidanceDialog .guidance-primary:has(#guidanceFuelOpen[hidden]){grid-template-columns:repeat(3,minmax(0,1fr))}
  #guidanceDialog .guidance-map-wrap{grid-area:1/2/6/3}
