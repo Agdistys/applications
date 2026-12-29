@@ -3998,8 +3998,31 @@ function distSeg(p,a,b){
   const vx=bx-ax,vy=by-ay,wx=px-ax,wy=py-ay,c=vx*vx+vy*vy,t=c?Math.max(0,Math.min(1,(wx*vx+wy*vy)/c)):0;
   return Math.hypot(px-(ax+t*vx),py-(ay+t*vy));
 }
-function distRoute(p,c){
-  let m=Infinity;for(let i=1;i<c.length;i++)m=Math.min(m,distSeg(p,c[i-1],c[i]));return m;
+// The collection corridor uses lat/lon and kilometres, unlike the GPS model.
+// Only skip blocks that cannot intersect the radius in distSeg's projection.
+function stationCorridor(coords,radius){
+ const blocks=[];
+ for(let start=0;start<coords.length-1;start+=32){
+  const end=Math.min(start+32,coords.length-1);
+  let south=Infinity,north=-Infinity,west=Infinity,east=-Infinity;
+  for(let i=start;i<=end;i++){
+   const [lat,lon]=coords[i];
+   south=Math.min(south,lat);north=Math.max(north,lat);
+   west=Math.min(west,lon);east=Math.max(east,lon);
+  }
+  blocks.push({start,end,south,north,west,east});
+ }
+ return ({lat,lon})=>{
+  const p=[lat,lon],scale=111.32*Math.cos(lat*Math.PI/180);
+  for(const b of blocks){
+   if(Math.max(0,b.south-lat,lat-b.north)*110.574>radius+1e-9||
+      Math.max(0,b.west-lon,lon-b.east)*scale>radius+1e-9)continue;
+   for(let i=b.start;i<b.end;i++){
+    if(distSeg(p,coords[i],coords[i+1])<=radius)return true;
+   }
+  }
+  return false;
+ };
 }
 function stationSampling(coords,spacing,maxPoints){
  if(!Array.isArray(coords)||coords.length<2||coords.some(p=>!Array.isArray(p)||p.length<2||!Number.isFinite(p[0])||Math.abs(p[0])>90||!Number.isFinite(p[1])||Math.abs(p[1])>180))throw new Error('Tracé de présélection invalide.');
@@ -4088,7 +4111,7 @@ async function collectStations(coords,fuel,settings,plan,isCurrent=()=>true,sign
     if(waitMessage){unrequested=pts.length-i-batch.length;break}
   }
   const uniq=new Map();all.forEach(s=>uniq.set(s.id,s));
-  const arr=[...uniq.values()].filter(s=>distRoute([s.lat,s.lon],plan.section.coords)<=settings.radius),partial=failed>0||unrequested>0;
+  const arr=[...uniq.values()].filter(stationCorridor(plan.section.coords,settings.radius)),partial=failed>0||unrequested>0;
   health("hFuel",partial?'err':arr.length?'ok':'err',partial?'carburants partiels':arr.length?'carburants ✓':'carburants ✕');
   if(!arr.length&&waitMessage)throw new Error(waitMessage+' Recherche incomplète ; aucune absence de station déduite.');
   if(failed===pts.length)throw new Error("Service carburants indisponible. Le trajet reste disponible. Impossible de vérifier les stations dans cette zone.");
@@ -9437,9 +9460,11 @@ function guidanceIndex(segments){
  guidanceIndexes.set(segments,{length:segments.length,roots});
  return roots;
 }
-function guidanceCandidates(segments,leg,point,cutoff){
+// Tracking uses one leg and a fixed distance. Stations need every leg and
+// every hit within a margin of the nearest, including mutually distant visits.
+function guidanceProjections(segments,point,{leg=null,cutoff=null,margin=0}){
  const [x,y]=point,scale=111195*Math.cos(y*Math.PI/180),matches=[];
- let nearest=null,first=Infinity;
+ let nearest=null,first=Infinity,radius=cutoff??Infinity;
  // The latitude used by guidanceProjection is a mean of the fix and
  // endpoints. The smallest of their scales is a conservative lower bound.
  function bound(node){
@@ -9450,7 +9475,7 @@ function guidanceCandidates(segments,leg,point,cutoff){
  function visit(node,distance){
   // Keep the true nearest even off route. Never prune by prior progress:
   // a crossing or return road can be far away in the order of the trace.
-  if(nearest&&distance>Math.max(cutoff,nearest.offset)+1e-6)return;
+  if(nearest&&distance>Math.max(radius,nearest.offset)+1e-6)return;
   if(node.left){
    const a=bound(node.left),b=bound(node.right);
    if(a<=b){visit(node.left,a);visit(node.right,b)}
@@ -9459,11 +9484,20 @@ function guidanceCandidates(segments,leg,point,cutoff){
   }
   for(let i=node.start;i<node.end;i++){
    const hit=guidanceProjection(point,segments[i]);
-   if(!nearest||hit.offset<nearest.offset||hit.offset===nearest.offset&&i<first){nearest=hit;first=i}
-   if(hit.offset<=cutoff)matches.push({hit,i});
+   if(!nearest||hit.offset<nearest.offset||hit.offset===nearest.offset&&i<first){
+    nearest=hit;first=i;
+    if(cutoff===null)radius=hit.offset+margin;
+   }
+   if(hit.offset<=radius)matches.push({hit,i});
   }
  }
- for(const root of guidanceIndex(segments).get(leg)||[])visit(root,bound(root));
+ const index=guidanceIndex(segments);
+ const groups=leg===null?index.values():[index.get(leg)||[]];
+ for(const roots of groups)for(const root of roots)visit(root,bound(root));
+ return {nearest,matches,radius};
+}
+function guidanceCandidates(segments,leg,point,cutoff){
+ const {nearest,matches}=guidanceProjections(segments,point,{leg,cutoff});
  if(!matches.length)return nearest?[nearest]:[];
  // Preserve the stable order of the original full scan for exact ties.
  return matches.sort((a,b)=>a.hit.offset-b.hit.offset||a.i-b.i).map(m=>m.hit);
@@ -10296,20 +10330,23 @@ function guidanceFuelWindow(options,baseline,replacing){
 // STA-08. Two distant visits to the same place can belong to one leg.
 // Contiguous segments on one approach count only once, regardless of density.
 function guidanceFuelLocation(p,model){
- const hits=model.segments.map(segment=>guidanceProjection(p,segment));
- const best=hits.reduce((a,b)=>!a||a.offset>b.offset?b:a,null);
+ const {nearest:best,matches,radius:close}=guidanceProjections(model.segments,p,{margin:20});
  if(!best||!Number.isFinite(best.at)||!Number.isFinite(best.offset))return {reason:'ambiguous'};
- const close=best.offset+20;
- let low=Infinity,high=-Infinity;
- for(let i=0;i<hits.length;i++){
-  const hit=hits[i];
+ // Earlier hits may have been collected before the radius shrank. Compare
+ // against its final value and restore the endpoints in original trace order.
+ let low=null,high=null;
+ for(const match of matches){
+  const {hit,i}=match;
   if(hit.offset>close)continue;
   if(hit.leg!==best.leg&&Math.abs(hit.at-best.at)>100)return {reason:'ambiguous'};
-  if(hit.leg===best.leg){low=Math.min(low,i);high=Math.max(high,i)}
+  if(hit.leg===best.leg){
+   if(!low||i<low.i)low=match;
+   if(!high||i>high.i)high=match;
+  }
  }
  // A contiguous interval inside the tolerance is not a second passage.
- if(high>low&&hits[high].at-hits[low].at>100){
-  for(let i=low;i<high;i++){
+ if(low&&high&&high.hit.at-low.hit.at>100){
+  for(let i=low.i;i<high.i;i++){
    if(guidanceMeters(model.segments[i].b,p)>close)return {reason:'ambiguous'};
   }
  }
@@ -10318,17 +10355,25 @@ function guidanceFuelLocation(p,model){
   (p[1]-first.a[1])*(first.b[1]-first.a[1]))<0;
  return behind?{reason:'behind'}:{best};
 }
-function guidanceFuelCandidates(stations,model,nodes,window,replacing=null){
+function guidanceFuelSelection(model,nodes,window,replacing=null){
  const reserved=nodes.filter(n=>n.kind==='station'),seen=new Set(),rows=[],reasons={behind:0,ambiguous:0};let excluded=0;
- for(const s of stations){
-  if(!s.id||s.id==='undefined'||seen.has(s.id)||reserved.some(node=>sameFuelStop(s,node))||sameFuelStop(s,replacing)||![s.lat,s.lon,s.price].every(Number.isFinite)||Math.abs(s.lat)>90||Math.abs(s.lon)>180||s.price<=.2||s.price>=4){excluded++;continue}seen.add(s.id);
+ function add(s){
+  if(!s.id||s.id==='undefined'||seen.has(s.id)||reserved.some(node=>sameFuelStop(s,node))||sameFuelStop(s,replacing)||![s.lat,s.lon,s.price].every(Number.isFinite)||Math.abs(s.lat)>90||Math.abs(s.lon)>180||s.price<=.2||s.price>=4){excluded++;return}seen.add(s.id);
   const {best,reason}=guidanceFuelLocation([s.lon,s.lat],model);
-  if(reason){reasons[reason]++;excluded++;continue}
+  if(reason){reasons[reason]++;excluded++;return}
   const progress=best.at/model.meters*window.length;
-  if(replacing&&best.leg!==0||!Number.isFinite(progress)||progress<window.min||progress>window.max){excluded++;continue}
+  if(replacing&&best.leg!==0||!Number.isFinite(progress)||progress<window.min||progress>window.max){excluded++;return}
   rows.push({...s,progress,insertion:best.leg+1});
  }
- rows.sort((a,b)=>window.mode==='around'?Math.abs(a.progress-window.target)-Math.abs(b.progress-window.target)||a.id.localeCompare(b.id):a.progress-b.progress||a.id.localeCompare(b.id));return {rows,excluded,reasons};
+ function finish(){
+  rows.sort((a,b)=>window.mode==='around'?Math.abs(a.progress-window.target)-Math.abs(b.progress-window.target)||a.id.localeCompare(b.id):a.progress-b.progress||a.id.localeCompare(b.id));return {rows,excluded,reasons};
+ }
+ return {add,finish};
+}
+function guidanceFuelCandidates(stations,model,nodes,window,replacing=null){
+ const selection=guidanceFuelSelection(model,nodes,window,replacing);
+ for(const station of stations)selection.add(station);
+ return selection.finish();
 }
 function guidanceFuelExclusions(reasons){
  if(!reasons)return '';
@@ -13235,7 +13280,21 @@ async function guidanceFuelSearch(more=false){
    const window=guidanceFuelWindow(options,baseline,f.replacing);if(!window.valid){f.zoneError=options.mode==='around';throw Error(window.error+' Longueur restante : '+fmt(window.length,1)+' km.')}
    f.origin=origin;f.nodes=nodes;f.baseline=baseline;f.basePath=guidanceFuelPath(baseline);f.window=window;const section=stationCollectionSection(baseline.model.points.map(p=>[p[1],p[0]]),window,'window'),plan={...stationSampling(section.coords,settings.spacing,settings.maxPoints),section};
    $('guidanceFuelOrigin').textContent='Position relevée le '+new Date(origin.at).toLocaleString('fr-FR')+' · précision ±'+Math.ceil(origin.accuracy)+' m. Recherche de '+fmt(window.min,1)+' à '+fmt(window.max,1)+' km sur la suite du trajet ; '+f.remaining.length+' étape(s) conservée(s).';
-   $('guidanceFuelStatus').textContent='Consultation des stations sur la portion choisie…';const found=await collectStations(section.coords,options.fuel,settings,plan,current,controller.signal);if(!current())return;f.found=found;f.footprint=guidanceFuelFootprint(found);const candidates=guidanceFuelCandidates(found.stations,baseline.model,nodes,window,f.replacing);f.queue=candidates.rows;f.geographicExcluded=candidates.excluded;f.geographicReasons=candidates.reasons;
+   $('guidanceFuelStatus').textContent='Consultation des stations sur la portion choisie…';const found=await collectStations(section.coords,options.fuel,settings,plan,current,controller.signal);
+   if(!current())return;
+   const selection=guidanceFuelSelection(baseline.model,nodes,window,f.replacing);
+   for(let i=0;i<found.stations.length;i++){
+    if(i&&i%64===0){
+     $('guidanceFuelStatus').textContent='Repérage des stations sur le trajet… '+i+' / '+found.stations.length;
+     await new Promise(resolve=>setTimeout(resolve,0));
+     if(controller.signal.aborted)throw Error('Recherche interrompue.');
+     if(!current())return;
+    }
+    selection.add(found.stations[i]);
+   }
+   const candidates=selection.finish();
+   f.found=found;f.footprint=guidanceFuelFootprint(found);
+   f.queue=candidates.rows;f.geographicExcluded=candidates.excluded;f.geographicReasons=candidates.reasons;
    const services=[...new Set([...options.services,...found.stations.flatMap(s=>s.services||[])])].sort((a,b)=>a.localeCompare(b,'fr'));$('guidanceFuelServices').innerHTML=services.map(x=>'<label class="check-label"><input type="checkbox" data-guidance-service value="'+escapeHtml(x)+'" '+(options.services.includes(x)?'checked':'')+'> '+escapeHtml(x)+'</label>').join('');
   }
   const end=Math.min(f.cursor+settings.group,f.queue.length);
