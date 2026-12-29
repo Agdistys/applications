@@ -302,6 +302,7 @@
               <button class="ghost" type="button" data-preparation-target="liters">Quantité et autonomie</button>
               <button class="ghost" type="button" data-preparation-target="maxDetourKm">Filtres</button>
             </nav>
+          <p id="variantRequest" class="note" hidden>Sur cette variante, chaque demande vérifie le tracé complet avec une station. Les changements de trajet restent hors classement.</p>
           <button id="stationsBtn" class="primary">Chercher les stations</button>
           <button id="cancelStationsBtn" class="ghost" type="button" hidden>Arrêter la recherche</button>
           <p id="fuelStatus" class="note" role="status" aria-live="polite"></p>
@@ -345,7 +346,7 @@
           </details>
           <div id="stationEmpty" hidden><p id="stationEmptyNote" class="note" role="status"></p><div class="row-actions"><button id="widenStationWindow" class="ghost" type="button">Élargir la zone</button><button id="editStationFuel" class="ghost" type="button">Modifier le carburant</button><button id="editStationFilters" class="ghost" type="button">Modifier les filtres</button></div></div>
           <div id="stationSummary" class="summary" tabindex="-1" role="group" aria-label="Résumé des stations comparées" hidden><div class="metric"><b id="stationCount">—</b><small>stations reçues</small></div><div class="metric"><b id="testedCount">—</b><small>comparées dans la zone</small></div><div class="metric"><b id="eligibleCount">—</b><small>après les filtres</small></div></div>
-          <section id="stationCoverage" class="coverage-summary" hidden tabindex="-1" aria-label="Couverture de la recherche"><p id="stationCoverageBrief" class="note"></p><details class="explanation"><summary>Détail de la recherche</summary><p id="stationCoverageDetails" class="note"></p><p id="stationContinuationMethod" class="note"></p></details></section>
+          <section id="stationCoverage" class="coverage-summary" hidden tabindex="-1" aria-label="Couverture de la recherche"><p id="variantCheckNote" class="note" hidden></p><p id="stationCoverageBrief" class="note"></p><details class="explanation"><summary>Détail de la recherche</summary><p id="stationCoverageDetails" class="note"></p><p id="stationContinuationMethod" class="note"></p></details></section>
           <div id="stationContinuation" hidden><p id="stationContinuationNote" class="note"></p><button id="continueStationsBtn" class="ghost" type="button" aria-describedby="stationContinuationNote">Comparer les candidates suivantes</button></div>
           <div class="station-clock" id="stationClockNotice" hidden><span id="stationClockText"></span><button class="ghost" id="stationClockNow" type="button">Partir maintenant</button></div>
           <p id="stationFilterStatus" class="note" role="status" hidden></p>
@@ -376,6 +377,11 @@
             </div>
             <p id="stationResultReadout" class="note" role="status" aria-atomic="true"></p>
             <nav class="preparation-links" aria-label="Modifier les résultats des stations"><button id="stationsMapLink" class="ghost" type="button" data-map-open="stations">Voir la carte</button><button class="ghost" type="button" data-preparation-target="stationPriceView">Fraîcheur des prix</button><button class="ghost" type="button" data-preparation-target="maxDetourKm">Filtres</button><button class="ghost" type="button" data-preparation-target="stationsBtn">Revenir à la recherche</button></nav></section>
+          <details id="stationVariants" hidden>
+            <summary id="variantSummary">Autres tracés hors classement</summary>
+            <p class="note" id="variantHelp"></p>
+            <div id="variantStations"></div>
+          </details>
           <nav class="station-pagination" data-station-pagination="top" aria-label="Pages des stations" hidden><p class="note" data-station-page-status role="status"></p><div class="preparation-links"><button type="button" class="ghost" data-station-page="first" aria-controls="stationCards">Première page</button><button type="button" class="ghost" data-station-page="previous" aria-controls="stationCards">Page précédente</button><button type="button" class="ghost" data-station-page="next" aria-controls="stationCards">Page suivante</button></div><p class="note">Fiches déjà comparées : changer de page ne lance aucune recherche.</p></nav>
           <div id="stationCards" class="cards"></div>
           <nav class="station-pagination" data-station-pagination="bottom" aria-label="Pages des stations · fin de liste" hidden><p class="note" data-station-page-status></p><div class="preparation-links"><button type="button" class="ghost" data-station-page="first" aria-controls="stationCards">Première page</button><button type="button" class="ghost" data-station-page="previous" aria-controls="stationCards">Page précédente</button><button type="button" class="ghost" data-station-page="next" aria-controls="stationCards">Page suivante</button></div></nav>
@@ -930,6 +936,10 @@
   <p id="stationPreviewContext" class="note"></p><p id="stationPreviewStatus" role="status" class="note"></p>
   <div id="stationPreviewBody" hidden>
     <p id="stationPreviewDifference"></p>
+    <div id="variantWarning" hidden>
+      <p id="variantDelta"></p>
+      <label class="check-label"><input id="acceptVariant" type="checkbox"> Accepter ce trajet hors classement pour cet arrêt</label>
+    </div>
     <label class="check-label"><input id="stationPreviewReference" type="checkbox" checked> Afficher aussi le trajet actuel en bleu clair pointillé</label>
     <div id="stationPreviewMap" role="region" aria-label="Carte de comparaison des trajets" hidden></div>
     <svg id="stationPreviewSvg" viewBox="0 0 600 360" role="img" aria-label="Schéma comparant le trajet actuel et la proposition avec station"></svg>
