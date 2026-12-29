@@ -4333,10 +4333,54 @@ function refreshStationMap(visible,fit=false){
   showOnMap(coords,points,chosen||null,trip.a,trip.b,chosen?`${trip.label} · arrêt ${chosen.city}`:trip.label,fit);
 }
 const STATION_LIST_SIZE=20;
-const stationListPage={index:0,ids:[],signature:''};
+const stationListPage={index:0,ids:[],signature:'',pointIds:'',descending:false};
+// BEGIN PREPARATION ORDER MODEL
+function stationListOrder(visible,mode,key,descending,archival,winners){
+ const byDistance=(a,b)=>a.distanceFromStart-b.distanceFromStart||a.number-b.number;
+ if(archival)return [...visible].sort(byDistance);
+ if(key==='recommended'){
+  const leaders=winners.flatMap(([,wins])=>visible.filter(wins).sort(byDistance));
+  const nearest=mode==='soon'?[...visible].sort(byDistance).slice(0,3):[];
+  return [...new Map([...nearest,...leaders].map(s=>[s.id,s])).values()];
+ }
+ // Invert only the chosen criterion. Ties keep the same nearby station
+ // first, then its permanent point number, irrespective of page or direction.
+ const value=key==='cost'?s=>Math.round(s.real*100):
+  key==='price'?s=>Math.round(s.price*1000):
+  key==='detour'?s=>s.extraMin:s=>s.distanceFromStart;
+ const sign=descending?-1:1;
+ return [...visible].sort((a,b)=>sign*(value(a)-value(b))||
+  (key==='detour'?a.extraKm-b.extraKm:0)||byDistance(a,b));
+}
+// Keep close stations distinguishable when a tenth of a kilometre
+// or a whole minute would round a positive distance or delay to zero.
+function stationListDistance(km){
+ if(km>0&&km<.001)return 'moins de 1 m';
+ return km<1?Math.round(km*1000)+' m':km.toLocaleString('fr-FR',{minimumFractionDigits:1,maximumFractionDigits:1})+' km';
+}
+function stationListDelay(minutes){
+ if(minutes>0&&minutes<1/60)return 'moins de 1 s';
+ return minutes>0&&minutes<1?Math.round(minutes*60)+' s':Math.round(minutes)+' min';
+}
+// END PREPARATION ORDER MODEL
+function stationOrderControls(archival,count){
+ const recommended=$('stationListMode').value==='recommended';
+ const reverse=$('stationOrderDirection');
+ $('stationRankingControls').hidden=archival||!count;
+ $('stationOrderToggle').textContent=recommended?'Toutes ('+count+')':'★ Sélection';
+ reverse.hidden=recommended||count<2;
+ reverse.textContent=stationListPage.descending?'↓ Décroissant':'↑ Croissant';
+ reverse.setAttribute('aria-label',(stationListPage.descending?'Décroissant':'Croissant')+' · inverser le tri');
+}
+function changeStationOrder(key,descending){
+ if(busy||!stationSearch||!compared.length||$('stationPriceView').value!=='recent')return;
+ $('stationListMode').value=key;
+ stationListPage.descending=key!=='recommended'&&descending;
+ renderStations(compared,stopWindow().mode,false,{pageOnly:true});
+}
 const mapConsultation={id:null,back:null};
 function stationListCriteria(){
- return JSON.stringify([...['stationListMode','stationPriceView','maxDetourKm','maxDetourMin','stationOpeningFilter','rangeMode','rangeValue','reserveKm','stationDeparture'].map(id=>$(id).value),$('rangeOnly').checked,serviceSelection().slice().sort()]);
+ return JSON.stringify([stationListPage.descending,...['stationListMode','stationPriceView','maxDetourKm','maxDetourMin','stationOpeningFilter','rangeMode','rangeValue','reserveKm','stationDeparture'].map(id=>$(id).value),$('rangeOnly').checked,serviceSelection().slice().sort()]);
 }
 function updateStationPagination(){
  const total=stationListPage.ids.length,pages=Math.ceil(total/STATION_LIST_SIZE),index=stationListPage.index;
@@ -4375,6 +4419,11 @@ function renderStations(stations,mode,fit=false,options={}){
   priceViewSignature=JSON.stringify(stations.map(s=>[s.id,stationFreshness(s).state,stationFreshness(s).reason]));
   updateResumePreparation();
   const range=rangeEstimate(),{visible,excluded,error}=filterStations(stations);
+  // A local reorder keeps the map in place. If prices or opening hours
+  // expired meanwhile, remove any points no longer passing the filters.
+  const pointIds=JSON.stringify(visible.map(s=>s.id));
+  const refreshMap=!options.pageOnly||pointIds!==stationListPage.pointIds;
+  stationListPage.pointIds=pointIds;
   $("stationListControls").hidden=!stations.length;
   $("eligibleCount").textContent=String(visible.length);updateStationEmpty(visible.length);
   $("stationFilterStatus").hidden=false;
@@ -4384,13 +4433,13 @@ function renderStations(stations,mode,fit=false,options={}){
   const freshnessCount=stations.reduce((a,s)=>{const f=stationFreshness(s);a[f.eligible?'recent':f.state]++;return a},{recent:0,old:0,unknown:0});
   $("stationFreshnessStatus").textContent=`Avant filtres : ${freshnessCount.recent} prix de 7 jours ou moins, ${freshnessCount.old} anciens, ${freshnessCount.unknown} non vérifiables. Les autres groupes sont consultables ci-dessus, sans classement de prix.`;
   const archival=$("stationPriceView").value!=="recent";
-  $("stationRankingControls").hidden=archival;
+  stationOrderControls(archival,visible.length);
   const baseText=error||`${visible.length} sur ${stations.length} stations comparées satisfont les filtres.${reasons.length?" Écartées : "+reasons.join(" ; ")+".":""}`+hoursSummary;
   if(!visible.length){
     $("stationFilterStatus").textContent=baseText;
-    $('stationResultReadout').textContent=baseText;
+    $('stationResultReadout').textContent=error?'Vérifier les filtres.':'Aucune fiche avec ces critères. Recherche non exhaustive.';
     $("stationCards").innerHTML=`<p class="note">${error?"Corriger la saisie ou réinitialiser les filtres.":stations.length&&excluded.range===stations.length?"Aucune station comparée dans la portée estimée. Ne pas compter sur cette estimation pour poursuivre sans carburant.":"Aucune station comparée ne satisfait tous les filtres. Modifier ou réinitialiser les filtres sans recalculer le trajet. Aucun élargissement automatique."}</p>`;
-    stationListPage.index=0;stationListPage.ids=[];stationListPage.signature=stationListCriteria();finishList();if(!options.pageOnly)refreshStationMap([],fit);return;
+    stationListPage.index=0;stationListPage.ids=[];stationListPage.signature=stationListCriteria();finishList();if(refreshMap)refreshStationMap([],fit);return;
   }
   const cost=Math.min(...visible.map(s=>Math.round(s.real*100))),price=Math.min(...visible.map(s=>Math.round(s.price*1000))),minutes=Math.min(...visible.map(s=>s.extraMin));
   const winners=archival?[]:[
@@ -4399,32 +4448,36 @@ function renderStations(stations,mode,fit=false,options={}){
     ["RAPIDE",s=>Math.abs(s.extraMin-minutes)<1e-9]
   ];
   const listMode=$("stationListMode").value;
-  const byDistance=(a,b)=>a.distanceFromStart-b.distanceFromStart||a.number-b.number;
-  const sorts={all:byDistance,cost:(a,b)=>Math.round(a.real*100)-Math.round(b.real*100)||byDistance(a,b),price:(a,b)=>Math.round(a.price*1000)-Math.round(b.price*1000)||byDistance(a,b),detour:(a,b)=>a.extraMin-b.extraMin||a.extraKm-b.extraKm||byDistance(a,b)};
-  const recommendations=[...new Map(winners.flatMap(([,wins])=>visible.filter(wins).sort(byDistance)).map(s=>[s.id,s])).values()];
-  const list=archival?[...visible].sort(byDistance):listMode!=="recommended"?[...visible].sort(sorts[listMode]||byDistance):[...new Map([...(mode==="soon"?[...visible].sort(byDistance).slice(0,3):[]),...recommendations].map(s=>[s.id,s])).values()];
+  const list=stationListOrder(visible,mode,listMode,stationListPage.descending,archival,winners);
   const signature=stationListCriteria(),same=signature===stationListPage.signature,anchor=options.revealId||(same?(focused?.id||stationListPage.ids[stationListPage.index*STATION_LIST_SIZE]):null),anchorIndex=anchor?list.findIndex(s=>s.id===anchor):-1;
   let index=Number.isInteger(options.pageIndex)?options.pageIndex:anchorIndex>=0?Math.floor(anchorIndex/STATION_LIST_SIZE):same?stationListPage.index:0;
   index=Math.max(0,Math.min(index,Math.max(0,Math.ceil(list.length/STATION_LIST_SIZE)-1)));
   stationListPage.index=index;stationListPage.ids=list.map(s=>s.id);stationListPage.signature=signature;
   const pageRows=list.slice(index*STATION_LIST_SIZE,(index+1)*STATION_LIST_SIZE);
-  $("stationFilterStatus").textContent=baseText+` Carte : ${visible.length} résultats ; liste : ${list.length} fiches. ${archival?"Prix exclus des recommandations et du budget ; arrêts consultables par distance.":`Badges calculés parmi ces ${visible.length} stations, sous les filtres actifs.`}`;
-  $('stationResultReadout').textContent=`${list.length} fiches · ${$('stationPriceView').selectedOptions[0].textContent} · ${archival?'distance croissante':$('stationListMode').selectedOptions[0].textContent}. ${visible.length} stations retenues sous les filtres actifs.${stationSearch&&stationSearch.cursor<stationSearch.queue.length?' Comparaison partielle : candidates restantes.':''} Recherche non exhaustive. ${archival?'Prix hors classement et budget.':'Coût : achat + carburant du détour, hors péages.'} Ouverture non garantie.`;
+  $("stationFilterStatus").textContent=baseText;
+  const direction=stationListPage.descending?'décroissant':'croissant';
+  const label=archival?'Distance · ordre croissant':listMode==='recommended'?'Sélection':
+   $('stationListMode').selectedOptions[0].textContent+' · ordre '+direction;
+  const count=list.length+' fiche'+(list.length>1?'s':'')+(list.length<visible.length?' sur '+visible.length:'');
+  const partial=stationSearch&&stationSearch.cursor<stationSearch.queue.length;
+  $('stationResultReadout').textContent=count+' · '+label+' · '+$('stationPriceView').selectedOptions[0].textContent+
+   (partial?' · Comparaison partielle.':'.')+' Recherche non exhaustive. '+
+   (archival?'Prix hors classement et budget.':listMode==='cost'?'Achat et carburant du détour, hors péages.':'')+' Ouverture non garantie.';
   $("stationCards").innerHTML=pageRows.map(s=>`<article class="result-card" data-station="${escapeHtml(s.id)}">
     <div class="result-badges">${winners.filter(([,winner])=>winner(s)).map(([name])=>`<span class="result-badge">${name}</span>`).join("")}</div>
     <span class="station-index">Point ${s.number}</span><h3>${escapeHtml(s.city||`Station ${s.id}`)}</h3><div class="result-small">${escapeHtml(s.address)}</div>
-    <div class="result-line">À ${fmt(s.distanceFromStart,1)} km du départ</div>
+    <div class="result-line">À ${stationListDistance(s.distanceFromStart)} du départ</div>
     <p class="station-opening" data-opening="${stationOpening(s).state}">${escapeHtml(openingText(s))}</p>
     <p class="range-badge${range?.valid&&s.distanceFromStart>range.useful?" outside":""}">${escapeHtml(stationRangeText(s.distanceFromStart,range))}</p>
     ${archival?'<p class="note">Coût non comparé · prix à vérifier.</p>':`<div class="price">${fmt(s.real)} € <span class="price-note">achat + carburant du détour</span></div>`}
-    <div class="result-line"><b>${fmt(s.price,3)} €/L${archival?" déclaré, à vérifier":""}</b> · +${fmt(s.extraKm,1)} km · +${Math.round(s.extraMin)} min</div>
+    <div class="result-line"><b>${fmt(s.price,3)} €/L${archival?" déclaré, à vérifier":""}</b> · +${stationListDistance(s.extraKm)} · +${stationListDelay(s.extraMin)}</div>
     ${archival?'':`<div class="result-small">Achat ${fmt(s.purchase)} € · carburant du détour ${fmt(s.detourFuelCost)} €</div>`}
     <p class="price-freshness" data-freshness="${stationFreshness(s).state}">${escapeHtml(stationPriceText(s))}</p>
     <button class="ghost station-map-link" data-locate="${escapeHtml(s.id)}">Voir sur la carte</button><button class="ghost station-detail-link" data-details="${escapeHtml(s.id)}">Infos et favori</button><button class="choose-station" data-select="${escapeHtml(s.id)}" aria-pressed="false">${archival?"Choisir cet arrêt · prix à vérifier":"Choisir cette station"}</button>
     </article>`).join("");
   document.querySelectorAll('[data-station]').forEach(el=>el.classList.toggle('selected',el.dataset.station===selectedStop?.station.id));
   document.querySelectorAll('[data-select]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.select===selectedStop?.station.id)));
-  finishList();if(!options.pageOnly)refreshStationMap(visible,fit);
+  finishList();if(refreshMap)refreshStationMap(visible,fit);
 }
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[m]))}
 let stationPicker=null,stationDetailReturn=null,stationPointFrame=0;
@@ -7283,7 +7336,7 @@ function clearStations(){
   $("stationContinuation").hidden=true;$("stationEmpty").hidden=true;
   selectedStop=null;invalidateStationPrice();
   stationBoard.clear();$('stationClockNotice').hidden=true;$('selectedOpening').hidden=true;
-  compared=[];stationSearch=null;stationListPage.index=0;stationListPage.ids=[];stationListPage.signature='';mapConsultation.id=null;mapConsultation.back=null;updateMapNavigation();updateStationPagination();updateResumePreparation();
+  compared=[];stationSearch=null;stationListPage.descending=false;stationListPage.index=0;stationListPage.ids=[];stationListPage.signature='';mapConsultation.id=null;mapConsultation.back=null;updateMapNavigation();updateStationPagination();updateResumePreparation();
   for(const id of ["stationCoverage","stationFilterStatus","filteredStopNote"])$(id).hidden=true;
   $("eligibleCount").textContent="—";
   $("stationCards").replaceChildren();$("stationSummary").hidden=true;$("selectedStop").hidden=true;
@@ -7812,7 +7865,7 @@ function bindProfile(){
   });
   $('stationListReveal').addEventListener('click',()=>{
    const id=currentStation?.id;if(busy||!id||!filterStations(compared).visible.some(s=>s.id===id))return;
-   if(!stationListPage.ids.includes(id))$('stationListMode').value='all';
+   if(!stationListPage.ids.includes(id)){$('stationListMode').value='all';stationListPage.descending=false}
    renderStations(compared,stopWindow().mode,false,{revealId:id,pageOnly:true});
    stationDetailReturn={listId:id};closeStationPicker(false);$('stationDialog').close();
   });
@@ -8023,10 +8076,12 @@ function bind(){
     if(busy)return;
     $("stationPriceView").value="recent";$("maxDetourKm").value="";$("maxDetourMin").value="";$("stationOpeningFilter").value="all";$("rangeOnly").checked=false;
     document.querySelectorAll('[data-service]').forEach(el=>el.checked=false);
-    $("stationListMode").value="recommended";
+    $("stationListMode").value="recommended";stationListPage.descending=false;
     if(stationSearch)renderStations(compared,stopWindow().mode);
   });
-  $("stationListMode").addEventListener("change",()=>{if(compared.length)renderStations(compared,stopWindow().mode)});
+  $('stationListMode').addEventListener('change',e=>changeStationOrder(e.target.value,false));
+  $('stationOrderToggle').addEventListener('click',()=>changeStationOrder($('stationListMode').value==='recommended'?'all':'recommended',false));
+  $('stationOrderDirection').addEventListener('click',()=>changeStationOrder($('stationListMode').value,!stationListPage.descending));
   document.querySelectorAll('.avoid-options input,#routeVehicle,#truckDimensions input').forEach(el=>el.addEventListener("change",()=>{if(!busy)invalidateRouting()}));
   $("cancelStationsBtn").addEventListener("click",()=>activeAbort?.abort());
   $("routeChoices").addEventListener("click",e=>{const b=e.target.closest("[data-route-choice]");if(b)chooseRoute(Number(b.dataset.routeChoice),b)});

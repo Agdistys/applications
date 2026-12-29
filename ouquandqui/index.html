@@ -353,8 +353,29 @@
           <div id="stationListControls" hidden>
             <label for="stationPriceView">Fraîcheur des prix</label><select id="stationPriceView" aria-describedby="stationFreshnessPolicy stationFreshnessStatus"><option value="recent">Récents (≤ 7 jours)</option><option value="old">Anciens (> 7 jours)</option><option value="unknown">Dates non vérifiables</option></select>
             <p class="note">Prix de plus de 7 jours ou date non vérifiable : hors classement et budget. Prix et ouverture non garantis.</p><details class="explanation"><summary>Règles de fraîcheur des prix</summary><p id="stationFreshnessPolicy" class="note">Prix récents : comparaison possible. Prix anciens ou dates non vérifiables : arrêts consultables. Avertissement après 48 heures ; au-delà de 7 jours, prix exclus du classement et du budget. Date absente, invalide ou future : non vérifiable. La date concerne le carburant choisi ; la consultation ne la remet pas à zéro. Règle de l’application, aucune garantie de disponibilité.</p></details><p id="stationFreshnessStatus" class="note" role="status"></p>
-            <div id="stationRankingControls"><label for="stationListMode">Stations affichées</label><select id="stationListMode"><option value="recommended">Sélection recommandée</option><option value="all">Toutes — distance</option><option value="cost">Toutes — coût</option><option value="price">Toutes — prix au litre</option><option value="detour">Toutes — détour</option></select><p class="note">Coût comparé : achat + carburant du détour, hors péages et autres frais.</p><details class="explanation"><summary>Comprendre les classements</summary><p class="note">La sélection suit la recherche ; les autres tris affichent toutes les stations retenues par les filtres, par distance depuis le départ, coût comparé, prix au litre ou durée du détour. Comparaison achat + carburant du détour, hors péages et autres frais.</p></details></div></div>
-          <section id="stationResultStart" hidden aria-labelledby="stationResultsTitle"><h3 id="stationResultsTitle" tabindex="-1">Stations proposées</h3><p id="stationResultReadout" class="note" role="status"></p><nav class="preparation-links" aria-label="Modifier les résultats des stations"><button id="stationsMapLink" class="ghost" type="button" data-map-open="stations">Voir la carte</button><button class="ghost" type="button" data-preparation-target="stationPriceView">Tri et fraîcheur</button><button class="ghost" type="button" data-preparation-target="maxDetourKm">Filtres</button><button class="ghost" type="button" data-preparation-target="stationsBtn">Revenir à la recherche</button></nav></section>
+          </div>
+          <section id="stationResultStart" hidden aria-labelledby="stationResultsTitle">
+            <h3 id="stationResultsTitle" tabindex="-1">Stations proposées</h3>
+            <div id="stationRankingControls" hidden>
+              <div class="station-sort">
+                <label for="stationListMode">Trier par</label>
+                <select id="stationListMode" aria-controls="stationCards">
+                  <option value="recommended">Sélection</option>
+                  <option value="all">Distance</option>
+                  <option value="cost">Coût</option>
+                  <option value="price">Prix au litre</option>
+                  <option value="detour">Détour (min)</option>
+                </select>
+                <button type="button" class="ghost" id="stationOrderDirection" aria-controls="stationCards" hidden>↑ Croissant</button>
+                <button type="button" class="ghost" id="stationOrderToggle" aria-controls="stationCards">Toutes</button>
+              </div>
+              <details class="explanation"><summary>Comprendre les classements</summary>
+                <p class="note">La sélection rassemble les stations recommandées. « Au plus tôt » ajoute les trois premiers accès. Les autres tris montrent toutes les stations comparées qui passent les filtres. Les badges restent attribués sur cet ensemble.</p>
+                <p class="note">La distance suit la route depuis le départ. Le coût inclut l’achat et le carburant du détour, hors péages et autres frais. Le détour indique les minutes de conduite supplémentaires.</p>
+              </details>
+            </div>
+            <p id="stationResultReadout" class="note" role="status" aria-atomic="true"></p>
+            <nav class="preparation-links" aria-label="Modifier les résultats des stations"><button id="stationsMapLink" class="ghost" type="button" data-map-open="stations">Voir la carte</button><button class="ghost" type="button" data-preparation-target="stationPriceView">Fraîcheur des prix</button><button class="ghost" type="button" data-preparation-target="maxDetourKm">Filtres</button><button class="ghost" type="button" data-preparation-target="stationsBtn">Revenir à la recherche</button></nav></section>
           <nav class="station-pagination" data-station-pagination="top" aria-label="Pages des stations" hidden><p class="note" data-station-page-status role="status"></p><div class="preparation-links"><button type="button" class="ghost" data-station-page="first" aria-controls="stationCards">Première page</button><button type="button" class="ghost" data-station-page="previous" aria-controls="stationCards">Page précédente</button><button type="button" class="ghost" data-station-page="next" aria-controls="stationCards">Page suivante</button></div><p class="note">Fiches déjà comparées : changer de page ne lance aucune recherche.</p></nav>
           <div id="stationCards" class="cards"></div>
           <nav class="station-pagination" data-station-pagination="bottom" aria-label="Pages des stations · fin de liste" hidden><p class="note" data-station-page-status></p><div class="preparation-links"><button type="button" class="ghost" data-station-page="first" aria-controls="stationCards">Première page</button><button type="button" class="ghost" data-station-page="previous" aria-controls="stationCards">Page précédente</button><button type="button" class="ghost" data-station-page="next" aria-controls="stationCards">Page suivante</button></div></nav>

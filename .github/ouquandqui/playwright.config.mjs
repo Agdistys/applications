@@ -21,7 +21,11 @@ export default defineConfig({
     serviceWorkers: 'block',
     locale: 'fr-FR',
     timezoneId: 'Europe/Paris',
-    trace: 'retain-on-failure',
+    // On CI keep the action trace and the separate failure screenshot.
+    // Avoid recording the whole DOM and a filmstrip for every passing test.
+    trace: process.env.CI && process.env.OQQ_FULL_TRACE !== '1'
+      ? {mode:'retain-on-failure', snapshots:false, screenshots:false}
+      : 'retain-on-failure',
     screenshot: 'only-on-failure',
     // Avoid encoding 1,200 videos on the shared runner. Keep the trace
     // and screenshot for every failure. Local runs still retain video.

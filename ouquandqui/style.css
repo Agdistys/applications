@@ -213,6 +213,15 @@ dialog input,dialog select,dialog button{scroll-margin-block:12px}
 
 /* Bounded card pages; controls remain in normal document flow. */
 .station-pagination{padding:.75rem 0;border-block:1px solid var(--border,#45454f);margin:.75rem 0}
+#stationResultStart{scroll-margin-block:1rem}
+.station-sort{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.station-sort label{flex:1 0 100%;margin:0}
+.station-sort select{flex:2 1 8.6em;font-size:.875rem}
+.station-sort button.ghost{padding-inline:4px;flex:1 1 8em;min-height:44px;font-size:.8125rem;font-weight:650}
+#stationOrderDirection{color:var(--green)}
+#stationOrderToggle{color:var(--gold)}
+#stationRankingControls .explanation{margin:0}
+#stationResultReadout{margin:0 0 12px;line-height:1.55;overflow-wrap:anywhere}
 .station-pagination .preparation-links{display:flex;flex-wrap:wrap;gap:.5rem}
 .station-pagination button{min-height:44px;flex:1 1 9rem;white-space:normal}
 .station-pagination p{margin:.5rem 0}
