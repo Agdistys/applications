@@ -9405,6 +9405,69 @@ function guidanceProjection(p,s){
  const scaleX=111195*Math.cos((s.a[1]+s.b[1]+p[1])/3*Math.PI/180),scaleY=111195,dx=(s.b[0]-s.a[0])*scaleX,dy=(s.b[1]-s.a[1])*scaleY,px=(p[0]-s.a[0])*scaleX,py=(p[1]-s.a[1])*scaleY,t=Math.max(0,Math.min(1,(px*dx+py*dy)/(dx*dx+dy*dy)));
  return {offset:Math.hypot(px-t*dx,py-t*dy),at:s.at+t*s.length,point:[s.a[0]+t*(s.b[0]-s.a[0]),s.a[1]+t*(s.b[1]-s.a[1])],leg:s.leg};
 }
+// The model owns an immutable segment array. A recalculation gets a new
+// array and index. No positions or progression are kept in this cache.
+const guidanceIndexes=new WeakMap();
+function guidanceIndex(segments){
+ const indexed=guidanceIndexes.get(segments);
+ if(indexed&&indexed.length===segments.length)return indexed.roots;
+ function build(start,end){
+  if(end-start>24){
+   const mid=(start+end)>>1,left=build(start,mid),right=build(mid,end);
+   return {left,right,west:Math.min(left.west,right.west),east:Math.max(left.east,right.east),
+    south:Math.min(left.south,right.south),north:Math.max(left.north,right.north),scale:Math.min(left.scale,right.scale)};
+  }
+  let west=Infinity,east=-Infinity,south=Infinity,north=-Infinity;
+  for(let i=start;i<end;i++){
+   const {a,b}=segments[i];
+   west=Math.min(west,a[0],b[0]);east=Math.max(east,a[0],b[0]);
+   south=Math.min(south,a[1],b[1]);north=Math.max(north,a[1],b[1]);
+  }
+  const scale=111195*Math.cos(Math.max(Math.abs(south),Math.abs(north))*Math.PI/180);
+  return {start,end,west,east,south,north,scale};
+ }
+ const roots=new Map();
+ for(let start=0;start<segments.length;){
+  const leg=segments[start].leg;
+  let end=start+1;
+  while(end<segments.length&&segments[end].leg===leg)end++;
+  if(!roots.has(leg))roots.set(leg,[]);
+  roots.get(leg).push(build(start,end));start=end;
+ }
+ guidanceIndexes.set(segments,{length:segments.length,roots});
+ return roots;
+}
+function guidanceCandidates(segments,leg,point,cutoff){
+ const [x,y]=point,scale=111195*Math.cos(y*Math.PI/180),matches=[];
+ let nearest=null,first=Infinity;
+ // The latitude used by guidanceProjection is a mean of the fix and
+ // endpoints. The smallest of their scales is a conservative lower bound.
+ function bound(node){
+  const dx=Math.max(0,node.west-x,x-node.east)*Math.min(scale,node.scale);
+  const dy=Math.max(0,node.south-y,y-node.north)*111195;
+  return Math.max(dx,dy);
+ }
+ function visit(node,distance){
+  // Keep the true nearest even off route. Never prune by prior progress:
+  // a crossing or return road can be far away in the order of the trace.
+  if(nearest&&distance>Math.max(cutoff,nearest.offset)+1e-6)return;
+  if(node.left){
+   const a=bound(node.left),b=bound(node.right);
+   if(a<=b){visit(node.left,a);visit(node.right,b)}
+   else{visit(node.right,b);visit(node.left,a)}
+   return;
+  }
+  for(let i=node.start;i<node.end;i++){
+   const hit=guidanceProjection(point,segments[i]);
+   if(!nearest||hit.offset<nearest.offset||hit.offset===nearest.offset&&i<first){nearest=hit;first=i}
+   if(hit.offset<=cutoff)matches.push({hit,i});
+  }
+ }
+ for(const root of guidanceIndex(segments).get(leg)||[])visit(root,bound(root));
+ if(!matches.length)return nearest?[nearest]:[];
+ // Preserve the stable order of the original full scan for exact ties.
+ return matches.sort((a,b)=>a.hit.offset-b.hit.offset||a.i-b.i).map(m=>m.hit);
+}
 function guidanceNextLeg(model,state){
  if(state?.status!=='stop'||!Number.isInteger(state.leg)||state.leg<0||state.leg>=model.ends.length-1)throw Error('Étape intermédiaire atteinte requise pour reprendre.');
  const end=model.ends[state.leg],leg=state.leg+1;
@@ -9755,8 +9818,8 @@ function guidanceTrack(model,state,raw,now,confirmRefuel=false){
  // Retain progress/last for jump detection even if the watchdog did not run.
  if(Number.isFinite(observedAt)&&fix.at-observedAt>15000)prior=guidanceUncertain(prior,'Nouvelle réception GPS après interruption.');
  if(Number.isFinite(prior.confirmedAt)&&(prior.status==='waiting'||prior.status==='paused'||fix.at-prior.confirmedAt>15000))prior.reacquiring=true;
- const candidates=model.segments.filter(s=>s.leg===prior.leg).map(s=>guidanceProjection(fix.point,s)).sort((a,b)=>a.offset-b.offset);
- const cutoff=Math.max(40,fix.accuracy*2),nearest=candidates[0];
+ const cutoff=Math.max(40,fix.accuracy*2);
+ const candidates=guidanceCandidates(model.segments,prior.leg,fix.point,cutoff),nearest=candidates[0];
  if(!nearest||nearest.offset>cutoff){
   return guidanceStationVisit(model,prior,fix,nearest,now)||guidanceDeviation(prior,fix,nearest,'away');
  }
@@ -9975,13 +10038,24 @@ function guidancePointFits(x,y,view,obstacles){
  return x>=view.left+r&&x<=view.right-r&&y>=view.top+r&&y<=view.bottom-r&&
   !obstacles.some(b=>x+r>=b.left&&x-r<=b.right&&y+r>=b.top&&y-r<=b.bottom);
 }
-function guidanceSketchProjection(points,location,height=300,top=32){
- const bounds=points.reduce((b,p)=>[Math.min(b[0],p[0]),Math.min(b[1],p[1]),Math.max(b[2],p[0]),Math.max(b[3],p[1])],[Infinity,Infinity,-Infinity,-Infinity]);
+function guidanceSketchBounds(points){
+ const bounds=[Infinity,Infinity,-Infinity,-Infinity];
+ for(const p of points){
+  bounds[0]=Math.min(bounds[0],p[0]);bounds[1]=Math.min(bounds[1],p[1]);
+  bounds[2]=Math.max(bounds[2],p[0]);bounds[3]=Math.max(bounds[3],p[1]);
+ }
+ return bounds;
+}
+function guidanceSketchFrame(base,location){
+ const bounds=base.slice();
  if(location){
   const [x,y]=location.point;
   bounds[0]=Math.min(bounds[0],x);bounds[1]=Math.min(bounds[1],y);
   bounds[2]=Math.max(bounds[2],x);bounds[3]=Math.max(bounds[3],y);
  }
+ return bounds;
+}
+function guidanceSketchProjection(points,location,height=300,top=32,bounds=guidanceSketchFrame(guidanceSketchBounds(points),location)){
  const [west,south,east,north]=bounds,lon=(west+east)/2,lat=(south+north)/2;
  const ratio=Math.max(.01,Math.cos(lat*Math.PI/180));
  const scale=Math.min(540/Math.max(.0001,(east-west)*ratio),(height-top-32)/Math.max(.0001,north-south));
@@ -11362,6 +11436,7 @@ function guidanceDrawTarget(g,project){
  ring.hidden=false;
 }
 function guidanceRemoveMap(g){
+ g.sketchLayer=null;
  $('guidanceMotion').hidden=true;
  $('guidanceTurnPoint').hidden=true;$('guidancePlacePin').hidden=true;g.panning=false;
  removeMapTiles(g);
@@ -11383,6 +11458,7 @@ function guidanceShowSketch(g,manual){
  g.observer.observe($('guidanceFallback'));
 }
 function guidanceOpenMap(g){
+ g.sketchLayer=null;
  $('guidanceMap').hidden=false;$('guidanceFallback').hidden=true;
  $('guidanceFallback').replaceChildren();
  // An unfinished zoom animation can ignore the next GPS or recenter command.
@@ -11447,11 +11523,27 @@ function guidanceMapDraw(g,fit=false){
  const canvas=$('guidanceFallback');
  const height=Math.max(300,Math.min(900,Math.round(600*canvas.clientHeight/Math.max(1,canvas.clientWidth))));
  const top=gpsOnly?Math.min(112,Math.max(56,Math.ceil(33000/Math.max(1,canvas.clientWidth)))):32;
- const project=guidanceSketchProjection(g.model.points,location||guidanceStoppedPlace(g),height,top);
+ const saved=g.sketchLayer,leg=g.state?.leg??0,place=location||guidanceStoppedPlace(g);
+ const same=saved&&saved.model===g.model&&saved.points===g.model.points;
+ const base=same?saved.base:guidanceSketchBounds(g.model.points);
+ const bounds=guidanceSketchFrame(base,place);
+ // Keep the complete route and waypoints until their frame or leg changes.
+ // The GPS marker, accessible description and turn pins are always refreshed.
+ if(same&&saved.svg.parentNode===canvas&&saved.tolls===g.tollSections&&saved.leg===leg&&
+    saved.height===height&&saved.top===top&&bounds.every((v,i)=>v===saved.bounds[i])){
+  saved.svg.querySelector('.guidance-location')?.remove();
+  saved.svg.setAttribute('aria-label',saved.label);
+  guidanceLocateOnSketch(location,saved.project);guidanceDrawPins(g,saved.project);
+  return;
+ }
+ const project=guidanceSketchProjection(g.model.points,place,height,top,bounds);
  const line=g.model.points.map(p=>project(p).map(n=>n.toFixed(1)).join(',')).join(' ');
  const paid=g.tollSections?.paid?.coordinates.map(p=>project(p).map(n=>n.toFixed(1)).join(',')).join(' '),landmarks=['entry','exit'].map(key=>{const mark=g.tollSections?.[key];if(!mark)return '';const p=project(mark.point),letter=key==='entry'?'D':'F';return '<g aria-label="'+(key==='entry'?'Début':'Fin')+' de la portion payante"><circle cx="'+p[0]+'" cy="'+p[1]+'" r="12" fill="#18181d" stroke="#fff"/><text x="'+p[0]+'" y="'+(p[1]+5)+'" text-anchor="middle" fill="#fff" font-size="15">'+letter+'</text></g>'}).join('');
  canvas.innerHTML='<svg viewBox="0 0 600 '+height+'" role="img" aria-label="Tracé du guidage sans fond de carte"><polyline points="'+line+'" fill="none" stroke="#fff" stroke-width="9"/><polyline points="'+line+'" fill="none" stroke="#82baff" stroke-width="5"/>'+(paid?'<polyline class="guidance-paid-line" points="'+paid+'" fill="none" stroke="#f2c66d" stroke-width="4" stroke-dasharray="8 5"/>':'')+landmarks+'</svg>';
- guidanceWaypointSketch(g,project);guidanceLocateOnSketch(location,project);
+ guidanceWaypointSketch(g,project);
+ const svg=canvas.querySelector('svg');
+ g.sketchLayer={svg,label:svg.getAttribute('aria-label'),model:g.model,points:g.model.points,tolls:g.tollSections,leg,height,top,project,base,bounds};
+ guidanceLocateOnSketch(location,project);
  guidanceDrawPins(g,project);
 }
 // The route fetched with instructions may have a different ETA even if the
