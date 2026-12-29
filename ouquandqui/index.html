@@ -317,6 +317,11 @@
             <div class="two-fields"><div><label for="stationRadiusKm">Rayon autour des points (km)</label><input id="stationRadiusKm" type="number" min="1" max="30" step="any" value="12" aria-describedby="samplingNote"></div><div><label for="stationSpacingKm">Espacement souhaité (km)</label><input id="stationSpacingKm" type="number" min="5" max="100" step="any" value="30" aria-describedby="samplingNote"></div></div>
             <label for="stationMaxPoints">Maximum de points à consulter</label><input id="stationMaxPoints" type="number" min="2" max="24" step="1" value="24" aria-describedby="samplingNote">
             <p class="note">De 1 à 30 km autour des points du tracé, avec un espacement de 5 à 100 km et 2 à 24 points au maximum. La collecte géographique repère des candidates ; leur accès et leur détour exigent un calcul routier distinct. Modifier ces choix demande une nouvelle recherche.</p>
+            <div id="plannedGroupStart">
+              <label id="plannedGroupField" for="plannedGroup">Stations par comparaison
+                <select id="plannedGroup"></select>
+              </label>
+            </div>
           </details>
           <p id="samplingSummary" class="note" role="status"></p>
           <details class="explanation"><summary>Méthode et couverture de la recherche</summary><p id="samplingNote" class="note" role="status">Calculer un trajet pour connaître le nombre de points à consulter.</p></details>
@@ -358,7 +363,19 @@
             </section>
             <p class="note" role="status" id="plannedNotice" tabindex="-1" hidden></p>
             <button type="button" class="ghost" id="plannedCancel" hidden>Arrêter la consultation</button>
-            <p id="stationContinuationNote" class="note"></p><button id="continueStationsBtn" class="ghost" type="button" aria-describedby="stationContinuationNote">Comparer les candidates suivantes</button></div>
+            <section id="plannedAccess" tabindex="-1" aria-label="Comparaison des accès" hidden>
+              <div id="plannedBlock" role="status" hidden>
+                <h3 id="plannedBlockTitle"></h3>
+                <p class="note" id="plannedBlockNote"></p>
+              </div>
+              <p id="stationContinuationNote" class="note"></p>
+              <div id="plannedGroupNext"></div>
+              <p id="plannedRouteWait" role="status" class="note" hidden></p>
+              <button id="continueStationsBtn" class="ghost" type="button" aria-describedby="stationContinuationNote plannedBlockNote plannedRouteWait">Comparer les candidates suivantes</button>
+              <button id="plannedPass" class="ghost" type="button" hidden>Passer à la suivante</button>
+              <button id="plannedAccessCancel" class="ghost" type="button" hidden>Arrêter la comparaison</button>
+            </section>
+          </div>
           <div class="station-clock" id="stationClockNotice" hidden><span id="stationClockText"></span><button class="ghost" id="stationClockNow" type="button">Partir maintenant</button></div>
           <p id="stationFilterStatus" class="note" role="status" hidden></p>
           <p id="filteredStopNote" class="note" hidden></p>

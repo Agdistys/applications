@@ -4066,6 +4066,7 @@ function readSamplingSettings(){return samplingSettings({radius:$('stationRadius
 function stationSamplingPlan(settings=readSamplingSettings()){if(!settings.valid)throw new Error(settings.error);const section=stationCollectionSection(trip.coords,stopWindow(),settings.scope);return {...stationSampling(section.coords,settings.spacing,Math.min(settings.maxPoints,C.maxFuelSamples)),section}}
 function samplingPlanText(settings,plan){return `${plan.section.scope==='window'?'Portion recherchée':'Tracé entier'} : de ${fmt(plan.section.from,1)} à ${fmt(plan.section.to,1)} km depuis le départ. ${plan.section.scope==='window'?'Repérage proportionnel sur le tracé ; les distances routières d’accès seront vérifiées séparément. ':''}${plan.points.length} point(s) de collecte, rayon ${fmt(settings.radius,1)} km autour de chaque point. Espacement demandé : ${fmt(settings.spacing,1)} km ; plus grand intervalle sur le tracé : ${fmt(plan.maxGap,1)} km.${plan.capped?` Plafond de ${plan.limit} points atteint : ${plan.requested} seraient nécessaires à cet espacement. Points répartis entre les deux bornes ; couverture partielle.`:''}${plan.maxGap>2*settings.radius?' Des espaces entre les points peuvent rester non consultés.':''}`}
 function updateSampling(){
+ if(!stationSearch)movePlannedGroup();
  const settings=readSamplingSettings();for(const [id,key] of [['stationRadiusKm','radius'],['stationSpacingKm','spacing'],['stationMaxPoints','maxPoints'],['stationScope','scope']])$(id).setAttribute('aria-invalid',String(settings.field===key));
  let text=settings.error||'Calculer un trajet pour connaître le nombre de points à consulter.';
  if(settings.valid&&trip)try{text=samplingPlanText(settings,stationSamplingPlan(settings))+' Au plus 100 lignes par réponse source ; ces prélèvements ne garantissent pas une couverture exhaustive.'}catch(e){text=e.message}
@@ -4305,8 +4306,63 @@ function stationVariantCheck(base,via,station){
   distanceFromStart:access.accessDistance/1000,accessSeconds:access.accessSeconds,meters,seconds};
 }
 // END STATION VARIANT MODEL
+let plannedAccessTimer;
+function singlePlannedAccess(){return !!(selectedTollActive()||trip?.choice>0)}
 function stationBatchSize(){
- return selectedTollActive()||trip?.choice>0?1:C.maxCandidates;
+ return plannedGroupLimit(Number($('plannedGroup').value),C.maxCandidates,singlePlannedAccess());
+}
+function movePlannedGroup(active=false){
+ const host=$(active?'plannedGroupNext':'plannedGroupStart'),field=$('plannedGroupField');
+ if(field.parentElement!==host)host.appendChild(field);
+ field.hidden=singlePlannedAccess();
+}
+function plannedAccessHold(){
+ const provider=trip?.routing.provider;
+ if(!provider)return '';
+ const service='routing:'+(provider==='ors-selected'?'ors':provider);
+ const state=serviceWaits.get(service);
+ if(serviceWaitRemaining(state,performance.now())>0)return serviceWaitError(service,state).brief;
+ return navigator.onLine===false?'Sans réseau. Reprendre après reconnexion.':'';
+}
+function plannedAccessWait(){
+ clearTimeout(plannedAccessTimer);
+ if(!stationSearch||$('plannedAccess').hidden)return;
+ const hold=plannedAccessHold(),label=$('plannedRouteWait');
+ if(label.textContent!==hold)label.textContent=hold;
+ label.hidden=!hold;
+ $('continueStationsBtn').disabled=$('plannedPass').disabled=busy||!!hold;
+ if(hold&&navigator.onLine!==false)plannedAccessTimer=setTimeout(plannedAccessWait,1000);
+}
+function showPlannedAccess(s,plan){
+ const {first,remaining,deferred,paused,canPass,size,fresh}=plan;
+ const panel=$('plannedAccess'),resume=$('plannedBlock'),next=$('continueStationsBtn');
+ const cancel=$('plannedAccessCancel'),pass=$('plannedPass');
+ movePlannedGroup(!!remaining);
+ panel.hidden=!remaining;
+ next.hidden=!remaining;
+ clearTimeout(plannedAccessTimer);
+ if(!remaining)return;
+ const loading=!!stationJob?.checking;
+ $('plannedGroupNext').hidden=fresh<2||s.blocked?.size===1;
+ $('plannedGroup').disabled=busy;
+ cancel.hidden=!loading;cancel.disabled=!loading;
+ pass.hidden=!canPass||busy;
+ pass.textContent=s.blocked?.size>1?'Reporter la première et vérifier la suivante':'Passer à la suivante';
+ resume.hidden=(!paused&&!deferred)||loading;
+ panel.classList.toggle('pending',!resume.hidden);
+ if(!resume.hidden){
+  const why={cancelled:'Comparaison interrompue',limit:'Calcul en attente',network:'Service indisponible',
+   timeout:'Délai dépassé',invalid:'Accès à revérifier',incomplete:'Réponse routière incomplète'};
+  $('plannedBlockTitle').textContent=why[s.blocked?.reason]||(s.partialAccess?'Réponse routière incomplète':'Accès mis de côté');
+  const label=first.address||first.city||'Station sans adresse';
+  $('plannedBlockNote').textContent=[paused?(s.blocked?.size>1?'Première du groupe · ':'')+label:'',
+   deferred?deferred+(deferred===1?' station reportée':' stations reportées'):'',
+   s.blocked?.size>1&&size>1?'Le groupe peut être réduit.':''].filter(Boolean).join(' · ');
+ }else $('plannedBlockNote').textContent='';
+ next.textContent=paused?(size===1?(s.blocked?'Réessayer cette station':'Vérifier cette station'):'Réessayer pour '+size+' stations'):
+  'Comparer '+size+' autre'+(size>1?'s':'')+' station'+(size>1?'s':'');
+ next.className=paused?'primary':'ghost';
+ plannedAccessWait();
 }
 async function checkVariantStation(session,station,current,signal){
  const nodes=routePlanNodes(station),missing={scored:[],counts:{unavailable:1}};
@@ -4614,6 +4670,11 @@ function renderStations(stations,mode,fit=false,options={}){
     $("stationFilterStatus").textContent=baseText;
     $('stationResultReadout').textContent=error?'Vérifier les filtres.':'Aucune fiche avec ces critères. Recherche non exhaustive.';
     $("stationCards").innerHTML=`<p class="note">${error?"Corriger la saisie ou réinitialiser les filtres.":stations.length&&excluded.range===stations.length?"Aucune station comparée dans la portée estimée. Ne pas compter sur cette estimation pour poursuivre sans carburant.":"Aucune station comparée ne satisfait tous les filtres. Modifier ou réinitialiser les filtres sans recalculer le trajet. Aucun élargissement automatique."}</p>`;
+    if(!stations.length&&!error&&(stationSearch?.blocked||stationSearch?.deferred.size)){
+     $('stationFilterStatus').hidden=true;
+     $('stationResultReadout').textContent='Accès en attente. Seules les stations vérifiées peuvent être classées.';
+     $('stationCards').replaceChildren();
+    }
     if(otherCount){
      $('stationResultReadout').textContent='Aucun détour comparable. Autres tracés à examiner ci-dessous.';
      $('stationCards').replaceChildren();
@@ -7508,7 +7569,7 @@ function clearStations(){
   closeStationPreview();
   closeStationPicker(false);stationDetailReturn=null;if($('stationDialog').open)$('stationDialog').close();$('stationMapTools').hidden=true;
   if(stationJob){stationJob.controller.abort();stationJob.invalid=true}
-  clearTimeout(plannedWaitTimer);$("stationContinuation").hidden=true;$("stationEmpty").hidden=true;
+  clearTimeout(plannedAccessTimer);movePlannedGroup();clearTimeout(plannedWaitTimer);$("stationContinuation").hidden=true;$("stationEmpty").hidden=true;
   selectedStop=null;invalidateStationPrice();
   stationBoard.clear();$('stationClockNotice').hidden=true;$('selectedOpening').hidden=true;
   $('stationVariants').hidden=true;$('stationVariants').open=false;$('variantStations').replaceChildren();$('variantCheckNote').hidden=true;
@@ -7554,6 +7615,7 @@ function lock(value){
   document.querySelectorAll('#sheet input,#sheet select,#sheet button').forEach(el=>el.disabled=value);
   if(!value){updateVehicleRouting();updateRange();updateBudget();updateResumePreparation()}
   updateStationPagination();updateStationListLink();updateMapNavigation();
+  if(!value&&stationSearch){plannedAccessWait();plannedCollectionWait()}
 }
 function windowBounds(w){return `Entre ${fmt(w.min,1)} et ${fmt(w.max,1)} km depuis le départ`}
 function updateWindow(){
@@ -7573,6 +7635,10 @@ function updateStationEmpty(count){
  if($('stationEmpty').hidden)return;
  const next=widerStationWindow(stopWindow());$('widenStationWindow').hidden=!next;
  $('widenStationWindow').textContent=next?'Élargir : '+windowBounds(next.window).toLocaleLowerCase('fr-FR'):'Élargir la zone';
+ if(!stationSearch.results.length&&(stationSearch.blocked||stationSearch.deferred.size)){
+  $('stationEmptyNote').textContent='Comparaison interrompue. Reprendre les accès ci-dessous.';
+  return;
+ }
  if(!stationSearch.results.length&&(stationSearch.found.partial||stationSearch.found.limited||stationSearch.cursor<stationSearch.queue.length)){
   $('stationEmptyNote').textContent='Recherche en cours de comparaison ou incomplète. Voir les résultats disponibles ci-dessous.';
   return;
@@ -7734,6 +7800,85 @@ function stationSearchSignature(){
  return JSON.stringify({inputs:['start','end','travelMode','routeOptimization','routeVehicle','stopKm','stopKmInput','stopTolerance','nearKm','stationRadiusKm','stationSpacingKm','stationMaxPoints','stationScope','fuel','liters','cons',...Object.values(dimensionFields)].map(id=>$(id).value),mode:stopWindow().mode,avoid:[...document.querySelectorAll('.avoid-options input:checked')].map(e=>e.value),routing:trip?.routing});
 }
 // BEGIN PLANNED COLLECTION MODEL
+// The queue contains the completed prefix, new checks, then any checks
+// explicitly set aside. A missing matrix cell is not evidence of no road.
+function plannedGroupLimit(requested,cap,single){
+ if(single)return 1;
+ const max=Number.isInteger(cap)&&cap>=1?Math.min(cap,20):20;
+ return Number.isInteger(requested)&&requested>0?Math.min(requested,max):1;
+}
+function plannedAccessSlice(s,limit){
+ const remaining=s.queue.length-s.cursor,deferred=s.deferred?.size||0;
+ const fresh=remaining-deferred,first=s.queue[s.cursor];
+ const paused=!!first&&(!!s.blocked||!fresh);
+ const size=!remaining?0:!fresh?1:Math.min(limit,fresh,s.blocked?.size??fresh);
+ return {remaining,deferred,fresh,first,paused,size,canPass:paused&&remaining>1};
+}
+function beginPlannedAccess(s,limit,pass){
+ const plan=plannedAccessSlice(s,limit);
+ if(!plan.size||pass&&!plan.canPass)return [];
+ if(pass){
+  s.deferred.add(plan.first.id);
+  s.queue.splice(s.cursor,1);s.queue.push(plan.first);
+ }
+ s.blocked=null;
+ // Passing checks the next station only, even when the normal group is larger.
+ return stationPage(s.queue,s.cursor,pass?1:plan.size);
+}
+function restorePlannedAccess(s,pending){
+ const prior=new Map(s.queue.slice(s.cursor).map(row=>[row.id,row]));
+ const deferred=new Set(),fresh=[],later=[];
+ for(const row of pending){
+  const before=prior.get(row.id);
+  if(s.deferred?.has(row.id)&&before?.lat===row.lat&&before.lon===row.lon){
+   deferred.add(row.id);later.push(row);
+  }else fresh.push(row);
+ }
+ const first=s.queue[s.cursor];
+ let blocked=null;
+ if(first&&s.blocked){
+  const rows=deferred.has(first.id)?later:fresh;
+  const i=rows.findIndex(row=>row.id===first.id&&row.lat===first.lat&&row.lon===first.lon);
+  if(i>=0&&(rows===fresh||!fresh.length)){
+   rows.unshift(...rows.splice(i,1));
+   // New nearby results may have changed the order of the previous group.
+   blocked={reason:s.blocked.reason,size:1};
+  }
+ }
+ return {pending:fresh.concat(later),deferred,blocked};
+}
+function plannedMatrixState(data,index,end){
+ const leg=(from,to)=>{
+  const d=data.distances?.[from]?.[to],t=data.durations?.[from]?.[to];
+  if(d===null&&t===null)return 'absent';
+  return Number.isFinite(d)&&d>=0&&Number.isFinite(t)&&t>=0?'valid':'incomplete';
+ };
+ const legs=[leg(0,index),leg(index,end)];
+ return legs.includes('incomplete')?'incomplete':legs.includes('absent')?'absent':'valid';
+}
+function partitionPlannedMatrix(s,candidates,data){
+ if(![data?.distances,data?.durations].every(rows=>Array.isArray(rows)&&
+   rows.every(row=>row==null||Array.isArray(row))))throw Error('Réponse routière incomplète. Format des accès invalide.');
+ const ready=[],delayed=[];
+ for(const [i,row] of candidates.entries()){
+  if(s.queue[s.cursor+i]?.id!==row.id)throw Error('Groupe de stations périmé.');
+  const state=plannedMatrixState(data,i+1,candidates.length+1);
+  (state==='incomplete'?delayed:ready).push(row);
+ }
+ if(!ready.length)throw Error('Réponse routière incomplète. Aucun accès vérifié dans ce groupe.');
+ return {ready,delayed};
+}
+function commitPlannedMatrix(s,candidates,data,scored,counts,failures){
+ const {ready,delayed}=partitionPlannedMatrix(s,candidates,data);
+ const skipped=new Set(delayed.map(row=>row.id));
+ const queue=[...s.queue.slice(0,s.cursor),...ready,...s.queue.slice(s.cursor+candidates.length),...delayed];
+ const deferred=new Set(s.deferred);
+ for(const id of skipped)deferred.add(id);
+ const actual={...counts,unavailable:counts.unavailable-delayed.length};
+ const next=acceptPlannedStations({...s,queue,deferred},ready,scored,actual,failures);
+ if(delayed.length)next.partialAccess=true;
+ return next;
+}
 // Progress is a position in the old queue, not in the newly sorted results.
 // Retain a measurement only for the same station at the same coordinates.
 function plannedCollection(s,found,candidates){
@@ -7763,11 +7908,17 @@ function plannedCollection(s,found,candidates){
   if(reason==='outside')outside++;
   else{rejected++;if(Object.hasOwn(counts,reason))counts[reason]++}
  }
- return {unchanged,session:{...s,found,queue:done.concat(pending),cursor:done.length,results,other,
+ const active=restorePlannedAccess(s,pending);
+ return {unchanged,session:{...s,found,queue:done.concat(active.pending),cursor:done.length,results,other,
+  deferred:active.deferred,blocked:active.blocked,partialAccess:!!(s.partialAccess&&active.deferred.size),
   counts,outcomes,rejected,outside}};
 }
 function acceptPlannedStations(s,examined,scored,counts,failures){
  const next=commitStationPage(s,examined,scored);
+ next.deferred=new Set(s.deferred);
+ for(const row of examined)next.deferred.delete(row.id);
+ next.partialAccess=!!(s.partialAccess&&next.deferred.size);
+ next.blocked=null;
  const ids=new Set(scored.map(row=>row.id));
  const failure=Object.keys(counts).find(key=>counts[key]);
  for(const station of examined){
@@ -7865,7 +8016,7 @@ function stationSearchNote(s){
 }
 function updateStationCoverage(){
  const s=stationSearch;if(!s){$('stationContinuation').hidden=true;return}
- const remaining=s.queue.length-s.cursor,n=stationPage(s.queue,s.cursor,stationBatchSize()).length,f=s.found;
+ const plan=plannedAccessSlice(s,stationBatchSize()),{remaining}=plan,f=s.found;
  $('stationCoverage').hidden=false;
  $('stationCount').nextElementSibling.textContent=f.stations.length===1?'station reçue':'stations reçues';
  $('testedCount').nextElementSibling.textContent=s.results.length===1?'comparée dans la zone':'comparées dans la zone';
@@ -7879,13 +8030,14 @@ function updateStationCoverage(){
   f.partial||f.limited?'Couverture partielle.':'','Recherche non exhaustive.'].filter(Boolean).join(' ');
  $('stationCoverageDetails').textContent+=' '+fuelPageReport(f);
  $('stationContinuation').hidden=false;showPlannedCollection(s);
- $('continueStationsBtn').hidden=!remaining;$('continueStationsBtn').disabled=busy;
- $('continueStationsBtn').textContent=`Comparer ${n} autre${n>1?"s":""} station${n>1?"s":""}`;
- $('stationContinuationMethod').textContent=`Dernière consultation le ${new Date(s.at).toLocaleString('fr-FR')}. ${remaining} candidate(s) restent à examiner. Chaque continuation calcule au plus ${stationPageSize(stationBatchSize())} accès parmi les stations déjà reçues ; les prix gardent leur date. Les points manquants et les pages suivantes se consultent séparément. Chaque page contient au plus 100 fiches, dans la limite de cinq pages par point. Les kilomètres des points sont approximatifs depuis le départ.`;
- $("stationContinuationNote").textContent=remaining?`${remaining} candidates restantes. Continuer conserve la date des prix.`:"Pour actualiser les prix, relancer la recherche.";$('stationContinuationNote').hidden=!!s.notice||!remaining&&!$('plannedCollection').hidden;updatePreparationReadout();
+ showPlannedAccess(s,plan);
+ $('stationContinuationMethod').textContent=`Dernière consultation le ${new Date(s.at).toLocaleString('fr-FR')}. ${remaining} candidate(s) restent à examiner. Chaque demande vérifie au plus ${stationPageSize(stationBatchSize())} accès parmi les stations déjà reçues ; les prix gardent leur date. Les points manquants et les pages suivantes se consultent séparément. Chaque page contient au plus 100 fiches, dans la limite de cinq pages par point. Les kilomètres des points sont approximatifs depuis le départ.`;
+ $('stationContinuationNote').textContent=remaining===1?'Un accès reste à vérifier.':remaining?remaining+' accès restent à vérifier.':'';
+ $('stationContinuationNote').hidden=!!s.notice||plan.paused||!!plan.deferred||!remaining;
+ updatePreparationReadout();
 }
 async function searchStations(action=false){
- const paging=action==='page',collect=paging||action==='retry',more=collect||action===true;
+ const pass=action==='pass',paging=action==='page',collect=paging||action==='retry',more=collect||pass||action===true;
  if(busy||!trip||trip.routing.vehicle.type==='walk'||preparedTollPending())return;
  const w=stopWindow();if(!w.valid){updateWindow();$('fuelStatus').textContent=w.error;focusStationField({target:'stopKmInput',tolerance:'stopTolerance',near:'nearKm'}[w.field]||'stationsBtn');return}
  const settings=readSamplingSettings();if(!settings.valid){updateSampling();$('fuelStatus').textContent=settings.error;focusStationField({radius:'stationRadiusKm',spacing:'stationSpacingKm',maxPoints:'stationMaxPoints',scope:'stationScope'}[settings.field]);return}
@@ -7897,7 +8049,11 @@ async function searchStations(action=false){
   if(fuelCollectionHold()){plannedCollectionWait();return}
  }
  if(more&&(session.trip!==trip||session.base!==trip.base||session.signature!==stationSearchSignature())){clearStations();$('fuelStatus').textContent='Critères modifiés : relancer la recherche des stations.';return}
- if(!more){try{serviceWaitGuard('fuel');routingCooldown(trip.routing.provider)}catch(e){$('fuelStatus').textContent=e.message+' Les résultats datés déjà reçus restent consultables.';return}clearStations();}
+ if(more&&!collect){
+  if(pass&&!plannedAccessSlice(session,stationBatchSize()).canPass)return;
+  if(plannedAccessHold()){plannedAccessWait();return}
+ }
+ if(!more){try{serviceWaitGuard('fuel');routingCooldown(trip.routing.provider==='ors-selected'?'ors':trip.routing.provider)}catch(e){$('fuelStatus').textContent=e.message+' Les résultats datés déjà reçus restent consultables.';return}clearStations();}
  const job={collect,controller:new AbortController(),trip,base:trip.base,signature:stationSearchSignature(),invalid:false};stationJob=job;activeAbort=job.controller;lock(true);
  const context=()=>stationJob===job&&!job.invalid&&trip===job.trip&&trip?.base===job.base&&job.signature===stationSearchSignature(),current=()=>context()&&!job.controller.signal.aborted;
  $('cancelStationsBtn').hidden=false;$('cancelStationsBtn').disabled=false;updateStationCoverage();let problem='';
@@ -7916,14 +8072,16 @@ async function searchStations(action=false){
     if(!current())throw new Error('Recherche interrompue.');
    });
    if(!current())throw new Error('Recherche interrompue.');
-   session={found,queue,cursor:0,lastNumber:0,lastVariant:0,outcomes:new Map(),rejected:0,outside:0,results:[],other:[],counts:{overLimit:0,unavailable:0,incomparable:0,variantOutside:0},liters,cons,fuel,window,trip,base:trip.base,signature:job.signature,at:new Date().toISOString()};stationSearch=session;
+   session={found,queue,cursor:0,deferred:new Set(),blocked:null,lastNumber:0,lastVariant:0,outcomes:new Map(),rejected:0,outside:0,results:[],other:[],counts:{overLimit:0,unavailable:0,incomparable:0,variantOutside:0},liters,cons,fuel,window,trip,base:trip.base,signature:job.signature,at:new Date().toISOString()};stationSearch=session;
    $('stationCount').textContent=String(found.stations.length);$('stationSummary').hidden=false;updateStationCoverage();
    if(!session.queue.length){
     if(found.partial||found.limited){session.notice='Collecte incomplète. Aucune station à comparer pour le moment.';return}
     throw new Error(`Aucune station ${fuel} reçue dans la zone demandée.`);
    }
   }
-  const cands=stationPage(session.queue,session.cursor,stationBatchSize()),start=session.cursor;
+  const cands=beginPlannedAccess(session,stationBatchSize(),pass),start=session.cursor;
+  if(!cands.length)return;
+  job.checking=true;job.size=1;updateStationCoverage();
   const accept=(examined,scored,counts,failures)=>{if(!current())throw new Error('Recherche interrompue.');Object.assign(session,acceptPlannedStations(session,examined,scored,counts,failures));compared=session.results;updateStationCoverage()};
   if(trip.choice>0&&!trip.meetings){
    $('fuelStatus').textContent='Vérification du trajet complet avec une station sur T'+(trip.choice+1)+'…';
@@ -7939,22 +8097,35 @@ async function searchStations(action=false){
    }
   }else{
    $('fuelStatus').textContent=`Calcul des accès et détours de ${cands.length} stations…`;
+   job.size=cands.length;
    const mat=await matrix([trip.a,...cands.map(s=>[s.lat,s.lon]),trip.b],current,job.controller.signal);if(!current())throw new Error('Recherche interrompue.');
-   const counts={},failures=new Map(),scored=scoreCandidates(cands,trip.base,mat,session.liters,session.cons,counts,failures);accept(cands,scored,counts,failures);
+   const counts={},failures=new Map(),scored=scoreCandidates(cands,trip.base,mat,session.liters,session.cons,counts,failures);
+   const next=commitPlannedMatrix(session,cands,mat,scored,counts,failures);
+   Object.assign(session,next);
+   if(next.partialAccess)health('hRoute','err','accès incomplets');
   }
- }catch(e){problem=job.controller.signal.aborted?'Recherche interrompue.':e.message;dbg(e.stack||e.message);health('hFuel','err','carburants ✕')}
+ }catch(e){
+  const cancelled=job.controller.signal.aborted;
+  problem=cancelled?'Recherche interrompue.':e.message;
+  dbg(e.stack||e.message);
+  if(job.checking&&session&&context()&&session.cursor<session.queue.length){
+   const reason=!cancelled&&/incomplète/i.test(e.message)?'incomplete':guidanceAccessFailure(e,cancelled);
+   session.blocked={reason,size:job.size};
+   health('hRoute','err',reason==='limit'?'routage en attente':'accès à vérifier');
+  }else if(!job.checking)health('hFuel','err','carburants ✕');
+ }
  finally{
   const valid=context();if(stationJob===job)stationJob=null;if(activeAbort===job.controller)activeAbort=null;
   if(!valid){clearStations();$('fuelStatus').textContent='Critères modifiés : relancer la recherche des stations.'}
   else if(session&&stationSearch===session){
    if(collect&&problem)session.notice=problem+' Résultats précédents conservés.';
    const incomplete=session.found.partial||session.found.limited>0;
-   if(!problem)health('hFuel',incomplete?'err':'ok',incomplete?'carburants partiels':'carburants ✓');
+   if(!problem||job.checking)health('hFuel',incomplete?'err':'ok',incomplete?'carburants partiels':'carburants ✓');
    compared=session.results;$('testedCount').textContent=String(compared.length);updateServiceChoices();renderStations(compared,session.window.mode,!more);
-   const note=stationSearchNote(session);
-   $('fuelStatus').textContent=(problem?problem+(compared.length?' Résultats valides déjà obtenus conservés. ':' Stations reçues conservées. '):'')+`${compared.length} ${compared.length===1?'station comparée':'stations comparées'} parmi ${session.found.stations.length} ${session.found.stations.length===1?'reçue':'reçues'}. ${note?note+' ':''}${incomplete?'Réponse partielle du service. ':''}`+(!stationChecks().length?(collect||session.notice?'':problem&&(session.cursor<session.queue.length||incomplete)?(session.cursor===0?'Aucun accès aux stations n’a encore pu être calculé. ':'Comparaison interrompue sans résultat exploitable. ')+'Résultat non concluant ; reprendre la comparaison lorsque le service répond. ':'Aucune station comparable dans cette plage de distance. Modifier la distance ou poursuivre les candidates restantes. '):'')+'Distances depuis le départ choisi ; pas de suivi GPS continu.';
+   const note=[stationSearchNote(session),session.partialAccess?'Réponse routière incomplète. Les accès en attente sont hors classement.':''].filter(Boolean).join(' ');
+   $('fuelStatus').textContent=(problem?problem+(compared.length?' Résultats valides déjà obtenus conservés. ':' Stations reçues conservées. '):'')+`${compared.length} ${compared.length===1?'station comparée':'stations comparées'} parmi ${session.found.stations.length} ${session.found.stations.length===1?'reçue':'reçues'}. ${note?note+' ':''}${incomplete?'Réponse partielle du service. ':''}`+(!stationChecks().length?(collect||session.notice?'':(problem||session.partialAccess)&&(session.cursor<session.queue.length||incomplete)?(session.cursor===0?'Aucun accès aux stations n’a encore pu être calculé. ':'Comparaison interrompue sans résultat exploitable. ')+'Résultat non concluant ; reprendre la comparaison lorsque le service répond. ':'Aucune station comparable dans cette plage de distance. Modifier la distance ou poursuivre les candidates restantes. '):'')+'Distances depuis le départ choisi ; pas de suivi GPS continu.';
   }else $('fuelStatus').textContent=(problem||'Recherche sans résultat.')+' Le trajet reste disponible.';
-  lock(false);$('cancelStationsBtn').hidden=true;updateStationCoverage();if(valid&&collect)stationFeedback('plannedNotice');else if(valid&&problem)stationFeedback('fuelStatus');else if(more&&stationSearch)$('stationCoverage').focus({preventScroll:true});
+  lock(false);$('cancelStationsBtn').hidden=true;updateStationCoverage();if(valid&&collect)stationFeedback('plannedNotice');else if(valid&&stationSearch&&(session.blocked||session.deferred.size))stationFeedback('plannedAccess');else if(valid&&problem)stationFeedback('fuelStatus');else if(more&&stationSearch)$('stationCoverage').focus({preventScroll:true});
  }
 }
 
@@ -8581,6 +8752,13 @@ function bind(){
    const target=trip?$('summary'):$('goBtn');
    target.focus({preventScroll:true});target.scrollIntoView({block:'center',behavior:'instant'});
   });
+  const sizeChoice=$('plannedGroup');
+  const cap=stationPageSize(C.maxCandidates);
+  for(let n=1;n<=cap;n++)sizeChoice.add(new Option(n===1?'1 station':n+' stations',String(n),n===cap,n===cap));
+  sizeChoice.addEventListener('change',()=>{if(!busy&&stationSearch)updateStationCoverage()});
+  $('plannedPass').addEventListener('click',()=>searchStations('pass'));
+  $('plannedAccessCancel').addEventListener('click',()=>{if(stationJob?.checking)stationJob.controller.abort()});
+  for(const name of ['online','offline'])window.addEventListener(name,plannedAccessWait);
   $('plannedRetry').addEventListener('click',()=>searchStations('retry'));
   $('plannedMore').addEventListener('click',()=>searchStations('page'));
   $('plannedCancel').addEventListener('click',()=>{if(stationJob?.collect)stationJob.controller.abort()});

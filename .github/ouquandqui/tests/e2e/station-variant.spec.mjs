@@ -143,9 +143,11 @@ test('T2 • accès impossible puis réponse limitée, conserver la file sans re
  await search(p,0,true);
  const calls=h.calls.length;
  await expect(p.locator('#stationCoverageBrief')).toContainText('1 candidate examinée sur 2');
- await p.locator('#continueStationsBtn').click();
+ await expect(p.locator('#continueStationsBtn')).toBeDisabled();
+ await expect(p.locator('#plannedRouteWait')).toContainText('Limite');
+ await p.locator('#continueStationsBtn').dispatchEvent('click');
  await expect(p.locator('#cancelStationsBtn')).toBeHidden();
- await expect(p.locator('#continueStationsBtn')).toBeEnabled();
+ await expect(p.locator('#continueStationsBtn')).toBeDisabled();
  expect(h.calls.length).toBe(calls);expect(tally.tables).toBe(0);
  await expect(variant(p)).toHaveCount(0);expect(h.errors).toEqual([]);
 });

@@ -1070,3 +1070,12 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #plannedArea{margin-top:10px}
 #plannedPoint{min-width:0;width:100%;min-height:44px}
 #plannedNotice{color:var(--gold);line-height:1.5;overflow-wrap:anywhere}
+
+#plannedGroupField{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:8px 0}
+#plannedGroup{width:auto;min-width:0;max-width:100%;min-height:44px;margin:0}
+#plannedAccess{margin:10px 0;overflow-wrap:anywhere}
+#plannedAccess.pending{border:1px solid var(--gold);border-radius:12px;padding:12px}
+#plannedAccess h3{margin:0;font-size:1.04rem}
+#plannedAccess p{margin:6px 0;line-height:1.4}
+#plannedAccess button{width:100%;min-height:44px;white-space:normal;margin-top:8px}
+#plannedRouteWait{color:var(--gold)}
