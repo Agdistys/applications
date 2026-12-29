@@ -138,11 +138,11 @@ test('T2 • accès impossible puis réponse limitée, conserver la file sans re
  h.control.reply=r=>r.fulfill({status:400,json:{code:'NoSegment'}});
  await search(p,0);
  await expect(p.locator('#fuelStatus')).toContainText('sans accès calculable');
- await expect(p.locator('#stationCoverageBrief')).toContainText('1 candidates examinées sur 2');
+ await expect(p.locator('#stationCoverageBrief')).toContainText('1 candidate examinée sur 2');
  h.control.reply=r=>r.fulfill({status:429,headers:{'Retry-After':'70'},json:{}});
  await search(p,0,true);
  const calls=h.calls.length;
- await expect(p.locator('#stationCoverageBrief')).toContainText('1 candidates examinées sur 2');
+ await expect(p.locator('#stationCoverageBrief')).toContainText('1 candidate examinée sur 2');
  await p.locator('#continueStationsBtn').click();
  await expect(p.locator('#cancelStationsBtn')).toBeHidden();
  await expect(p.locator('#continueStationsBtn')).toBeEnabled();

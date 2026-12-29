@@ -4090,14 +4090,12 @@ function stationFrom(r,fuel){
     city:r.ville||"",...stationInfo(r,quotes),fuel
   };
 }
-async function stationsAround(p,fuel,radius=C.corridorRadiusKm,signal=activeAbort?.signal,paging=undefined){
+async function stationsAround(p,fuel,radius=C.corridorRadiusKm,signal=activeAbort?.signal,paging=null){
   const f=fuelField[fuel],[lat,lon]=p;
   const where=`within_distance(geom, geom'POINT(${lon} ${lat})', ${radius} km) and ${f}_prix is not null`;
   const q=new URLSearchParams({limit:"100",where,select:stationFields});
-  if(paging!==undefined){
-   q.set('order_by','id asc');
-   q.set('offset',String(paging?.offset??0));
-  }
+  q.set('order_by','id asc');
+  q.set('offset',String(paging?.offset??0));
   const d=await getJSON(`${C.fuelApi}?${q}`,"Carburants",18000,signal,null,"fuel");
   if(!Array.isArray(d?.results))throw Error('Réponse carburants incomplète.');
   const rows=d.results,stations=[],issues=new Set(),unavailable=[];
@@ -4111,8 +4109,8 @@ async function stationsAround(p,fuel,radius=C.corridorRadiusKm,signal=activeAbor
    if(quote?.outage||quote?.price==null)unavailable.push(String(row.id));
    issues.add(quote?.outage?'outage':quote?.price==null?'price':'record');
   }
-  const page=paging===undefined?null:fuelPageState(paging,rows,d.total_count);
-  return {stations,issues,unavailable,page,limited:page?.limited??(rows.length>=100||Number(d.total_count)>rows.length)};
+  const page=fuelPageState(paging,rows,d.total_count);
+  return {stations,issues,unavailable,page,limited:page.limited};
 }
 // Read exactly one extra page on explicit request. Leave the old response
 // untouched until all checks on position, revision and cancellation pass.
@@ -4137,7 +4135,7 @@ async function collectStations(coords,fuel,settings,plan,isCurrent=()=>true,sign
     try{serviceWaitGuard('fuel')}catch(e){waitMessage=e.message;break}
     const batch=points.slice(i,i+4);
     attempted.push(...batch);
-    const rs=await Promise.all(batch.map(index=>stationsAround(plan.points[index],fuel,settings.radius,signal,grid?null:undefined).catch(e=>{
+    const rs=await Promise.all(batch.map(index=>stationsAround(plan.points[index],fuel,settings.radius,signal).catch(e=>{
      if(e.serviceWait)waitMessage=e.message;
      if(e.name==='TimeoutError'||/délai dépassé/i.test(e.message))timeouts.add(index);
      else timeouts.delete(index);
@@ -4149,25 +4147,14 @@ async function collectStations(coords,fuel,settings,plan,isCurrent=()=>true,sign
   }
   if(grid?.expired())throw Error('Position à actualiser pour continuer.');
   const inside=stationCorridor(plan.section.coords,settings.radius);
-  if(grid){
-   const found=fuelCollectionMerge(previous,replies,attempted,plan,settings,inside);
-   found.timeouts=found.missing.filter(i=>timeouts.has(i));
-   return found;
+  const found=fuelCollectionMerge(previous,replies,attempted,plan,settings,inside);
+  found.timeouts=found.missing.filter(i=>timeouts.has(i));
+  found.waitMessage=waitMessage;
+  if(!grid&&!found.answered.length){
+   if(waitMessage)throw Error(waitMessage+' Recherche incomplète. Aucun résultat vérifié.');
+   throw Error('Service carburants indisponible. '+(found.timeouts.length?'Délai dépassé. ':'')+'Impossible de vérifier les stations dans cette zone.');
   }
-  // Planning uses its existing one-shot result and error semantics.
-  const uniq=new Map(),issues=new Set(),answered=[];let limited=0;
-  for(const [index,result] of replies){
-   answered.push(index);
-   for(const station of result.stations)uniq.set(station.id,station);
-   for(const issue of result.issues)issues.add(issue);
-   if(result.limited)limited++;
-  }
-  const arr=[...uniq.values()].filter(inside),failed=attempted.length-answered.length,unrequested=points.length-attempted.length;
-  const partial=failed>0||unrequested>0;
-  health("hFuel",partial?'err':arr.length?'ok':'err',partial?'carburants partiels':arr.length?'carburants ✓':'carburants ✕');
-  if(!arr.length&&waitMessage)throw new Error(waitMessage+' Recherche incomplète ; aucune absence de station déduite.');
-  if(failed===points.length)throw new Error("Service carburants indisponible. Le trajet reste disponible. Impossible de vérifier les stations dans cette zone.");
-  return {stations:arr,issues:[...issues],partial,failed,limited,unrequested,waitMessage,samples:points.length,answered,settings,plan};
+  return found;
 }
 // BEGIN STATION PREPARATION MODEL
 function stationProgress(coords,totalKm){
@@ -4335,7 +4322,7 @@ async function checkVariantStation(session,station,current,signal){
  const row={...station,via,distanceFromStart,accessSeconds};
  if(check.state!=='comparable'){
   if(distanceFromStart<session.window.min||distanceFromStart>session.window.max)return {scored:[],counts:{variantOutside:1}};
-  return {scored:[],counts:{},other:{...row,number:'V'+(session.other.length+1),variant:check}};
+  return {scored:[],counts:{},other:{...row,number:'V'+(session.lastVariant+1),variant:check}};
  }
  const extraKm=meters/1000,purchase=session.liters*station.price;
  const detourFuelCost=extraKm*session.cons/100*station.price;
@@ -4377,18 +4364,18 @@ function showVariantStations(){
  if(previous)nodes.find(n=>n.dataset[active.variantStop?'variantStop':'variantInfo']===previous)?.focus({preventScroll:true});
  return visible.length;
 }
-function scoreCandidates(cands,base,m,liters,cons,counts={}){
+function scoreCandidates(cands,base,m,liters,cons,counts={},failures=null){
   counts.unavailable=0;counts.incomparable=0;
   const endIndex=cands.length+1,out=[];
   for(let i=0;i<cands.length;i++){
     const idx=i+1,s=cands[i];
     const d1=m.distances?.[0]?.[idx],d2=m.distances?.[idx]?.[endIndex];
     const t1=m.durations?.[0]?.[idx],t2=m.durations?.[idx]?.[endIndex];
-    if([d1,d2,t1,t2].some(v=>!Number.isFinite(v)||v<0)){counts.unavailable++;continue}
+    if([d1,d2,t1,t2].some(v=>!Number.isFinite(v)||v<0)){counts.unavailable++;failures?.set(s.id,'unavailable');continue}
     const clean=x=>Math.abs(x)<1e-6?0:x;
     const extraKm=clean(d1+d2-base.distance)/1000;
     const extraMin=clean(t1+t2-base.duration)/60;
-    if(extraKm<0||extraMin<0){counts.incomparable++;continue}
+    if(extraKm<0||extraMin<0){counts.incomparable++;failures?.set(s.id,'incomparable');continue}
     const purchase=liters*s.price;
     const detourFuelCost=extraKm*cons/100*s.price;
     out.push({...s,distanceFromStart:d1/1000,accessSeconds:t1,extraKm,extraMin,purchase,detourFuelCost,real:purchase+detourFuelCost});
@@ -7521,7 +7508,7 @@ function clearStations(){
   closeStationPreview();
   closeStationPicker(false);stationDetailReturn=null;if($('stationDialog').open)$('stationDialog').close();$('stationMapTools').hidden=true;
   if(stationJob){stationJob.controller.abort();stationJob.invalid=true}
-  $("stationContinuation").hidden=true;$("stationEmpty").hidden=true;
+  clearTimeout(plannedWaitTimer);$("stationContinuation").hidden=true;$("stationEmpty").hidden=true;
   selectedStop=null;invalidateStationPrice();
   stationBoard.clear();$('stationClockNotice').hidden=true;$('selectedOpening').hidden=true;
   $('stationVariants').hidden=true;$('stationVariants').open=false;$('variantStations').replaceChildren();$('variantCheckNote').hidden=true;
@@ -7586,6 +7573,10 @@ function updateStationEmpty(count){
  if($('stationEmpty').hidden)return;
  const next=widerStationWindow(stopWindow());$('widenStationWindow').hidden=!next;
  $('widenStationWindow').textContent=next?'Élargir : '+windowBounds(next.window).toLocaleLowerCase('fr-FR'):'Élargir la zone';
+ if(!stationSearch.results.length&&(stationSearch.found.partial||stationSearch.found.limited||stationSearch.cursor<stationSearch.queue.length)){
+  $('stationEmptyNote').textContent='Recherche en cours de comparaison ou incomplète. Voir les résultats disponibles ci-dessous.';
+  return;
+ }
  $('stationEmptyNote').textContent='Aucune station trouvée dans cette zone avec ces critères parmi les accès comparés.'+(stationSearch.cursor<stationSearch.queue.length?' Des candidates restent à examiner avec « Comparer les autres stations ».':'')+' Modifier la zone demande une nouvelle recherche.';
 }
 function focusStationField(id){const el=$(id);for(let p=el.parentElement;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true;el.scrollIntoView({block:'center'});el.focus()}
@@ -7742,10 +7733,129 @@ async function run(){
 function stationSearchSignature(){
  return JSON.stringify({inputs:['start','end','travelMode','routeOptimization','routeVehicle','stopKm','stopKmInput','stopTolerance','nearKm','stationRadiusKm','stationSpacingKm','stationMaxPoints','stationScope','fuel','liters','cons',...Object.values(dimensionFields)].map(id=>$(id).value),mode:stopWindow().mode,avoid:[...document.querySelectorAll('.avoid-options input:checked')].map(e=>e.value),routing:trip?.routing});
 }
+// BEGIN PLANNED COLLECTION MODEL
+// Progress is a position in the old queue, not in the newly sorted results.
+// Retain a measurement only for the same station at the same coordinates.
+function plannedCollection(s,found,candidates){
+ const old=new Map(s.queue.slice(0,s.cursor).map(row=>[row.id,row]));
+ const measured=new Map([...s.results,...s.other].map(row=>[row.id,row]));
+ const done=[],pending=[],results=[],other=[],outcomes=new Map(),unchanged=new Set();
+ const counts={overLimit:0,unavailable:0,incomparable:0,variantOutside:0};
+ let outside=0,rejected=0;
+ const offer=({receivedAt,...rest})=>JSON.stringify(rest);
+ for(const candidate of candidates){
+  const {id,lat,lon,price}=candidate,prior=old.get(id);
+  if(!prior||prior.lat!==lat||prior.lon!==lon){pending.push(candidate);continue}
+  done.push(candidate);
+  const same=offer(prior)===offer(candidate),row=measured.get(id);
+  if(same)unchanged.add(id);
+  if(row){
+   if(row.variant){
+    other.push(same?row:{...row,...candidate});rejected++;
+   }else{
+    const purchase=price*s.liters,detourFuelCost=row.extraKm*s.cons/100*price;
+    results.push(same?row:{...row,...candidate,purchase,detourFuelCost,real:purchase+detourFuelCost});
+   }
+   continue;
+  }
+  const reason=s.outcomes.get(id);
+  outcomes.set(id,reason);
+  if(reason==='outside')outside++;
+  else{rejected++;if(Object.hasOwn(counts,reason))counts[reason]++}
+ }
+ return {unchanged,session:{...s,found,queue:done.concat(pending),cursor:done.length,results,other,
+  counts,outcomes,rejected,outside}};
+}
+function acceptPlannedStations(s,examined,scored,counts,failures){
+ const next=commitStationPage(s,examined,scored);
+ const ids=new Set(scored.map(row=>row.id));
+ const failure=Object.keys(counts).find(key=>counts[key]);
+ for(const station of examined){
+  if(!next.results.some(row=>row.id===station.id)){
+   const reason=ids.has(station.id)?'outside':failures?.get(station.id)||failure;
+   next.outcomes.set(station.id,reason);
+  }
+ }
+ for(const row of next.results.slice(s.results.length))row.number=++next.lastNumber;
+ for(const [key,n] of Object.entries(counts))next.counts[key]+=n;
+ return next;
+}
+// END PLANNED COLLECTION MODEL
+let plannedWaitTimer;
+function plannedCollectionWait(){
+ clearTimeout(plannedWaitTimer);
+ if($('plannedCollection').hidden||$('stationContinuation').hidden)return;
+ const hold=fuelCollectionHold(),label=$('plannedWait');
+ if(label.textContent!==hold)label.textContent=hold;
+ label.hidden=!hold;
+ $('plannedRetry').disabled=$('plannedMore').disabled=busy||!!hold;
+ if(hold&&navigator.onLine!==false)plannedWaitTimer=setTimeout(plannedCollectionWait,1000);
+}
+function showPlannedCollection(s){
+ const f=s.found,options=fuelPageOptions(f),count=f.missing.length;
+ const panel=$('plannedCollection'),retry=$('plannedRetry'),more=$('plannedMore'),select=$('plannedPoint');
+ const loading=!!stationJob?.collect;
+ const notice=$('plannedNotice');
+ notice.textContent=loading?'Consultation des stations…':s.notice||'';
+ notice.hidden=!notice.textContent;
+ $('plannedCancel').hidden=!loading;$('plannedCancel').disabled=!loading;
+ retry.hidden=!count;more.hidden=!options.length;
+ panel.hidden=retry.hidden&&more.hidden;
+ if(panel.hidden){clearTimeout(plannedWaitTimer);return}
+ const last=select.value;
+ const labels=options.map(([i,page])=>new Option(fuelPageLabel(f,i,page),String(i)));
+ select.replaceChildren(...labels);
+ if(labels.some(o=>o.value===last))select.value=last;
+ $('plannedArea').hidden=options.length<2;
+ select.disabled=busy;
+ $('plannedHint').textContent=options.length===1?labels[0].text:'';
+ $('plannedHint').hidden=options.length!==1;
+ $('plannedTitle').textContent=count?'Réponses reçues · '+f.answered.length+' sur '+f.samples+' points':'Autres stations possibles';
+ retry.textContent=count===1?'Reprendre le point manquant':'Reprendre les '+count+' points manquants';
+ more.className=count?'ghost':'primary';
+ plannedCollectionWait();
+}
+async function completePlannedCollection(s,index,current,signal){
+ const old=s.found,expired=()=>false;
+ serviceWaitGuard('fuel');
+ const found=index===null?await collectStations(s.trip.coords,s.fuel,old.settings,old.plan,current,signal,{previous:old,expired}):
+  await fuelPageRead(old,index,s.fuel,current,signal,expired);
+ if(!current())throw Error('Recherche interrompue.');
+ const queue=await chooseCandidates(found.stations,s.trip.coords,s.window,async()=>{
+  await new Promise(resolve=>setTimeout(resolve,0));
+  if(!current())throw Error('Recherche interrompue.');
+ });
+ if(!current())throw Error('Recherche interrompue.');
+ const {unchanged,session}=plannedCollection(s,found,queue);
+ const pending=queue.length-session.cursor,notes=[];
+ if(index===null){
+  const n=found.answered.length-old.answered.length;
+  notes.push(!n?'Aucune réponse supplémentaire.':n===1?'Un point récupéré.':n+' points récupérés.');
+ }else{
+  const page=found.pages.get(index);
+  notes.push(fuelPageNote(page)||'Page '+page.number+' reçue.');
+ }
+ if(found.timeouts?.length)notes.push('Délai dépassé pour '+found.timeouts.length+' point(s).');
+ if(found.issues.includes('conflict'))notes.push('Prix contradictoires exclus.');
+ if(selectedStop&&!unchanged.has(selectedStop.station.id)){
+  selectedStop=null;invalidateStationPrice();
+  $('selectedStop').hidden=$('removeStopBtn').hidden=true;
+  updateStopDuration();updateTripMetrics();
+  notes.push('Fiche modifiée ou indisponible. Arrêt retiré, à choisir à nouveau.');
+ }
+ if(budgetReference?.stationId&&!unchanged.has(budgetReference.stationId)){invalidateStationPrice();updateBudget()}
+ notes.push(pending===1?'Un accès à comparer.':pending?pending+' accès à comparer.':'Aucun nouvel accès à comparer.');
+ session.notice=notes.join(' ');
+ session.at=new Date().toISOString();
+ Object.assign(s,session);
+ $('stationCount').textContent=String(found.stations.length);
+}
 function stationSearchNote(s){
  const {found,counts}=s;
  return [
   found.waitMessage,
+  found.timeouts?.length&&'Délai dépassé pour '+found.timeouts.length+' point(s).',
+  found.issues.includes('conflict')&&'Prix contradictoires exclus.',
   found.unrequested&&found.unrequested+' point(s) non demandés après la limite du service.',
   counts.variantOutside&&counts.variantOutside+' autre(s) tracé(s) hors plage.',
   counts.overLimit&&counts.overLimit+' station(s) au-delà de la limite totale des rencontres : exclues.',
@@ -7757,28 +7867,46 @@ function updateStationCoverage(){
  const s=stationSearch;if(!s){$('stationContinuation').hidden=true;return}
  const remaining=s.queue.length-s.cursor,n=stationPage(s.queue,s.cursor,stationBatchSize()).length,f=s.found;
  $('stationCoverage').hidden=false;
+ $('stationCount').nextElementSibling.textContent=f.stations.length===1?'station reçue':'stations reçues';
+ $('testedCount').nextElementSibling.textContent=s.results.length===1?'comparée dans la zone':'comparées dans la zone';
  $('variantCheckNote').hidden=!(s.trip.choice>0);
  $('variantCheckNote').textContent=s.trip.choice>0?'T'+(s.trip.choice+1)+' · Une station vérifiée par demande.'+
   (s.other.length?' Hors classement · '+s.other.length+'.':''):'';
- $('stationCoverageDetails').textContent=`Recherche par échantillons : ${samplingPlanText(f.settings,f.plan)} ${s.cursor} candidates examinées sur ${s.queue.length} dans la zone approchée. ${s.results.length} comparables dans la plage routière, ${s.outside} hors plage et ${s.rejected} non comparables.${remaining?' Limite atteinte : comparaison partielle. Continuer explicitement ci-dessous ou choisir une distance plus précise.':' Toutes les candidates reçues de cette sélection ont été examinées.'}${f.limited?` ${f.limited} réponse(s) limitée(s) par le service : couverture partielle.`:''}${f.failed?` ${f.failed} point(s) en échec : couverture partielle.`:''}${f.unrequested?` ${f.unrequested} point(s) non demandés après la limite du service.`:''} Les filtres s’appliquent aux accès calculés, sans nouvelle recherche ni garantie d’exhaustivité.`;
- $('stationCoverageBrief').textContent=`${s.cursor} candidates examinées sur ${s.queue.length} · ${s.results.length} comparables. ${remaining?'Comparaison partielle : '+remaining+' restent à examiner.':'Candidates reçues examinées.'}${f.limited?' Réponses limitées : couverture partielle.':''}${f.failed?' Points en échec : couverture partielle.':''}${f.unrequested?' Points non demandés après la limite du service.':''} Recherche non exhaustive.`;
- $('stationContinuation').hidden=false;$('continueStationsBtn').hidden=!remaining;$('continueStationsBtn').disabled=busy;
+ $('stationCoverageDetails').textContent=`Recherche par échantillons : ${samplingPlanText(f.settings,f.plan)} Dans la zone approchée, ${s.cursor} sur ${s.queue.length} examinées. ${s.results.length} comparables dans la plage routière, ${s.outside} hors plage et ${s.rejected} non comparables.${remaining?' Limite atteinte : comparaison partielle. Continuer explicitement ci-dessous ou choisir une distance plus précise.':' Toutes les candidates reçues de cette sélection ont été examinées.'}${f.limited?` ${f.limited} réponse(s) limitée(s) par le service : couverture partielle.`:''}${f.failed?` ${f.failed} point(s) en échec : couverture partielle.`:''}${f.unrequested?` ${f.unrequested} point(s) non demandés après la limite du service.`:''} Les filtres s’appliquent aux accès calculés, sans nouvelle recherche ni garantie d’exhaustivité.`;
+ const progress=s.cursor===1?'1 candidate examinée':s.cursor+' candidates examinées';
+ const pending=remaining===1?'1 accès à comparer.':remaining?'Comparaison partielle : '+remaining+' restent à examiner.':'';
+ $('stationCoverageBrief').textContent=[progress+' sur '+s.queue.length+'.',pending,
+  f.partial||f.limited?'Couverture partielle.':'','Recherche non exhaustive.'].filter(Boolean).join(' ');
+ $('stationCoverageDetails').textContent+=' '+fuelPageReport(f);
+ $('stationContinuation').hidden=false;showPlannedCollection(s);
+ $('continueStationsBtn').hidden=!remaining;$('continueStationsBtn').disabled=busy;
  $('continueStationsBtn').textContent=`Comparer ${n} autre${n>1?"s":""} station${n>1?"s":""}`;
- $('stationContinuationMethod').textContent=`Stations reçues le ${new Date(s.at).toLocaleString('fr-FR')}. ${remaining} candidate(s) restent à examiner. Chaque continuation calcule au plus ${stationPageSize(stationBatchSize())} accès parmi les stations déjà reçues ; les prix gardent leur date. Pour obtenir de nouvelles données ou changer de zone, relancer la recherche.`;
- $("stationContinuationNote").textContent=remaining?`${remaining} candidates restantes. Continuer conserve la date des prix.`:"Pour actualiser les prix, relancer la recherche.";updatePreparationReadout();
+ $('stationContinuationMethod').textContent=`Dernière consultation le ${new Date(s.at).toLocaleString('fr-FR')}. ${remaining} candidate(s) restent à examiner. Chaque continuation calcule au plus ${stationPageSize(stationBatchSize())} accès parmi les stations déjà reçues ; les prix gardent leur date. Les points manquants et les pages suivantes se consultent séparément. Chaque page contient au plus 100 fiches, dans la limite de cinq pages par point. Les kilomètres des points sont approximatifs depuis le départ.`;
+ $("stationContinuationNote").textContent=remaining?`${remaining} candidates restantes. Continuer conserve la date des prix.`:"Pour actualiser les prix, relancer la recherche.";$('stationContinuationNote').hidden=!!s.notice||!remaining&&!$('plannedCollection').hidden;updatePreparationReadout();
 }
-async function searchStations(more=false){
- more=more===true;if(busy||!trip||trip.routing.vehicle.type==='walk'||preparedTollPending())return;
+async function searchStations(action=false){
+ const paging=action==='page',collect=paging||action==='retry',more=collect||action===true;
+ if(busy||!trip||trip.routing.vehicle.type==='walk'||preparedTollPending())return;
  const w=stopWindow();if(!w.valid){updateWindow();$('fuelStatus').textContent=w.error;focusStationField({target:'stopKmInput',tolerance:'stopTolerance',near:'nearKm'}[w.field]||'stationsBtn');return}
  const settings=readSamplingSettings();if(!settings.valid){updateSampling();$('fuelStatus').textContent=settings.error;focusStationField({radius:'stationRadiusKm',spacing:'stationSpacingKm',maxPoints:'stationMaxPoints',scope:'stationScope'}[settings.field]);return}
  let session=more?stationSearch:null;
- if(more&&(!session||session.cursor>=session.queue.length))return;
+ if(more&&(!session||!collect&&session.cursor>=session.queue.length))return;
+ const point=$('plannedPoint').value,index=paging?Number(point):null;
+ if(collect){
+  if(paging?(!point||session.found.pages.get(index)?.state!=='more'):!session.found.missing.length)return;
+  if(fuelCollectionHold()){plannedCollectionWait();return}
+ }
  if(more&&(session.trip!==trip||session.base!==trip.base||session.signature!==stationSearchSignature())){clearStations();$('fuelStatus').textContent='Critères modifiés : relancer la recherche des stations.';return}
  if(!more){try{serviceWaitGuard('fuel');routingCooldown(trip.routing.provider)}catch(e){$('fuelStatus').textContent=e.message+' Les résultats datés déjà reçus restent consultables.';return}clearStations();}
- const job={controller:new AbortController(),trip,base:trip.base,signature:stationSearchSignature(),invalid:false};stationJob=job;activeAbort=job.controller;lock(true);
+ const job={collect,controller:new AbortController(),trip,base:trip.base,signature:stationSearchSignature(),invalid:false};stationJob=job;activeAbort=job.controller;lock(true);
  const context=()=>stationJob===job&&!job.invalid&&trip===job.trip&&trip?.base===job.base&&job.signature===stationSearchSignature(),current=()=>context()&&!job.controller.signal.aborted;
  $('cancelStationsBtn').hidden=false;$('cancelStationsBtn').disabled=false;updateStationCoverage();let problem='';
  try{
+  if(collect){
+   await completePlannedCollection(session,index,current,job.controller.signal);
+   return;
+  }
+  if(session)session.notice='';
   if(!session){
    const fuel=$('fuel').value,liters=valueNum('liters',1,2000),cons=valueNum('cons',1,100),window=stopWindow();$('fuelStatus').textContent='Recherche des stations…';
    const found=await collectStations(trip.coords,fuel,settings,stationSamplingPlan(settings),current);if(!current())throw new Error('Recherche interrompue.');
@@ -7788,17 +7916,20 @@ async function searchStations(more=false){
     if(!current())throw new Error('Recherche interrompue.');
    });
    if(!current())throw new Error('Recherche interrompue.');
-   session={found,queue,cursor:0,rejected:0,outside:0,results:[],other:[],counts:{overLimit:0,unavailable:0,incomparable:0,variantOutside:0},liters,cons,fuel,window,trip,base:trip.base,signature:job.signature,at:new Date().toISOString()};stationSearch=session;
+   session={found,queue,cursor:0,lastNumber:0,lastVariant:0,outcomes:new Map(),rejected:0,outside:0,results:[],other:[],counts:{overLimit:0,unavailable:0,incomparable:0,variantOutside:0},liters,cons,fuel,window,trip,base:trip.base,signature:job.signature,at:new Date().toISOString()};stationSearch=session;
    $('stationCount').textContent=String(found.stations.length);$('stationSummary').hidden=false;updateStationCoverage();
-   if(!session.queue.length)throw new Error(`Aucune station ${fuel} reçue dans la zone demandée.`);
+   if(!session.queue.length){
+    if(found.partial||found.limited){session.notice='Collecte incomplète. Aucune station à comparer pour le moment.';return}
+    throw new Error(`Aucune station ${fuel} reçue dans la zone demandée.`);
+   }
   }
   const cands=stationPage(session.queue,session.cursor,stationBatchSize()),start=session.cursor;
-  const accept=(examined,scored,counts)=>{if(!current())throw new Error('Recherche interrompue.');Object.assign(session,commitStationPage(session,examined,scored));for(const [k,v] of Object.entries(counts))session.counts[k]+=v;compared=session.results;updateStationCoverage()};
+  const accept=(examined,scored,counts,failures)=>{if(!current())throw new Error('Recherche interrompue.');Object.assign(session,acceptPlannedStations(session,examined,scored,counts,failures));compared=session.results;updateStationCoverage()};
   if(trip.choice>0&&!trip.meetings){
    $('fuelStatus').textContent='Vérification du trajet complet avec une station sur T'+(trip.choice+1)+'…';
    const result=await checkVariantStation(session,cands[0],current,job.controller.signal);
    if(!current())throw Error('Recherche interrompue.');
-   if(result.other)session.other.push(result.other);
+   if(result.other){session.lastVariant++;session.other.push(result.other)}
    accept(cands,result.scored,result.counts);
   }else if(trip.routing.provider!=='osrm'||trip.meetings){
    for(const [i,station] of cands.entries()){
@@ -7809,18 +7940,21 @@ async function searchStations(more=false){
   }else{
    $('fuelStatus').textContent=`Calcul des accès et détours de ${cands.length} stations…`;
    const mat=await matrix([trip.a,...cands.map(s=>[s.lat,s.lon]),trip.b],current,job.controller.signal);if(!current())throw new Error('Recherche interrompue.');
-   const counts={},scored=scoreCandidates(cands,trip.base,mat,session.liters,session.cons,counts);accept(cands,scored,counts);
+   const counts={},failures=new Map(),scored=scoreCandidates(cands,trip.base,mat,session.liters,session.cons,counts,failures);accept(cands,scored,counts,failures);
   }
  }catch(e){problem=job.controller.signal.aborted?'Recherche interrompue.':e.message;dbg(e.stack||e.message);health('hFuel','err','carburants ✕')}
  finally{
   const valid=context();if(stationJob===job)stationJob=null;if(activeAbort===job.controller)activeAbort=null;
   if(!valid){clearStations();$('fuelStatus').textContent='Critères modifiés : relancer la recherche des stations.'}
   else if(session&&stationSearch===session){
+   if(collect&&problem)session.notice=problem+' Résultats précédents conservés.';
+   const incomplete=session.found.partial||session.found.limited>0;
+   if(!problem)health('hFuel',incomplete?'err':'ok',incomplete?'carburants partiels':'carburants ✓');
    compared=session.results;$('testedCount').textContent=String(compared.length);updateServiceChoices();renderStations(compared,session.window.mode,!more);
    const note=stationSearchNote(session);
-   $('fuelStatus').textContent=(problem?problem+(compared.length?' Résultats valides déjà obtenus conservés. ':' Stations reçues conservées. '):'')+`${compared.length} stations comparées parmi ${session.found.stations.length} reçues. ${note?note+' ':''}${session.found.partial?'Réponse partielle du service. ':''}`+(!stationChecks().length?(problem&&(session.cursor<session.queue.length||session.found.partial)?(session.cursor===0?'Aucun accès aux stations n’a encore pu être calculé. ':'Comparaison interrompue sans résultat exploitable. ')+'Résultat non concluant ; reprendre la comparaison lorsque le service répond. ':'Aucune station comparable dans cette plage de distance. Modifier la distance ou poursuivre les candidates restantes. '):'')+'Distances depuis le départ choisi ; pas de suivi GPS continu.';
+   $('fuelStatus').textContent=(problem?problem+(compared.length?' Résultats valides déjà obtenus conservés. ':' Stations reçues conservées. '):'')+`${compared.length} ${compared.length===1?'station comparée':'stations comparées'} parmi ${session.found.stations.length} ${session.found.stations.length===1?'reçue':'reçues'}. ${note?note+' ':''}${incomplete?'Réponse partielle du service. ':''}`+(!stationChecks().length?(collect||session.notice?'':problem&&(session.cursor<session.queue.length||incomplete)?(session.cursor===0?'Aucun accès aux stations n’a encore pu être calculé. ':'Comparaison interrompue sans résultat exploitable. ')+'Résultat non concluant ; reprendre la comparaison lorsque le service répond. ':'Aucune station comparable dans cette plage de distance. Modifier la distance ou poursuivre les candidates restantes. '):'')+'Distances depuis le départ choisi ; pas de suivi GPS continu.';
   }else $('fuelStatus').textContent=(problem||'Recherche sans résultat.')+' Le trajet reste disponible.';
-  lock(false);$('cancelStationsBtn').hidden=true;updateStationCoverage();if(valid&&problem)stationFeedback('fuelStatus');else if(more&&stationSearch)$('stationCoverage').focus({preventScroll:true});
+  lock(false);$('cancelStationsBtn').hidden=true;updateStationCoverage();if(valid&&collect)stationFeedback('plannedNotice');else if(valid&&problem)stationFeedback('fuelStatus');else if(more&&stationSearch)$('stationCoverage').focus({preventScroll:true});
  }
 }
 
@@ -7932,7 +8066,7 @@ function adoptStationQuote(op){
  }else if(!s.variant){
   // Keep the new route available outside rankings and never recycle a point number.
   s.variant=op.alternative;s.via=op.via;
-  s.number='V'+(stationSearch.other.length+1);
+  s.number='V'+(++stationSearch.lastVariant);
   for(const key of ['real','extraKm','extraMin','detourFuelCost','purchase'])delete s[key];
   stationSearch.other.push(s);
   compared=stationSearch.results=compared.filter(row=>row!==s);
@@ -8447,6 +8581,10 @@ function bind(){
    const target=trip?$('summary'):$('goBtn');
    target.focus({preventScroll:true});target.scrollIntoView({block:'center',behavior:'instant'});
   });
+  $('plannedRetry').addEventListener('click',()=>searchStations('retry'));
+  $('plannedMore').addEventListener('click',()=>searchStations('page'));
+  $('plannedCancel').addEventListener('click',()=>{if(stationJob?.collect)stationJob.controller.abort()});
+  for(const name of ['online','offline'])window.addEventListener(name,plannedCollectionWait);
   $("stationsBtn").addEventListener("click",searchStations);$("continueStationsBtn").addEventListener("click",()=>searchStations(true));
   $("stationCards").addEventListener("click",e=>{const button=e.target.closest('[data-select]');if(button)selectStation(button.dataset.select)});
   document.querySelectorAll('input[name="stopMode"],#stopKm,#stopKmInput,#stopTolerance,#nearKm,#fuel,#liters,#cons').forEach(el=>el.addEventListener("input",()=>{if(!busy||stationJob){

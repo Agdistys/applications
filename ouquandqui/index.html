@@ -347,7 +347,18 @@
           <div id="stationEmpty" hidden><p id="stationEmptyNote" class="note" role="status"></p><div class="row-actions"><button id="widenStationWindow" class="ghost" type="button">Élargir la zone</button><button id="editStationFuel" class="ghost" type="button">Modifier le carburant</button><button id="editStationFilters" class="ghost" type="button">Modifier les filtres</button></div></div>
           <div id="stationSummary" class="summary" tabindex="-1" role="group" aria-label="Résumé des stations comparées" hidden><div class="metric"><b id="stationCount">—</b><small>stations reçues</small></div><div class="metric"><b id="testedCount">—</b><small>comparées dans la zone</small></div><div class="metric"><b id="eligibleCount">—</b><small>après les filtres</small></div></div>
           <section id="stationCoverage" class="coverage-summary" hidden tabindex="-1" aria-label="Couverture de la recherche"><p id="variantCheckNote" class="note" hidden></p><p id="stationCoverageBrief" class="note"></p><details class="explanation"><summary>Détail de la recherche</summary><p id="stationCoverageDetails" class="note"></p><p id="stationContinuationMethod" class="note"></p></details></section>
-          <div id="stationContinuation" hidden><p id="stationContinuationNote" class="note"></p><button id="continueStationsBtn" class="ghost" type="button" aria-describedby="stationContinuationNote">Comparer les candidates suivantes</button></div>
+          <div id="stationContinuation" hidden>
+            <section id="plannedCollection" aria-labelledby="plannedTitle" hidden>
+              <h3 id="plannedTitle">Autres stations possibles</h3>
+              <button type="button" class="primary" id="plannedRetry" hidden>Reprendre les points manquants</button>
+              <label id="plannedArea" hidden>Zone à compléter<select id="plannedPoint"></select></label>
+              <p class="note" id="plannedHint" hidden></p>
+              <button type="button" class="primary" id="plannedMore" hidden>Voir plus de stations</button>
+              <p class="note" id="plannedWait" role="status" hidden></p>
+            </section>
+            <p class="note" role="status" id="plannedNotice" tabindex="-1" hidden></p>
+            <button type="button" class="ghost" id="plannedCancel" hidden>Arrêter la consultation</button>
+            <p id="stationContinuationNote" class="note"></p><button id="continueStationsBtn" class="ghost" type="button" aria-describedby="stationContinuationNote">Comparer les candidates suivantes</button></div>
           <div class="station-clock" id="stationClockNotice" hidden><span id="stationClockText"></span><button class="ghost" id="stationClockNow" type="button">Partir maintenant</button></div>
           <p id="stationFilterStatus" class="note" role="status" hidden></p>
           <p id="filteredStopNote" class="note" hidden></p>
