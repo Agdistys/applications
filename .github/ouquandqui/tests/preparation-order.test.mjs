@@ -5,6 +5,7 @@ import vm from 'node:vm';
 const m={};
 vm.createContext(m);
 const source=fs.readFileSync('../../ouquandqui/app.js','utf8');
+vm.runInContext(source.split('// BEGIN STATION RANKING MODEL\n')[1].split('// END STATION RANKING MODEL')[0],m);
 vm.runInContext(source.split('// BEGIN PREPARATION ORDER MODEL\n')[1].split('// END PREPARATION ORDER MODEL')[0],m);
 const rows=[
  {id:'B',number:2,distanceFromStart:2,price:1.55,real:41.01,extraMin:6,extraKm:2},

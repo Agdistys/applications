@@ -4465,21 +4465,24 @@ const STATION_LIST_SIZE=20;
 const stationListPage={index:0,ids:[],signature:'',pointIds:'',descending:false};
 // BEGIN PREPARATION ORDER MODEL
 function stationListOrder(visible,mode,key,descending,archival,winners){
- const byDistance=(a,b)=>a.distanceFromStart-b.distanceFromStart||a.number-b.number;
- if(archival)return [...visible].sort(byDistance);
+ const byDistance=(a,b)=>stationCompare(stationMetric(a,'distanceFromStart'),stationMetric(b,'distanceFromStart'))||
+  stationTieBreak(a,b,'distanceFromStart')||a.number-b.number;
+ const verified=[],pending=[];
+ for(const s of visible){
+  if(s.accessUnverified||stationMetric(s,'distanceFromStart')===null)pending.push(s);
+  else verified.push(s);
+ }
+ if(archival)return verified.sort(byDistance).concat(pending);
  if(key==='recommended'){
-  const leaders=winners.flatMap(([,wins])=>visible.filter(wins).sort(byDistance));
-  const nearest=mode==='soon'?[...visible].sort(byDistance).slice(0,3):[];
+  const leaders=winners.flatMap(([label,wins])=>verified.filter(wins).sort((a,b)=>
+   (label==='RAPIDE'?stationTieBreak(a,b,'extraMin'):0)||byDistance(a,b)));
+  const nearest=mode==='soon'?verified.sort(byDistance).slice(0,3):[];
+  // Unverified stops stay reachable via the full list and never win.
+  if(!nearest.length&&!leaders.length)return [...visible].sort(byDistance);
   return [...new Map([...nearest,...leaders].map(s=>[s.id,s])).values()];
  }
- // Invert only the chosen criterion. Ties keep the same nearby station
- // first, then its permanent point number, irrespective of page or direction.
- const value=key==='cost'?s=>Math.round(s.real*100):
-  key==='price'?s=>Math.round(s.price*1000):
-  key==='detour'?s=>s.extraMin:s=>s.distanceFromStart;
- const sign=descending?-1:1;
- return [...visible].sort((a,b)=>sign*(value(a)-value(b))||
-  (key==='detour'?a.extraKm-b.extraKm:0)||byDistance(a,b));
+ const metric=({cost:'real',price:'price',detour:'extraMin'})[key]||'distanceFromStart';
+ return stationOrdered(verified,metric,descending,byDistance).concat(pending);
 }
 // Keep close stations distinguishable when a tenth of a kilometre
 // or a whole minute would round a positive distance or delay to zero.
@@ -4492,6 +4495,23 @@ function stationListDelay(minutes){
  return minutes>0&&minutes<1?Math.round(minutes*60)+' s':Math.round(minutes)+' min';
 }
 // END PREPARATION ORDER MODEL
+function stationBadgeMarkup({badges,tieText},css='badge'){
+ const tags=badges.map(name=>'<span class="'+css+'">'+escapeHtml(name)+'</span>').join(' ');
+ return tags+(tieText?' <span class="station-ties">'+escapeHtml(tieText)+'</span>':'');
+}
+function stationDriveText(duration){
+ if(!Number.isFinite(duration)||duration<0)return 'durée inconnue';
+ if(duration>0&&duration<1)return 'moins de 1 s';
+ const seconds=Math.round(duration),min=duration<600?Math.floor(seconds/60):Math.round(duration/60);
+ let time=min<60?min+' min':Math.floor(min/60)+' h'+(min%60?' '+String(min%60).padStart(2,'0'):'');
+ if(duration<600&&(!min||seconds%60))time=(min?time+' ':'')+(seconds%60)+' s';
+ return time;
+}
+function stationAccessLabel(s){
+ if(s.accessUnverified)return ' · estimation initiale à vérifier';
+ if(!Number.isFinite(s.accessSeconds)||s.accessSeconds<0)return ' · durée inconnue';
+ return ' · '+stationDriveText(s.accessSeconds)+' de conduite';
+}
 function stationOrderControls(archival,count){
  const recommended=$('stationListMode').value==='recommended';
  const reverse=$('stationOrderDirection');
@@ -4575,12 +4595,7 @@ function renderStations(stations,mode,fit=false,options={}){
     }
     stationListPage.index=0;stationListPage.ids=[];stationListPage.signature=stationListCriteria();finishList();if(refreshMap)refreshStationMap([],fit);return;
   }
-  const cost=Math.min(...visible.map(s=>Math.round(s.real*100))),price=Math.min(...visible.map(s=>Math.round(s.price*1000))),minutes=Math.min(...visible.map(s=>s.extraMin));
-  const winners=archival?[]:[
-    ["OPTIMAL",s=>Math.round(s.real*100)===cost],
-    ["POMPE",s=>Math.round(s.price*1000)===price],
-    ["RAPIDE",s=>Math.abs(s.extraMin-minutes)<1e-9]
-  ];
+  const winners=archival?[]:stationWinners(visible,['OPTIMAL','POMPE','RAPIDE']);
   const listMode=$("stationListMode").value;
   const list=stationListOrder(visible,mode,listMode,stationListPage.descending,archival,winners);
   const signature=stationListCriteria(),same=signature===stationListPage.signature,anchor=options.revealId||(same?(focused?.id||stationListPage.ids[stationListPage.index*STATION_LIST_SIZE]):null),anchorIndex=anchor?list.findIndex(s=>s.id===anchor):-1;
@@ -4598,9 +4613,9 @@ function renderStations(stations,mode,fit=false,options={}){
    (partial?' · Comparaison partielle.':'.')+' Recherche non exhaustive. '+
    (archival?'Prix hors classement et budget.':listMode==='cost'?'Achat et carburant du détour, hors péages.':'')+' Ouverture non garantie.';
   $("stationCards").innerHTML=pageRows.map(s=>`<article class="result-card" data-station="${escapeHtml(s.id)}">
-    <div class="result-badges">${winners.filter(([,winner])=>winner(s)).map(([name])=>`<span class="result-badge">${name}</span>`).join("")}</div>
+    <div class="result-badges">${stationBadgeMarkup(stationAwards(s,winners),'result-badge')}</div>
     <span class="station-index">Point ${s.number}</span><h3>${escapeHtml(s.city||`Station ${s.id}`)}</h3><div class="result-small">${escapeHtml(s.address)}</div>
-    <div class="result-line">À ${stationListDistance(s.distanceFromStart)} du départ${s.accessUnverified?" · estimation initiale à vérifier":""}</div>
+    <div class="result-line">À ${stationListDistance(s.distanceFromStart)} du départ${stationAccessLabel(s)}</div>
     <p class="station-opening" data-opening="${stationOpening(s).state}">${escapeHtml(openingText(s))}</p>
     <p class="range-badge${range?.valid&&s.distanceFromStart>range.useful?" outside":""}">${s.accessUnverified?"Portée à vérifier":escapeHtml(stationRangeText(s.distanceFromStart,range))}</p>
     ${archival?'<p class="note">Coût non comparé · prix à vérifier.</p>':`<div class="price">${fmt(s.real)} € <span class="price-note">achat + carburant du détour</span></div>`}
@@ -11029,6 +11044,70 @@ function guidanceFuelRevision(station,score,before,after){
   changes.push('Distance, détour ou coût révisé.');
  return changes.join(' ');
 }
+// BEGIN STATION RANKING MODEL
+// Match the decimal rounding of the displayed amount. Multiplying a binary
+// float first can rank 1.005 as 1.00 while the card shows 1.01.
+const stationDecimals=[2,3].map(d=>new Intl.NumberFormat('en-US',{
+ minimumFractionDigits:d,maximumFractionDigits:d,useGrouping:false
+}));
+function stationMetric(row,key){
+ const n=row[key];
+ if(!Number.isFinite(n)||n<0)return null;
+ if(key==='price'||key==='real'){
+  if(key==='price'&&n===0)return null;
+  return Number(stationDecimals[key==='price'?1:0].format(n).replace('.',''));
+ }
+ // Neutralise sub-microsecond noise from subtracting route durations.
+ return key==='extraMin'?Math.round(n*60000000):n;
+}
+function stationCompare(a,b,descending=false){
+ if(a===null||b===null)return Number(a===null)-Number(b===null);
+ return descending?b-a:a-b;
+}
+function stationTieBreak(a,b,key){
+ const second=key==='distanceFromStart'?'accessSeconds':key==='extraMin'?'extraKm':null;
+ return second?stationCompare(stationMetric(a,second),stationMetric(b,second)):0;
+}
+// Only reverse the primary metric. For exact ties preserve the incoming
+// recommendation unless the calling view has a more specific final order.
+function stationOrdered(rows,key,descending,fallback=()=>0){
+ return rows.map(row=>({row,value:stationMetric(row,key)})).sort((a,b)=>
+  stationCompare(a.value,b.value,descending)||stationTieBreak(a.row,b.row,key)||fallback(a.row,b.row)
+ ).map(item=>item.row);
+}
+// Count across the whole comparable set, before pagination, favourites and
+// local text search. Each criterion has its own set of station identities.
+function stationWinners(rows,labels){
+ return ['real','price','extraMin'].map((key,i)=>{
+  let min=Infinity;
+  const ids=new Set();
+  for(const s of rows){
+   if(s.approach||s.accessUnverified||s.variant||stationMetric(s,'distanceFromStart')===null||
+      !Number.isFinite(s.price)||s.price<=0)continue;
+   const value=stationMetric(s,key);
+   if(value===null||value>min)continue;
+   if(value<min){ids.clear();min=value}
+   ids.add(s.id);
+  }
+  return [labels[i],s=>ids.has(s.id),ids.size];
+ });
+}
+function stationAwards(row,winners){
+ const badges=[],ties=[];
+ for(const [name,wins,count] of winners)if(wins(row)){
+  badges.push(name);
+  if(count>1)ties.push([name,count]);
+ }
+ let tieText='';
+ if(ties.length){
+  const n=ties[0][1];
+  tieText=ties.length===badges.length&&ties.every(t=>t[1]===n)?
+   n+' ex æquo'+(ties.length>1?' par critère':''):
+   'Ex æquo · '+ties.map(([name,count])=>name+' ('+count+')').join(' · ');
+ }
+ return {badges,tieText};
+}
+// END STATION RANKING MODEL
 function guidanceFuelRecommended(mode){
  return mode==='soon'?'distanceFromStart':'real';
 }
@@ -11037,18 +11116,7 @@ function guidanceFuelRecommended(mode){
 function guidanceFuelOrder(rows,sort){
  const key=sort?.key;
  if(!['distanceFromStart','price','real','extraMin'].includes(key))return rows;
- const value=row=>{
-  const n=row[key];
-  if(!Number.isFinite(n))return null;
-  return key==='real'?Math.round(n*100):key==='price'?Math.round(n*1000):n;
- };
- return rows.slice().sort((a,b)=>{
-  const x=value(a),y=value(b);
-  if(x===null||y===null)return Number(x===null)-Number(y===null);
-  if(x!==y)return sort.descending?y-x:x-y;
-  const tie=key==='distanceFromStart'?'accessSeconds':key==='extraMin'?'extraKm':null;
-  return tie&&Number.isFinite(a[tie])&&Number.isFinite(b[tie])?a[tie]-b[tie]:0;
- });
+ return stationOrdered(rows,key,sort.descending);
 }
 // The marker belongs to the selected part of the trace. Independently
 // validate the whole road journey to the pump, including earlier stops.
@@ -11088,17 +11156,8 @@ function guidanceFuelFilter(rows,options,originAt,now=Date.now(),zone=null){
  const secondary=soon?'real':'distanceFromStart';
  const ranked=guidanceFuelOrder(guidanceFuelOrder(visible,{key:secondary}),{key:guidanceFuelRecommended(options.mode)});
  const forward=ranked.filter(s=>!s.approach),sorted=forward.concat(ranked.filter(s=>s.approach));
- let cost=Infinity,pump=Infinity,minutes=Infinity;
- for(const s of forward){
-  cost=Math.min(cost,Math.round(s.real*100));
-  pump=Math.min(pump,Math.round(s.price*1000));
-  minutes=Math.min(minutes,s.extraMin);
- }
- return {expired,excluded,useful,rows:sorted.map(s=>({...s,badges:s.approach?[]:[
-  Math.round(s.real*100)===cost?'Compromis':null,
-  Math.round(s.price*1000)===pump?'Pompe':null,
-  s.extraMin===minutes?'Rapide':null
- ].filter(Boolean)}))};
+ const winners=stationWinners(forward,['Compromis','Pompe','Rapide']);
+ return {expired,excluded,useful,rows:sorted.map(s=>({...s,...stationAwards(s,winners)}))};
 }
 // The last leg constraint still applies to a wider replacement search.
 // A suggestion is only a form edit. It must not move the origin or run GPS.
@@ -13515,7 +13574,7 @@ function fuelGroupRows(f){
   fuelMemoryTag(f,s)+'<span>'+escapeHtml(s.address)+'</span>'+
   (s.approach?'<span class="fuel-approach">↶ '+guidanceApproachLabel(s.approach)+'</span>':'')+
   '<span class="fuel-group-cost">'+fmt(s.real,2)+' € achat + détour · +'+fmt(s.extraMin,1)+' min</span>'+
-  (s.badges.length?'<span class="badges">'+s.badges.map(b=>'<span class="badge">'+escapeHtml(b)+'</span>').join('')+'</span>':'')+
+  (s.badges.length?'<span class="badges">'+stationBadgeMarkup(s)+'</span>':'')+
   '<span class="fuel-group-link">Examiner cet arrêt ›</span></button>').join('');
 }
 function openFuelPoint(f,id,returning=false){
@@ -13646,7 +13705,7 @@ function guidanceFuelDescribe(s,f,view=fuelMarginView(s,f)){
  (s.approach?'<p class="fuel-approach">↶ '+guidanceApproachLabel(s.approach)+'</p>':'')+
  '<div class="guidance-station-prices"><div><strong>'+fmt(s.price,3)+' <small>€/L</small></strong><span>'+escapeHtml(f.options.fuel)+'</span></div><div><strong>'+money(s.real)+'</strong><span>Achat + détour</span></div></div><p class="guidance-station-price-note">'+escapeHtml(stationPriceText(s))+' · hors péages et autres frais</p>'+
  (f.options.mode!=='soon'&&Number.isFinite(s.progress)?'<p class="guidance-station-price-note">Repère sur le trajet ≈ '+fuelAccessText(s.progress)+'</p>':'')+
- '<dl class="guidance-station-metrics"><div><dt><span aria-hidden="true">📍 </span>Jusqu’à la station</dt><dd>'+fuelAccessText(s.distanceFromStart)+' · environ '+Math.ceil(s.accessSeconds/60)+' min</dd></div><div><dt><span aria-hidden="true">↗ </span>Détour ajouté</dt><dd>+'+fmt(s.extraKm,1)+' km · +'+fmt(s.extraMin,1)+' min</dd></div></dl>'+
+ '<dl class="guidance-station-metrics"><div><dt><span aria-hidden="true">📍 </span>Jusqu’à la station</dt><dd>'+fuelAccessText(s.distanceFromStart)+' · '+stationDriveText(s.accessSeconds)+'</dd></div><div><dt><span aria-hidden="true">↗ </span>Détour ajouté</dt><dd>+'+fmt(s.extraKm,1)+' km · +'+fmt(s.extraMin,1)+' min</dd></div></dl>'+
  '<ul class="guidance-station-alerts"><li data-margin="'+view.state+'">'+escapeHtml(view.text)+'</li><li>'+escapeHtml(openingShort)+'</li></ul>'+
  '<details class="guidance-station-info" data-guidance-info="'+escapeHtml(s.id)+'"><summary><span aria-hidden="true">ⓘ </span>Horaires, services et prix</summary><p class="fuel-range-detail">'+escapeHtml(view.detail)+'</p>'+(f.options.mode!=='soon'?'<p>Le repère situe la station sur le trajet. Pour retenir une station, le repère et la distance par la route jusqu’à la pompe doivent tous deux être dans la zone demandée. La seconde distance sert au calcul de la portée.</p>':'')+'<p>Depuis la position relevée le '+new Date(f.origin.at).toLocaleString('fr-FR')+'. Insertion avant '+escapeHtml(next?.name||'l’étape suivante')+'. Temps de conduite estimé, hors pauses et trafic.</p><p>'+money(s.real)+' : achat '+money(s.purchase)+' + carburant du détour '+money(s.detourFuelCost)+'. Péages, stationnement et autres frais non compris.</p><p>'+escapeHtml(eta+openingNote)+'</p>'+
  stationCounterInfo(s)+'<p><strong>Services déclarés</strong></p><p>'+escapeHtml(s.services?.length?s.services.join(' · '):'Services non renseignés')+'</p>'+
@@ -13880,7 +13939,7 @@ function guidanceFuelOrderView(f,rows){
  const links=rows.filter(s=>s.badges.length).map(s=>
   '<button type="button" class="ghost" data-order-station="'+escapeHtml(s.id)+'" '+(f.busy?'disabled':'')+'>'+
   '<strong><span class="sr-only">Voir la fiche · </span>Station '+s.number+' ↘</strong>'+
-  '<span class="badges">'+s.badges.map(b=>'<span class="badge">'+escapeHtml(b)+'</span>').join(' ')+'</span></button>').join('');
+  '<span class="badges">'+stationBadgeMarkup(s)+'</span></button>').join('');
  if(f.shortcutHtml!==links){shortcuts.innerHTML=links;f.shortcutHtml=links}
  key.disabled=reverse.disabled=$('fuelOrderReset').disabled=choice.disabled=f.busy;
  key.value=active?.key||guidanceFuelRecommended(f.options?.mode);
@@ -13916,9 +13975,7 @@ function guidanceFuelFindCard(event){
  if(card){card.focus({preventScroll:true});card.scrollIntoView({block:'start'})}
 }
 function fuelRemainingText({distance,duration},separator=' · '){
- const seconds=Math.round(duration),min=duration<600?Math.floor(seconds/60):Math.round(duration/60);
- let time=min<60?min+' min':Math.floor(min/60)+' h'+(min%60?' '+String(min%60).padStart(2,'0'):'');
- if(duration<600&&(!min||seconds%60))time=(min?time+' ':'')+(seconds%60)+' s';
+ const time=stationDriveText(duration);
  const km=distance<1000?Math.round(distance)+' m':fmt(distance/1000,distance<10000?2:1)+' km';
  return km+separator+time;
 }
@@ -13997,7 +14054,7 @@ function guidanceFuelRender(g,f){
  fuelCoverage(f,filtered,current);
  fuelEmptyView(f,filtered,current,renew);
  const ordered=guidanceFuelOrderView(f,f.visible);
- guidanceFuelContent('guidanceFuelCards',ordered.map(s=>'<article class="guidance-fuel-card" tabindex="-1"><p class="badges">'+s.badges.map(b=>'<span class="badge">'+b+'</span>').join(' ')+'</p>'+guidanceFuelDescribe(s,f)+'<button type="button" class="ghost" data-guidance-station="'+escapeHtml(s.id)+'" '+(f.busy?'disabled':'')+'>Examiner cet arrêt</button></article>').join(''));
+ guidanceFuelContent('guidanceFuelCards',ordered.map(s=>'<article class="guidance-fuel-card" tabindex="-1"><p class="badges">'+stationBadgeMarkup(s)+'</p>'+guidanceFuelDescribe(s,f)+'<button type="button" class="ghost" data-guidance-station="'+escapeHtml(s.id)+'" '+(f.busy?'disabled':'')+'>Examiner cet arrêt</button></article>').join(''));
  const stale=f.selected&&(f.review?.state==='refresh'||!filtered.rows.some(r=>r.id===f.selected.id));
  const view=f.selected&&fuelMarginView(f.selected,f,stale);
  const outside=view?.inside===false;
