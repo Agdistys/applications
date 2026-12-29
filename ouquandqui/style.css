@@ -1021,3 +1021,23 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #guidanceRangeNoticeText{flex:1 1 11rem}
 #guidanceReachOpen{flex:1 1 11rem;margin:0;min-height:44px;min-width:0;padding:7px;line-height:1.35;white-space:normal;overflow-wrap:anywhere;color:var(--gold);border-color:currentColor}
 #guidanceFuelRestore{width:100%;margin:0 0 10px;min-height:44px;line-height:1.35;white-space:normal;overflow-wrap:anywhere;border-color:var(--gold);color:var(--gold)}
+
+/* Distance to a fuel stop during a guidance pause */
+#fuelTargetPanel{margin:0 0 16px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow-wrap:anywhere}
+.fuel-target-heading{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px;color:var(--muted);font-size:.875rem}
+.fuel-target-heading label{margin:0;font:inherit}
+#fuelTargetZone{color:var(--green);font-weight:700;font-variant-numeric:tabular-nums}
+#fuelTargetPanel.outside #fuelTargetZone{color:var(--gold)}
+#fuelTargetSlider{display:block;width:100%;height:46px;min-height:46px;padding:0;margin:3px 0;background:transparent;border:0;accent-color:var(--gold);cursor:pointer;touch-action:pan-y}
+#fuelTargetSlider:disabled{cursor:default}
+#fuelTargetFit{min-height:44px;color:var(--gold);max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#fuelTargetValue{color:var(--text);font-weight:650;font-variant-numeric:tabular-nums}
+#fuelTiming{grid-template-columns:repeat(2,minmax(0,1fr))}
+#fuelTiming>label{min-width:0;overflow-wrap:anywhere;display:flex;flex-direction:column;justify-content:space-between;gap:4px}
+#fuelTiming input{min-width:0}
+#fuelTiming select{font-size:1rem}
+@container(max-width:41rem){#fuelTiming>label:first-child{grid-column:1/-1}}
+@container(max-width:18rem){#fuelTiming{grid-template-columns:1fr}}
+@container(min-width:41rem){
+ #fuelTiming:has(#guidanceFuelTargetField:not([hidden])){grid-template-columns:2fr 1fr 1fr}
+}

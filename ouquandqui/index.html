@@ -1475,11 +1475,22 @@
    <label>Litres à acheter<input id="guidanceFuelLiters" type="number" min="0.1" max="2000" step="0.1" required></label>
    <label>Consommation (L/100 km)<input id="guidanceFuelCons" type="number" min="1" max="100" step="0.1" required></label>
   </div></details>
-  <div class="guidance-fuel-fields">
-   <label>Quand faire le plein ?<select id="guidanceFuelMode"><option value="soon">Au plus tôt</option><option value="near">Bon compromis proche</option><option value="around">Vers une distance choisie</option></select></label>
+  <div id="fuelTiming" class="guidance-fuel-fields">
+   <label>Quand faire le plein ?<select id="guidanceFuelMode"><option value="soon">Au plus tôt</option><option value="near">Bon compromis proche</option><option value="around">Distance choisie</option></select></label>
    <label id="guidanceFuelNearField" hidden>Zone proche (km)<input id="guidanceFuelNear" type="number" min="0.1" max="40000" step="0.1" value="50"></label>
-   <label id="guidanceFuelTargetField" hidden>Dans environ (km)<input id="guidanceFuelTarget" type="number" min="0.1" max="40000" step="0.1" value="100"></label>
-   <label id="guidanceFuelToleranceField" hidden>Tolérance autour de la cible (km)<input id="guidanceFuelTolerance" type="number" min="0.1" max="40000" step="0.1" value="20"></label>
+   <label id="guidanceFuelTargetField" hidden>Dans environ (km)<input id="guidanceFuelTarget" type="number" required aria-describedby="fuelTargetZone fuelTargetLimit" min="0.1" max="40000" step="0.1" value="100"></label>
+   <label id="guidanceFuelToleranceField" hidden>Marge (± km)<input id="guidanceFuelTolerance" type="number" required aria-describedby="fuelTargetZone fuelTargetLimit" min="0.1" max="40000" step="0.1" value="20"></label>
+  </div>
+  <div id="fuelTargetPanel" hidden>
+   <div class="fuel-target-heading">
+    <label for="fuelTargetSlider">Distance cible<span id="fuelTargetValue" aria-hidden="true"></span></label>
+    <output id="fuelTargetZone" for="guidanceFuelTarget guidanceFuelTolerance fuelTargetSlider"></output>
+   </div>
+   <input id="fuelTargetSlider" type="range" min="0.1" max="200" value="100" step="0.1" disabled aria-describedby="fuelTargetZone fuelTargetLimit">
+   <div class="fuel-target-heading">
+    <span id="fuelTargetLimit"></span>
+    <button id="fuelTargetFit" class="ghost" type="button" hidden></button>
+   </div>
   </div>
   <details id="guidanceFuelFilters" class="guidance-fuel-settings"><summary><span>⚙️ Détour, autonomie et services</span><small id="guidanceFuelFiltersSummary"></small></summary><div class="guidance-fuel-fields">
    <label>Détour maximal (km), facultatif<input id="guidanceFuelMaxKm" type="number" min="0" max="1000" step="0.1"></label>
