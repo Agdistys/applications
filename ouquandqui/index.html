@@ -515,7 +515,11 @@
    </svg>
    <strong id="guidanceExitNumber"></strong>
   </span>
-  <div><p id="guidanceDistance"></p><h3 id="guidanceInstruction">Prêt à partir</h3><span class="sr-only" id="guidanceExitLabel"></span></div>
+  <div><p id="guidanceDistance"></p><h3 id="guidanceInstruction">Prêt à partir</h3>
+   <div id="guidanceGpsWait" hidden>
+    <progress id="guidanceGpsMeter" aria-hidden="true" max="30" value="30"></progress>
+    <span id="guidanceGpsSeconds" role="timer" aria-live="off"></span>
+   </div><span class="sr-only" id="guidanceExitLabel"></span></div>
   <div id="guidanceEndNote" role="status" aria-atomic="true" hidden></div>
   <button type="button" class="ghost" id="guidancePlaceOpen" hidden aria-haspopup="dialog" aria-controls="guidancePlaceDialog"><span class="place-dot" aria-hidden="true"></span><span id="guidancePlaceLabel"></span></button>
   <div id="guidanceThen" hidden><span>Puis <span id="guidanceThenArrow" aria-hidden="true"></span></span> <span id="guidanceThenLabel"></span></div>
