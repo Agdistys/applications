@@ -552,7 +552,13 @@
  <span id="guidancePlacePin" class="place-dot" aria-hidden="true" hidden></span>
  <span id="guidanceTurnPoint" aria-hidden="true" hidden></span>
  <span id="guidanceLocationKey" hidden><span aria-hidden="true">◆</span> GPS seul</span>
- <button id="guidanceFollow" class="ghost" type="button" aria-pressed="true" hidden>⌖ Recentrer</button>
+ <button id="guidanceFollow" class="ghost" type="button" hidden>
+  <span id="guidanceFollowHint" hidden>Hors cadre</span>
+  <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+   <g class="follow-center"><circle cx="12" cy="12" r="7"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r="2" fill="currentColor"/></g>
+   <path class="follow-fit" d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/>
+  </svg><span id="guidanceFollowAction">Recentrer</span>
+ </button>
  <div id="guidanceMap" class="guidance-map" aria-label="Carte du trajet guidé" hidden></div>
  <div id="guidanceFallback" class="guidance-map" hidden></div>
  </div>

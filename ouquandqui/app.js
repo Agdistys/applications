@@ -9931,6 +9931,16 @@ function guidanceLocation(state,raw,now){
   return {mode:'gps',point:fix.point,label:'Position GPS sans guidage',reference:state.offReference};
  return null;
 }
+// A manual pan changes only the camera. Never infer a live location from
+// the line, the last instruction, or a marker left over from an older fix.
+function guidanceCameraMode(point,size){
+ if(!point||!size||![point.x,point.y,size.x,size.y].every(Number.isFinite)||size.x<=0||size.y<=0)return 'overview';
+ return point.x<0||point.x>=size.x||point.y<0||point.y>=size.y?'outside':'inside';
+}
+function guidanceCameraLocation(g,now,hidden){
+ if(hidden||g.paused||g.invalid)return null;
+ return guidanceLocation(g.state,g.lastRaw,now);
+}
 // Only images intersecting the current viewport at this zoom count.
 // Leaflet can retain other tiles for a previous zoom or for panning.
 function guidanceTileStatus(records,view,now){
@@ -11116,6 +11126,50 @@ function guidanceCamera(g,move){
  g.adjustingCamera=true;
  try{move()}finally{g.adjustingCamera=false}
 }
+function guidanceFitOverview(g){
+ const m=g.map;
+ if(!m||!g.line)return;
+ const credits=m.attributionControl.getContainer().offsetHeight;
+ guidanceCamera(g,()=>m.fitBounds(g.line.getBounds(),{
+  paddingTopLeft:[24,46],paddingBottomRight:[24,Math.min(credits+16,70)],maxZoom:16,animate:false
+ }));
+}
+function guidanceUpdateFollow(g){
+ const button=$('guidanceFollow');
+ button.hidden=!g.model||g.follow||!g.map||g.sketch;
+ if(button.hidden||g.panning)return;
+ const m=g.map,host=m.getContainer();
+ const fix=guidanceCameraLocation(g,Date.now(),document.hidden);
+ const p=fix&&m.latLngToContainerPoint([fix.point[1],fix.point[0]]);
+ const size=m.getSize(),mode=guidanceCameraMode(p,size);
+ if(button.dataset.view!==mode){
+  button.dataset.view=mode;
+  $('guidanceFollowHint').hidden=mode!=='outside';
+  $('guidanceFollowAction').textContent=mode==='overview'?'Vue d’ensemble':'Recentrer';
+  button.setAttribute('aria-label',mode==='overview'?'Vue d’ensemble du trajet':
+   mode==='outside'?'Hors cadre · Recentrer sur ma position':'Recentrer sur ma position');
+ }
+ // Keep map credits readable even when the device increases text size.
+ const rect=host.getBoundingClientRect(),credits=m.attributionControl.getContainer().getBoundingClientRect();
+ const box=button.parentElement.getBoundingClientRect();
+ button.style.bottom=Math.ceil(box.bottom-credits.top+9)+'px';
+ // Mirror the control only when its normal, right-hand slot covers the fix.
+ const px=p&&rect.left+host.clientLeft+p.x,py=p&&rect.top+host.clientTop+p.y;
+ const top=button.getBoundingClientRect().top;
+ button.classList.toggle('follow-left',mode==='inside'&&px>box.left+box.width/2&&
+  px>box.right-10-button.offsetWidth-18&&py>top-18&&py<top+button.offsetHeight+18);
+}
+function guidanceResumeCamera(g){
+ if(!g.map||g.sketch)return;
+ const focus=document.activeElement===$('guidanceFollow');
+ g.map.stop();g.panning=false;g.follow=true;
+ // Recheck freshness at activation. A fix may expire between display and tap.
+ g.overview=!guidanceCameraLocation(g,Date.now(),document.hidden);
+ if(g.overview)guidanceFitOverview(g);
+ // This action never restarts GPS or repeats a spoken instruction.
+ guidanceMapDraw(g);
+ if(focus&&g.map)g.map.getContainer().focus({preventScroll:true});
+}
 function guidanceLocateOnMap(g,location){
  const m=g.map;
  if(g.marker&&g.locationMode!==location?.mode){m.removeLayer(g.marker);g.marker=null}
@@ -11263,6 +11317,7 @@ function guidanceDrawMotion(g){
  badge.hidden=false;
 }
 function guidanceDrawPins(g,project){
+ guidanceUpdateFollow(g);
  guidanceDrawTarget(g,project);
  guidanceDrawMotion(g);
 }
@@ -11320,7 +11375,7 @@ function guidanceOpenMap(g){
  $('guidanceMap').hidden=false;$('guidanceFallback').hidden=true;
  $('guidanceFallback').replaceChildren();
  // An unfinished zoom animation can ignore the next GPS or recenter command.
- const m=g.map=L.map('guidanceMap',{zoomControl:true,zoomAnimation:false});
+ const m=g.map=L.map('guidanceMap',{zoomControl:true,zoomAnimation:false,trackResize:false});
  const saved=g.savedCamera;
  m.setView(saved?.center||g.model.points[0].slice().reverse(),saved?.zoom??15,{animate:false});
  g.savedCamera=null;
@@ -11328,7 +11383,7 @@ function guidanceOpenMap(g){
  m.on('dragstart movestart zoomstart',()=>{
   if(g.adjustingCamera||g.map!==m)return;
   g.panning=true;$('guidanceMotion').hidden=true;$('guidanceTurnPoint').hidden=true;$('guidancePlacePin').hidden=true;
-  g.follow=false;$('guidanceFollow').hidden=false;$('guidanceFollow').setAttribute('aria-pressed','false');
+  g.follow=false;g.overview=false;
  });
  m.on('moveend',()=>{
   if(g.map!==m||g.adjustingCamera)return;
@@ -11340,13 +11395,16 @@ function guidanceOpenMap(g){
  g.observer=new ResizeObserver(()=>{
   if(g.map!==m)return;
   guidanceCamera(g,()=>m.invalidateSize());
+  if(g.follow&&g.overview)guidanceFitOverview(g);
   guidanceDrawPins(g);
  });
  g.observer.observe($('guidanceMap'));
+ g.observer.observe(m.attributionControl.getContainer());
 }
 function guidanceMapDraw(g,fit=false){
  if(!g.model)return;
- const location=g.invalid||g.paused||document.hidden?null:guidanceLocation(g.state,g.lastRaw,Date.now());
+ const location=guidanceCameraLocation(g,Date.now(),document.hidden);
+ if(location)g.overview=false;
  const gpsOnly=location?.mode==='gps';
  $('guidanceLocationKey').hidden=!gpsOnly;
  if(window.L&&!g.sketch){try{
@@ -11360,12 +11418,12 @@ function guidanceMapDraw(g,fit=false){
    for(const [key,letter,name]of [['entry','D','Début de la portion payante'],['exit','F','Fin de la portion payante']]){const mark=g.tollSections?.[key];if(!mark)continue;const label=document.createElement('span');label.textContent=letter;label.setAttribute('role','img');label.setAttribute('aria-label',name);L.circleMarker([mark.point[1],mark.point[0]],{className:'guidance-toll-point',radius:8,color:'#fff',weight:2,fillColor:'#18181d',fillOpacity:1}).bindTooltip(label,{permanent:true,direction:key==='entry'?'left':'right',className:'guidance-toll-landmark'}).addTo(g.tollLayer);}
    guidanceCamera(g,()=>{
     g.map.invalidateSize();
-    if(g.follow&&!location)g.map.fitBounds(g.line.getBounds(),{padding:[24,24],maxZoom:16,animate:false});
    });
+   if(g.follow&&!location)guidanceFitOverview(g);
   }
   guidanceWaypointLayer(g);
   guidanceLocateOnMap(g,location);
-  if(g.follow&&['stop','arrived'].includes(g.state?.status)){
+  if(g.follow&&!g.overview&&['stop','arrived'].includes(g.state?.status)){
    const [lon,lat]=g.model.ends[g.state.leg].point;
    guidanceCamera(g,()=>g.map.setView([lat,lon],Math.max(15,g.map.getZoom()),{animate:false}));
   }
@@ -11629,7 +11687,7 @@ function guidanceRender(g){
  $('guidancePause').hidden=g.paused;$('guidanceContinue').hidden=s?.status!=='stop';$('guidanceContinue').disabled=g.loading||g.invalid;
  $('guidanceRecalculate').hidden=g.loading||g.paused||!network.ready||!g.lastRaw||!s||s.offUnstable||!(g.recalculateFailed||network.away);
  $('guidanceRecalculate').disabled=g.loading||!network.ready;
- $('guidanceFollow').hidden=!g.model||g.follow;$('guidanceFollow').setAttribute('aria-pressed',String(g.follow));
+ if(!g.model)$('guidanceFollow').hidden=true;
  const next=!g.paused&&!g.loading&&s?.status==='active'?s.next:null;
  guidanceTargetRender(g,next);
  const step=next?g.model.steps[next.index]:null;
@@ -12108,7 +12166,7 @@ function adoptRemainingGuidance(g,data,nodes,progress,fix,reason,stationRules=g.
  const trial={...g,tollProgress:progress};
  selectedTollAdoptGuidance(trial,data,fix);
  const before={...g};
- Object.assign(g,data,{nodes:nodes,state:null,spoken:null,recalculateFailed:false,lastRaw:null,follow:true,
+ Object.assign(g,data,{nodes:nodes,state:null,spoken:null,recalculateFailed:false,lastRaw:null,follow:true,overview:false,
   tollRevision:trial.tollRevision,tollProgress:trial.tollProgress,stationHold:null,stationEstimate:null,acceptedWindow:null,
   stationRules,hasAddedStation:nodes.some(n=>stationRules.get(guidanceStationKey(n))?.source==='added')});
  guidanceRangeRouteChanged(g,reason);
@@ -12219,7 +12277,7 @@ function bindGuidance(){
   const g=guidance;if(!g||!g.model||!window.L||g.offline||navigator.onLine===false||!guidanceCurrent(g))return;
   if(g.sketch){
    g.observer?.disconnect();g.sketch=false;guidanceMapNotice('loading');
-   $('guidanceFollow').hidden=g.follow;guidanceMapDraw(g,true);
+   guidanceMapDraw(g,true);
   }else if(g.map){
    try{guidanceLoadTiles(g,true)}catch{guidanceShowSketch(g,false);guidanceMapDraw(g)}
   }
@@ -12227,10 +12285,7 @@ function bindGuidance(){
  $('guidancePlaceOpen').addEventListener('click',guidancePlaceOpen);
  $('guidancePlaceClose').addEventListener('click',()=>$('guidancePlaceDialog').close());
  $('guidanceFollow').addEventListener('click',()=>{
-  const g=guidance;if(!g||!g.map)return;
-  g.map.stop();g.panning=false;g.follow=true;
-  if(!g.marker&&g.line)guidanceCamera(g,()=>g.map.fitBounds(g.line.getBounds(),{padding:[24,24],maxZoom:16,animate:false}));
-  guidanceRender(g);
+  if(guidance)guidanceResumeCamera(guidance);
  });
  $('guidanceVoice').addEventListener('change',()=>{guidanceSilence();if(guidance)guidance.spoken=null;});
  $('guidanceAudioHelp').addEventListener('click',()=>{
