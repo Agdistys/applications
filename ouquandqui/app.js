@@ -14321,9 +14321,11 @@ async function guidanceFuelSearch(more=false,action=null){
    const refresh=guidanceFuelRenew(g,f)||['Passage de la portion insuffisamment confirmé.','Position de recalcul non fiable.'].includes(e.message);
    if(verifying&&!refresh)f.blocked=guidanceAccessFailure(e,cancelled);
    const detail=cancelled?'Recherche interrompue.':refresh?'Position sur le trajet à actualiser avant de continuer.':e.message;
-   f.failureDetail=f.blocked&&f.blocked!=='limit'?detail:'';
-   const concise=f.blocked&&!cancelled&&!g.owner.toll&&
+   // Keep invalid directions in the live status, including missing manoeuvres.
+   // For network and delay errors the recovery panel already states the cause.
+   const concise=f.blocked&&!cancelled&&!g.owner.toll&&f.blocked!=='invalid'&&
     (f.blocked!=='limit'||fuelAccessHold(g));
+   f.failureDetail=concise&&f.blocked!=='limit'?detail:'';
    f.problem=f.blocked?(concise?'':detail+' ')+'Comparaison partielle. Guidage en pause.':
     detail+' Le guidage et les étapes précédents restent conservés. Reprise volontaire.';
    $('guidanceFuelStatus').textContent=f.problem;stationFeedback('guidanceFuelStatus');
