@@ -1069,7 +1069,7 @@ function sourcesInventory(config={},context={}){
  add('cycle','Trajets à vélo · FOSSGIS','request',c.cyclingApi?known(c.cyclingApi,'https://routing.openstreetmap.de/routed-bike/route/v1/driving/'):'disabled','Calcul vélo explicite, comparaison demandée ou portion vélo d’une chaîne partagée.','Deux coordonnées, demande de géométrie et d’étapes. Référent limité à l’origine ; pas de cookies par cet appel.','Calculer un parcours pour vélo classique.','Données OpenStreetMap : ODbL. Conditions FOSSGIS.','Le fournisseur annonce un journal des demandes. Essai gratuit à charge modérée ; commercialisation non qualifiée. Noms, profil, prix et limites personnelles non envoyés.',['cycle','osm']);
  add('bikes','Vélos partagés · Métropole de Lyon / JCDecaux','request','configured','Action Charger / actualiser dans Vélo’v ; trois fichiers du réseau, avec cache mémoire daté.','Noms fixes des fichiers catalogue, disponibilités et types ; aucune recherche personnelle ajoutée.','Consulter les stations et annonces du réseau lyonnais.','Fiche nationale : Licence Ouverte 2.0 ; flux : renvoi Licence Ouverte 1.0. Écart conservé.','Le tri par nom reste local. Calculer l’accès et le départ d’une station transmet ensuite les points concernés à IGN et FOSSGIS. Pas de location ni réservation.',['bikes','bikeLicense']);
  add('local-models','Péages de grilles et empreinte · calculs locaux','local','local','Consultation des grilles, confirmation des tronçons, budget, partage ou estimation d’empreinte.','Aucune requête métier : catalogues et facteurs sont inclus avec l’application. Les fichiers sont reçus au chargement.','Calculer à partir de données datées et des hypothèses saisies.','Licences propres aux catalogues : APRR/AREA, BPNL, ponts de Normandie/Tancarville (DILA, Licence Ouverte 2.0), inventaire des gares et modèles Impact CO₂. Sources détaillées dans les fonctions concernées.','Classe, passage et couverture restent déclaratifs. Le prix ou le facteur inconnu ne vaut pas zéro. Aucune donnée de profil envoyée par ces calculs locaux.',['tariffs','bridges','gates','carbon']);
- add('gps','Ma position · navigateur et appareil','request',context.geolocation?'conditional':'disabled','Appui sur la commande de position, puis autorisation du navigateur si nécessaire.','Position reçue du système. Services de localisation et leurs échanges dépendent du navigateur/appareil.','Proposer un point de départ daté avant adoption.','Règles du navigateur et de l’appareil ; non qualifiées ici.','Aucun suivi permanent demandé par l’application. Après adoption, le calcul et la carte peuvent transmettre ce point ou sa zone aux services correspondants.',[],'Permission de localisation ; aucun compte applicatif.');
+ add('gps','Ma position · navigateur et appareil','request',context.geolocation?'conditional':'disabled','Appui sur la commande de position, puis autorisation du navigateur si nécessaire.','Position reçue du système. Services de localisation et leurs échanges dépendent du navigateur/appareil.','Proposer un point de départ daté avant adoption. Dans Réglages, tester séparément la réception à l’arrêt pendant 30 secondes au plus, sans enregistrer ni transmettre la position depuis l’application.','Règles du navigateur et de l’appareil ; non qualifiées ici.','Aucun suivi permanent demandé par l’application. Après adoption, le calcul et la carte peuvent transmettre ce point ou sa zone aux services correspondants.',[],'Permission de localisation ; aucun compte applicatif.');
  add('external','Navigation, sources et fichiers partagés','request','conditional','Ouverture explicite d’un lien Google Maps/Waze ou d’une source ; export puis partage volontaire d’un fichier.','Google Maps : extrémités, étapes, mode et évitements proposés. Waze : point visé et options proposées. Le navigateur peut transmettre son référent.','Passer vers un service externe ou emporter un fichier local.','Conditions du destinataire ; un export conserve ses attributions.','Les services externes recalculent selon leurs règles. Un export peut contenir adresses, coordonnées et historique : vérifier son contenu avant partage.',[],'Compte, cookies et autorisations éventuels gérés par le destinataire.');
  for(const r of rows)if(r.status==='unreviewed'){r.account='Compte, licence et conservation non qualifiés pour la destination configurée.';r.license='Non qualifiée pour cette configuration.';r.limit='Configuration différente ou relais à vérifier. Les références décrivent le raccordement prévu, pas une qualification de ce destinataire. '+(r.id==='tiles'?'Le fond Vélo’v reste OpenStreetMap. ':'')+r.limit.replace(/Désactivé dans l’aperçu courant\s*[.;] /,'')}
  return rows;
@@ -9378,6 +9378,29 @@ function guidanceFix(raw,now){
  if(c.accuracy>50)throw Error('Position GPS trop imprécise : attendre une meilleure réception.');
  return {point:[c.longitude,c.latitude],accuracy:c.accuracy,at,speed:Number.isFinite(c.speed)&&c.speed>=0&&c.speed<100?c.speed:null};
 }
+// BEGIN SIGNAL MODEL
+// This short, stationary check is independent of route matching. Each
+// counted fix must be new, recent and close to every other retained fix.
+function gpsSignalSample(previous,raw,started,now){
+ const at=raw?.timestamp,c=raw?.coords;
+ const reading={points:[],at:null,accuracy:null,phase:'invalid'};
+ if(![at,now,started].every(Number.isFinite)||at<=0||at>now||now<started)return {...reading,phase:'clock'};
+ reading.at=at;
+ if(!c||![c.longitude,c.latitude,c.accuracy].every(Number.isFinite)||
+    Math.abs(c.longitude)>180||Math.abs(c.latitude)>90||c.accuracy<=0)return reading;
+ reading.accuracy=c.accuracy;
+ if(at<started||now-at>5000)return {...reading,phase:'old'};
+ if(c.accuracy>20)return {...reading,phase:'blur'};
+ const current={point:[c.longitude,c.latitude],at};
+ const last=previous.at(-1);
+ if(last&&at<=last.at)return {...reading,phase:'repeat'};
+ if(last&&at-last.at>5000)return {...reading,points:[current],phase:'gap'};
+ if(previous.some(p=>guidanceMeters(p.point,current.point)>20))
+  return {...reading,points:[current],phase:'drift'};
+ const points=last&&at-last.at<2000?previous:[...previous,current];
+ return {...reading,points,phase:points.length===3?'stable':'collect'};
+}
+// END SIGNAL MODEL
 function guidanceProjection(p,s){
  const scaleX=111195*Math.cos((s.a[1]+s.b[1]+p[1])/3*Math.PI/180),scaleY=111195,dx=(s.b[0]-s.a[0])*scaleX,dy=(s.b[1]-s.a[1])*scaleY,px=(p[0]-s.a[0])*scaleX,py=(p[1]-s.a[1])*scaleY,t=Math.max(0,Math.min(1,(px*dx+py*dy)/(dx*dx+dy*dy)));
  return {offset:Math.hypot(px-t*dx,py-t*dy),at:s.at+t*s.length,point:[s.a[0]+t*(s.b[0]-s.a[0]),s.a[1]+t*(s.b[1]-s.a[1])],leg:s.leg};
@@ -10585,11 +10608,16 @@ function guidanceVoiceKey(v){return v.voiceURI||v.lang+'|'+v.name}
 function guidanceVoice(){
  const voices=guidanceVoices();return guidanceAudio.voice?voices.find(v=>guidanceVoiceKey(v)===guidanceAudio.voice)||null:voices.find(v=>v.default)||voices.find(v=>/^fr-FR$/i.test(v.lang))||voices[0]||null;
 }
+function voiceValues(){
+ for(const control of $('voiceEditor').querySelectorAll('.voice-value select'))
+  control.nextElementSibling.textContent=control.selectedOptions[0]?.textContent||'';
+}
 function guidanceVoiceControls(){
  const voices=guidanceVoices(),select=$('guidanceVoiceSelect');select.replaceChildren(new Option('Voix locale recommandée',''));
  for(const v of voices)select.add(new Option(v.name+' · '+v.lang,guidanceVoiceKey(v)));
  if(guidanceAudio.voice&&!voices.some(v=>guidanceVoiceKey(v)===guidanceAudio.voice))select.add(new Option('Voix choisie indisponible',guidanceAudio.voice));
  select.value=guidanceAudio.voice;select.disabled=!voices.length;$('guidanceVoiceSample').disabled=!guidanceVoice();$('guidanceVoiceRate').value=String(guidanceAudio.rate);
+ voiceValues();
  const voice=guidanceVoice();
  const owner=voiceSetup||guidance,issue=owner?.voiceProblem;
  if(!voiceSetup&&(!voice||!owner?.voiceRequest))guidanceAudioNotice(voice?issue?.label:'Voix indisponible · guidage visuel.',!!voice&&!!issue);
@@ -11924,6 +11952,7 @@ function bindGuidance(){
  });
  $('guidanceVoiceTest').addEventListener('click',guidanceTestVoice);
  $('guidanceVoiceSample').addEventListener('change',()=>{
+  voiceValues();
   if(voiceSetup||guidance?.paused){
    guidanceSilence(voiceSetup||guidance);
    $('guidanceVoiceNote').textContent='Exemple sélectionné. Lancer l’essai à l’arrêt.';
@@ -13404,7 +13433,129 @@ function bindGuidanceRange(){
 
 
 // Les quatre accès principaux restent au bas de la fenêtre, même avec un texte agrandi.
+// The only mutable reference belongs to the current dialog. Invalidate it
+// before clearWatch, including when a provider returns watch id zero.
+let signalJob=null;
+const signalMessages={
+ ready:'Réception avant le départ',waiting:'Recherche de la position…',collect:'Mesures en cours…',
+ blur:'Précision insuffisante',old:'Position trop ancienne',clock:'Heure de position incohérente',
+ invalid:'Mesure incomplète',drift:'Les positions varient',gap:'Réception interrompue',repeat:'Position déjà reçue',
+ stable:'Trois positions concordantes',stopped:'Test arrêté',timeout:'Stabilité non confirmée',
+ denied:'Accès à la position refusé',missing:'Localisation indisponible',failed:'Position introuvable'
+};
+function signalStatus(phase){
+ const label=$('signalStatus');
+ if(label.dataset.phase===phase)return;
+ label.dataset.phase=phase;
+ label.textContent=signalMessages[phase];
+ const help={
+  denied:'Vérifier l’autorisation de localisation de ce site et de l’appareil.',
+  missing:'Vérifier la localisation sur cet appareil et dans ce navigateur.',
+  failed:'Réessayer à l’extérieur, avec la localisation activée.',
+  timeout:'Le test est terminé. Réessayer à ciel ouvert.',
+  stable:'Test terminé. La précision peut changer en chemin.',
+  ready:'30 secondes maximum. Le départ reste inchangé.'
+ };
+ $('signalHint').textContent=help[phase]||'';
+ $('signalHint').hidden=!help[phase];
+}
+function signalReadout(reading,count,now){
+ const age=reading?.at==null?null:now-reading.at;
+ $('signalCount').textContent=count+' / 3';
+ $('signalAccuracy').textContent=reading?.accuracy!=null?Math.ceil(reading.accuracy)+' m':'—';
+ $('signalAge').textContent=reading?.at!=null&&age>=0?(age<1000?'< 1 s':Math.ceil(age/1000)+' s'):'—';
+ $('signalAgeLabel').textContent='Âge du relevé';
+}
+function signalFinish(phase){
+ const job=signalJob;
+ signalJob=null;
+ if(job){
+  clearInterval(job.timer);clearTimeout(job.deadline);
+  // Never keep a position in the finished report or its callbacks.
+  job.points=[];job.reading=null;
+  if(job.watch!=null)try{job.geo.clearWatch(job.watch)}catch{}
+ }
+ const report=phase==='stable'||phase==='timeout';
+ if(report){
+  $('signalAgeLabel').textContent='Âge à la fin';
+  $('signalClock').textContent='Fin du test à '+new Date().toLocaleTimeString('fr-FR');
+ }else{
+  signalReadout(null,0,Date.now());
+  $('signalClock').textContent='';
+ }
+ $('signalToggle').textContent=phase==='ready'?'Tester à l’arrêt':'Refaire le test';
+ signalStatus(phase);
+}
+function signalTick(job){
+ if(signalJob!==job)return false;
+ if(document.hidden||!$('signalDialog').open||!$('sourcesDialog').open){
+  signalFinish('stopped');return false;
+ }
+ const now=Date.now(),elapsed=Math.max(now-job.started,performance.now()-job.startClock);
+ if(now<job.started||job.reading?.at>now){signalFinish('clock');return false}
+ if(job.points.length&&now-job.points.at(-1).at>5000){
+  job.points=[];signalStatus('gap');
+ }
+ signalReadout(job.reading,job.points.length,now);
+ if(elapsed>=30000){signalFinish('timeout');return false}
+ $('signalClock').textContent='Temps restant · '+Math.ceil((30000-elapsed)/1000)+' s';
+ return true;
+}
+function signalToggle(){
+ if(signalJob){signalFinish('stopped');return}
+ if(document.hidden||!$('signalDialog').open||!$('sourcesDialog').open||guidance||gpsJob)return;
+ let geo;
+ try{geo=navigator.geolocation}catch{signalFinish('denied');return}
+ if(typeof geo?.watchPosition!=='function'||typeof geo.clearWatch!=='function'){signalFinish('missing');return}
+ const job=signalJob={geo,started:Date.now(),startClock:performance.now(),points:[],reading:null,watch:null};
+ signalStatus('waiting');$('signalToggle').textContent='Arrêter le test';
+ if(!signalTick(job))return;
+ // The display clock can drift when the main thread is busy. Keep the
+ // deadline separate and check elapsed time on every position as well.
+ job.deadline=setTimeout(()=>{
+  if(signalTick(job))signalFinish('timeout');
+ },30000);
+ job.timer=setInterval(()=>signalTick(job),500);
+ try{
+  const id=geo.watchPosition(position=>{
+   if(!signalTick(job))return;
+   const now=Date.now(),reading=gpsSignalSample(job.points,position,job.started,now);
+   job.points=reading.points;
+   job.reading={at:reading.at,accuracy:reading.accuracy};
+   signalReadout(job.reading,job.points.length,now);
+   signalStatus(reading.phase);
+   if(reading.phase==='stable')signalFinish('stable');
+  },error=>{
+   if(signalTick(job))signalFinish(({1:'denied',3:'timeout'})[error?.code]||'failed');
+  },{enableHighAccuracy:true,maximumAge:0,timeout:30000});
+  if(job===signalJob&&id==null)signalFinish('failed');
+  else if(job===signalJob)job.watch=id;
+  else geo.clearWatch(id);
+ }catch(e){if(signalJob===job)signalFinish(e?.name==='SecurityError'?'denied':'failed')}
+}
+function signalClose(){
+ signalFinish('ready');
+ $('signalInfo').open=false;
+ if($('signalDialog').open)$('signalDialog').close();
+ if($('sourcesDialog').open)$('settingsSignal').focus();
+}
+function bindSignalCheck(){
+ $('settingsSignal').addEventListener('click',()=>{
+  if(!$('sourcesDialog').open||$('signalDialog').open)return;
+  signalFinish('ready');$('signalDialog').showModal();$('signalTitle').focus();
+ });
+ $('signalToggle').addEventListener('click',signalToggle);
+ $('signalClose').addEventListener('click',signalClose);
+ $('signalDialog').addEventListener('cancel',e=>{e.preventDefault();signalClose()});
+ $('signalDialog').addEventListener('close',()=>{if(!$('signalDialog').open&&signalJob)signalClose()});
+ $('sourcesDialog').addEventListener('close',()=>{if(!$('sourcesDialog').open&&$('signalDialog').open)signalClose()});
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden&&$('signalDialog').open)signalFinish('stopped');
+ });
+ window.addEventListener('pagehide',()=>{if($('signalDialog').open)signalClose()});
+}
 function bindBottomNavigation(){
+ bindSignalCheck();
  const nav=$('bottomNav'),dialogs=[['journalDialog','journalBtn'],['profileDialog','profileBtn'],['sourcesDialog','sourcesBtn']];
  const sync=()=>{const active=dialogs.find(([id])=>$(id).open)?.[1]||'tripsTab';for(const el of nav.querySelectorAll('button')){if(el.id===active)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current')}};
  const observer=new MutationObserver(sync);for(const [id] of dialogs)observer.observe($(id),{attributes:true,attributeFilter:['open']});
