@@ -7995,7 +7995,8 @@ function confirmStationPreview(){
  if(!stationPreviewConsent(op)){$('stationPreviewStatus').textContent='Vérifier les réserves affichées avant de confirmer cet arrêt.';return}
  if(selectedTollActive()&&(!selectedTollFresh(op.via)||op.via.selectedTollKey!==trip.selectedToll.id)){closeStationPreview('Comparaison de station ancienne ou modifiée. Actualiser la recherche avant de choisir cet arrêt.');return}
  adoptStationQuote(op);
- invalidateStationPrice();selectedStop={station:op.station,via:op.via,accessSeconds:op.access.source==='route'?op.access.seconds:null,confirmedAt:new Date().toISOString()};
+ const terms=stationAccessTerms(op,stationDetourLimits(),rangeEstimate(),$('rangeOnly').checked);
+ invalidateStationPrice();selectedStop={station:op.station,via:op.via,terms,accessSeconds:op.access.source==='route'?op.access.seconds:null,confirmedAt:new Date().toISOString()};
  closeStationPreview('Trajet avec la station sélectionnée affiché sur la carte.');
  updateTripMetrics();renderStations(compared,stopWindow().mode,true);
  document.querySelectorAll('[data-station]').forEach(el=>el.classList.toggle('selected',el.dataset.station===op.station.id));
@@ -11154,6 +11155,7 @@ function guidancePrepared(){
  const station=selectedStop?.station;
  return {base:trip?.base,plan:multiActive?.plan||null,via:selectedStop?.via||null,
   station:station?[station.id,station.lat,station.lon,station.address]:null,
+  access:multiActive?null:selectedStop?.terms||null,
   toll:selectedTollActive()?{id:trip.selectedToll.id,selection:trip.selectedToll.selection}:null};
 }
 function guidanceBinding(){
@@ -11578,6 +11580,7 @@ function guidanceVisibility(){
  const g=guidance;if(!g)return;
  if(document.hidden){
   routeBookClose(false);stopSheetClose(false);skipClose(false);guidanceRangeClose(false);guidanceFuelClose(false);
+  expireAccessReview(g);
   if(g.paused&&!g.loading){guidanceSilence(g);return}
   g.hiddenPause=true;
   guidancePause('Application en arrière-plan. Guidage en pause.');
@@ -12082,6 +12085,76 @@ function liveStationReadout(g){
  }
 }
 
+// BEGIN GUIDANCE ACCESS MODEL
+// Hold the actual conditions of this stop, independently of later list filters.
+// These values live only in the open preparation.
+function stationAccessTerms(op,limits,range,strictRange){
+ const q=op.quote,b=op.trip.base,w=op.window;
+ return {id:String(op.station.id),km:q.km,seconds:q.arrival,
+  zone:{valid:w.valid,mode:w.mode,min:w.min,max:w.max},
+  limits:{km:Number.isFinite(limits.km)?limits.km:null,min:Number.isFinite(limits.min)?limits.min:null},
+  useful:range?.valid?range.useful:null,strictRange,
+  reference:{distance:b.distance,duration:b.duration},different:q.different};
+}
+function stationAccessCheck(terms,nodes,route){
+ if(!terms)return null;
+ const stops=nodes.filter(n=>n.kind==='station');
+ const failed={kind:'blocked',reasons:['access']};
+ if(stops.length!==1||stops[0].stationId!==terms.id)return failed;
+ let legs;
+ try{legs=meetingLegs(route,nodes)}catch{return failed}
+ const km=legs.accessDistance/1000,arrival=legs.accessSeconds;
+ if(!Number.isFinite(km)||!Number.isFinite(arrival))return failed;
+ const meters=route.distance-terms.reference.distance,seconds=route.duration-terms.reference.duration;
+ const different=terms.different||meters<=-1e-6||seconds<=-1e-6;
+ const range={valid:Number.isFinite(terms.useful),useful:terms.useful};
+ const reasons=stationQuoteLimits({known:true,km,meters,seconds,different},terms.zone,terms.limits,terms.strictRange,range);
+ // The endpoint may be the same even when the per-leg split changes.
+ // Check strict thresholds before allowing the 2 m / 2 s reporting tolerance.
+ const known=Number.isFinite(terms.km)&&Number.isFinite(terms.seconds);
+ const beyond=range.valid&&km>terms.useful&&(!known||terms.km<=terms.useful);
+ if(!reasons.length&&!beyond&&known&&Math.abs(km*1000-terms.km*1000)<=2&&
+    Math.abs(arrival-terms.seconds)<=2&&terms.different===different)return null;
+ return {kind:reasons.length?'blocked':'review',reasons,km,arrival,beyond,
+  changedRoute:different&&!terms.different};
+}
+function accessReviewFresh(at,now){
+ return Number.isFinite(at)&&Number.isFinite(now)&&now>=at&&now-at<60000;
+}
+// END GUIDANCE ACCESS MODEL
+function expireAccessReview(g){
+ if(!g.accessCandidate)return;
+ g.accessCandidate=null;g.checkedRoute=null;g.accessCheck={kind:'expired'};
+}
+function stationAccessMessage(check,terms){
+ if(check.kind==='expired')return 'Accès à revérifier avant de partir. GPS inactif.';
+ if(!Number.isFinite(check.km))return 'Étapes de la station non vérifiées. Départ bloqué.';
+ const length=km=>km<1?stationListDistance(km):km.toLocaleString('fr-FR',{maximumFractionDigits:3})+' km';
+ const time=seconds=>{
+  const n=Math.round(seconds);
+  return n<60?(seconds>0&&!n?'moins de 1 s':n+' s'):Math.floor(n/60)+' min'+(n%60?' '+n%60+' s':'');
+ };
+ const access=(km,s)=>Number.isFinite(km)&&Number.isFinite(s)?length(km)+' · '+time(s):'Accès inconnu';
+ const before=access(terms.km,terms.seconds),after=access(check.km,check.arrival);
+ const labels={window:'Hors zone choisie ('+length(terms.zone.min)+' à '+length(terms.zone.max)+').',
+  range:'Portée imposée dépassée ou inconnue.',km:'Limite de détour en kilomètres dépassée.',
+  min:'Limite de détour en minutes dépassée.',incomparable:'Détour non comparable avec la limite choisie.'};
+ const why=check.reasons.map(k=>labels[k]||'Accès non vérifiable.').join(' ');
+ const warning=why||(check.beyond?'Hors portée estimée.':check.changedRoute?'Trajet plus court ou plus rapide.':'');
+ return 'Accès à la station · '+before+' → '+after+'. '+(warning?warning+' ':'')+
+  (check.kind==='blocked'?'Départ bloqué.':'Nouvel accord requis.');
+}
+function showAccessReview(g,pending,now){
+ if(g.accessCandidate&&(!accessReviewFresh(g.accessCandidate.at,now)||document.hidden||g.offline))expireAccessReview(g);
+ const check=g.accessCheck,box=$('guidanceAccess');
+ box.hidden=!check||pending;
+ if(!box.hidden){
+  box.dataset.state=check.kind;
+  stationQuoteText('guidanceAccess',stationAccessMessage(check,g.binding.prepared.access));
+ }
+ return check;
+}
+
 function guidanceStationOpening(g,now){
  if(g.model||multiActive||!selectedStop||!g.nodes.some(n=>n.kind==='station'))return null;
  const access=stationPreviewAccess(g.checkedRoute||g.owner.route,g.nodes,null);
@@ -12091,25 +12164,29 @@ function guidanceStationOpening(g,now){
 function guidanceStationReadout(g,now=Date.now()){
  const node=$('guidanceStationOpening'),review=$('guidanceStationReview');
  review.textContent='Revoir l’arrêt';
- const opening=guidanceStationOpening(g,now);
- const warn=!!opening&&opening.state!=='compatible';
- const blocked=warn&&$('stationOpeningFilter').value==='compatible';
  const pending=g.loading||g.invalid;
+ const access=showAccessReview(g,pending,now),opening=guidanceStationOpening(g,now);
+ const warn=!!opening&&opening.state!=='compatible';
+ const hoursBlocked=warn&&$('stationOpeningFilter').value==='compatible';
+ const blocked=hoursBlocked||access?.kind==='blocked';
  node.hidden=!opening||pending;
- review.hidden=!warn||pending;
+ review.hidden=(!warn&&!access)||pending;
  if(opening&&!pending){
   const at=opening.arrival===null?'Arrivée inconnue':departureTimeText(opening.arrival,now);
   const label=opening.state==='outside'?'Hors horaires déclarés':opening.state==='unknown'?'Ouverture à vérifier':opening.reason;
-  const text='⛽ '+at+' en partant maintenant · '+label+(blocked?'. Filtre strict, départ bloqué.':warn?'. Arrêt conservé.':'');
+  const text='⛽ '+at+' en partant maintenant · '+label+(hoursBlocked?'. Filtre strict, départ bloqué.':warn?'. Arrêt conservé.':'');
   if(node.textContent!==text)node.textContent=text;
-  node.dataset.state=blocked?'blocked':opening.state;
+  node.dataset.state=hoursBlocked?'blocked':opening.state;
  }
  if(opening&&!pending&&g.paused){
-  const heading=blocked?'Station à revoir':warn?'Vérifier la station':'Prêt à partir';
+  const heading=blocked?'Station à revoir':access?'Accès à vérifier':warn?'Vérifier la station':'Prêt à partir';
   if($('guidanceInstruction').textContent!==heading)$('guidanceInstruction').textContent=heading;
   $('guidanceArrow').textContent=warn?'⛽':'⌖';
  }
- $('guidanceStart').disabled=pending||blocked||g.offline;
+ const button=$('guidanceStart');
+ button.disabled=pending||blocked||g.offline;
+ const title=access?.kind==='review'?'Démarrer avec cet accès':access?.kind==='expired'?'Revérifier':'▶ Démarrer';
+ if(button.textContent!==title)button.textContent=title;
  return {blocked,opening};
 }
 function guidanceNetworkNotice(g){
@@ -12124,7 +12201,7 @@ function guidanceConnectivity(){
  if(!g||!guidanceCurrent(g)||g.offline===offline)return;
  g.offline=offline;
  if(offline){
-  g.reconnectedAt=null;
+  expireAccessReview(g);g.reconnectedAt=null;
   if(g.recalculation)guidanceCancelRecalculation(g);
   else if(!g.model&&g.loading){
    // The first set of instructions never arrived. Do not start a watch on
@@ -12266,7 +12343,7 @@ function guidanceRender(g){
  // Show a directional symbol only for a currently qualified instruction.
  $('guidanceArrow').textContent=stationApproach?'⛽':step?guidanceSymbol(step):g.loading?'…':s?.status==='arrived'?'⚑':s?.status==='stop'?'⏸':g.paused&&g.model?'⏸':'⌖';
  $('guidanceSkip').hidden=!skipAvailable(g);
- if(g.model)liveStationReadout(g);else guidanceStationReadout(g);
+ if(g.model){$('guidanceAccess').hidden=true;liveStationReadout(g)}else guidanceStationReadout(g);
  guidanceLandmarks(g,next);guidanceArrivalRender(g,next);
  stopSheetControls(g);
  // The countdown already identifies the initial search. Keep the live
@@ -12379,28 +12456,42 @@ async function guidanceStart(){
   guidanceWatch(g);return;
  }
  if(g.offline||navigator.onLine===false||document.hidden)return;
+ const pending=g.accessCandidate;
  const before=guidanceStationReadout(g);
+ // A click intended to accept an expired offer must never start another one.
+ if(pending&&!g.accessCandidate){$('guidanceAccess').focus();return}
  if(before.blocked){$('guidanceStationReview').focus();return}
  const controller=new AbortController(),epoch=++g.epoch;
  g.controller=controller;g.loading=true;g.auto=true;guidanceRender(g);
  try{
-  const data=await guidanceFetch(g,g.nodes,g.owner.route,controller.signal);
-  if(!guidanceCurrent(g)||g.epoch!==epoch)return;
+  const data=pending?.data||await guidanceFetch(g,g.nodes,g.owner.route,controller.signal);
+  if(!guidanceCurrent(g)||g.epoch!==epoch||document.hidden||navigator.onLine===false)return;
   if(before.opening){
    g.checkedRoute=data.route;
+   const terms=g.binding.prepared.access;
+   const check=stationAccessCheck(terms,g.nodes,data.route);
+   g.accessCheck=check;
+   if(check?.kind==='review'&&!pending)g.accessCandidate={at:Date.now(),data};
    const after=guidanceStationReadout(g);
    const rule=g.stationRules.get(guidanceStationKey(g.nodes.find(n=>n.kind==='station')));
    if(rule&&after.opening)rule.previous=after.opening.state;
-   if(after.blocked||(after.opening&&after.opening.state!=='compatible'&&after.opening.state!==before.opening.state)){
+   if(after.blocked||(check&&!pending)||(pending&&!g.accessCandidate)||
+      (after.opening&&after.opening.state!=='compatible'&&after.opening.state!==before.opening.state)){
     g.state={status:'error',message:'Estimation mise à jour. GPS inactif.'};
     return;
    }
   }
+  g.accessCandidate=null;g.accessCheck=null;
   Object.assign(g,data);g.spoken=null;guidanceMore(false);$('guidanceSettings').open=false;
   guidanceStepsRender(g);g.loading=false;guidanceMapDraw(g,true);guidanceWatch(g);
  }
  catch(e){if(guidance===g&&g.epoch===epoch){g.state={status:'error',message:e.message};g.paused=true;}}
- finally{if(guidance===g&&g.epoch===epoch){g.loading=false;g.controller=null;guidanceRender(g);}}
+ finally{
+  if(guidance===g&&g.epoch===epoch){
+   g.loading=false;g.controller=null;guidanceRender(g);
+   if(g.accessCheck&&!g.invalid&&!g.model)$('guidanceAccess').focus();
+  }
+ }
 }
 async function guidanceRecalculate(){
  const g=guidance;
@@ -12443,6 +12534,7 @@ function guidanceClosePanels(){
 function guidanceClose(){
  guidanceClosePanels();
  const g=guidance;if(!g)return;guidance=null;g.epoch++;g.controller?.abort();guidanceReleaseWatch(g);clearInterval(g.timer);guidanceRemoveMap(g);guidanceMapNotice('ready');
+ $('guidanceAccess').hidden=true;$('guidanceAccess').replaceChildren();
  $('guidancePreview').hidden=true;$('previewPlaces').replaceChildren();$('previewTrace').querySelector('polyline').removeAttribute('points');
  $('guidanceTarget').open=false;$('guidanceTarget').hidden=true;$('guidanceTitle').classList.remove('sr-only');
  for(const id of ['guidanceTargetTitle','guidanceTargetDistance','guidanceTargetName','guidanceTargetAccess','guidanceTargetUpcoming'])$(id).replaceChildren();
