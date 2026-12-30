@@ -73,8 +73,11 @@
           <strong id="gpsStopTitle">⛽ Station précédente</strong>
           <p id="gpsStopAddress"></p>
           <p class="note" role="status" id="gpsStopNote"></p>
+          <button type="button" class="ghost" id="gpsRangeOpen" aria-haspopup="dialog" aria-controls="gpsRangeDialog">
+            <span id="gpsRangeSummary"></span><span id="gpsRangeEdit">Régler</span>
+          </button>
           <div class="dialog-actions">
-            <button type="button" class="ghost" id="gpsStopReview" aria-haspopup="dialog" aria-controls="stationPreviewDialog" aria-describedby="gpsStopAddress gpsStopNote">Revérifier la station</button>
+            <button type="button" class="ghost" id="gpsStopReview" aria-haspopup="dialog" aria-controls="stationPreviewDialog" aria-describedby="gpsStopAddress gpsStopNote gpsRangeSummary">Revérifier la station</button>
             <button type="button" class="ghost" id="gpsStopDismiss">Sans cet arrêt</button>
           </div>
         </section>
@@ -341,17 +344,19 @@
           </details>
           <label for="liters">Litres à acheter</label><input id="liters" type="number" min="1" max="2000" step="any" value="40">
           <details id="rangeOptions"><summary>Autonomie et réserve</summary>
-            <label for="rangeMode">Autonomie au point de départ</label><select id="rangeMode"><option value="none">Non renseignée</option><option value="km">Distance restante estimée (km)</option><option value="liters">Carburant restant estimé (L)</option></select>
-            <div id="rangeFields" class="two-fields" hidden><div><label id="rangeValueLabel" for="rangeValue">Distance restante (km)</label><input id="rangeValue" inputmode="decimal" aria-describedby="rangeStatus" type="number" min="0" max="5000" step="any"></div><div><label for="reserveKm">Réserve conservée (km)</label><input id="reserveKm" type="number" min="0" max="500" step="any" value="30"></div></div>
-            <div id="rangeTank" hidden>
-             <label for="rangeCapacity">Capacité du réservoir (L, facultatif)</label>
-             <div class="guidance-tank-row">
-              <input id="rangeCapacity" type="number" min="1" max="2000" step="any" inputmode="decimal" aria-describedby="rangeStatus" disabled>
-              <button id="rangeTankUse" type="button" class="ghost" hidden></button>
-             </div>
+            <div id="rangeInputs">
+              <label for="rangeMode">Autonomie au point de départ</label><select id="rangeMode"><option value="none">Non renseignée</option><option value="km">Distance restante estimée (km)</option><option value="liters">Carburant restant estimé (L)</option></select>
+              <div id="rangeFields" class="two-fields" hidden><div><label id="rangeValueLabel" for="rangeValue">Distance restante (km)</label><input id="rangeValue" inputmode="decimal" aria-describedby="rangeStatus" type="number" min="0" max="5000" step="any"></div><div><label for="reserveKm">Réserve conservée (km)</label><input id="reserveKm" type="number" min="0" max="500" step="any" value="30"></div></div>
+              <div id="rangeTank" hidden>
+               <label for="rangeCapacity">Capacité du réservoir (L, facultatif)</label>
+               <div class="guidance-tank-row">
+                <input id="rangeCapacity" type="number" min="1" max="2000" step="any" inputmode="decimal" aria-describedby="rangeStatus" disabled>
+                <button id="rangeTankUse" type="button" class="ghost" hidden></button>
+               </div>
+              </div>
+              <button type="button" class="ghost" id="rangeReconfirm" hidden>Confirmer le niveau au départ</button>
+              <label class="check-label"><input id="rangeOnly" type="checkbox" disabled> Uniquement dans la portée estimée</label>
             </div>
-            <button type="button" class="ghost" id="rangeReconfirm" hidden>Confirmer le niveau au départ</button>
-            <label class="check-label"><input id="rangeOnly" type="checkbox" disabled> Uniquement dans la portée estimée</label>
           </details>
           <p id="rangeStatus" class="note" role="status">Autonomie inconnue.</p>
           <section class="arrival-options" aria-labelledby="arrivalHeading"><h3 id="arrivalHeading">Horaires à l’arrivée</h3>
@@ -1031,6 +1036,18 @@
   <h3>Après confirmation</h3><ul id="routeChoiceEffects"></ul>
   <div class="dialog-actions route-choice-actions"><button id="routeChoiceCancel" class="ghost" type="button">Conserver le trajet actuel</button><button id="routeChoiceConfirm" class="primary" type="button">Confirmer le trajet</button></div>
 </dialog>
+<dialog id="gpsRangeDialog" aria-labelledby="gpsRangeTitle" aria-describedby="gpsRangeContext">
+  <div class="dialog-heading">
+    <h2 id="gpsRangeTitle">Autonomie et réserve</h2>
+    <button class="icon-btn" type="button" id="gpsRangeClose" aria-label="Fermer sans modifier l’autonomie">×</button>
+  </div>
+  <p class="note" id="gpsRangeContext"></p>
+  <div id="gpsRangeBody"></div>
+  <div class="dialog-actions">
+    <button type="button" id="gpsRangeApply" class="primary">Appliquer au trajet</button>
+    <button type="button" id="gpsRangeCancel" class="ghost">Annuler</button>
+  </div>
+</dialog>
 <dialog id="stationPreviewDialog" aria-labelledby="stationPreviewTitle">
   <div class="dialog-heading"><h2 id="stationPreviewTitle" tabindex="-1">Confirmer le trajet avec cette station</h2><button id="stationPreviewClose" class="icon-btn" type="button" aria-label="Fermer sans ajouter cet arrêt">×</button></div>
   <p id="stationPreviewContext" class="note"></p><p id="stationPreviewStatus" role="status" class="note"></p>
@@ -1039,6 +1056,7 @@
       <h3 id="stationQuoteTitle"></h3>
       <p id="stationPreviewDifference"></p>
       <p id="stationQuoteRoute"></p>
+      <p id="gpsRangeMargin" hidden></p>
       <p id="stationQuoteBlock" role="status" hidden></p>
       <details id="stationQuoteMore"><summary>Voir le calcul</summary><p id="stationQuoteDetails" class="note"></p></details>
     </section>

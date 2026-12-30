@@ -5524,6 +5524,9 @@ function stationRangeText(distance,range=rangeEstimate()){
   if(!range?.valid||!Number.isFinite(distance)||distance<0)return "Autonomie inconnue";
   return distance<=range.useful?"Dans la portée estimée, sans garantie d’accès":"Hors portée estimée avec la réserve choisie";
 }
+function departureKmText(km){
+ return km>0&&km<.1?'moins de 0,1':guidanceFuelDecimal(Math.floor(km*10)/10,1);
+}
 function updateRange(){
   const mode=$("rangeMode").value,range=rangeEstimate();
   $("rangeFields").hidden=mode==="none";
@@ -5543,16 +5546,18 @@ function updateRange(){
   const pending=problem?.field==='rangeReconfirm';
   for(const id of ['rangeValue','rangeCapacity','reserveKm'])$(id).setAttribute('aria-invalid',String(problem?.field===id));
   const time=rangeMeasuredAt?new Date(rangeMeasuredAt).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}):'';
-  const display=km=>km>0&&km<.1?'moins de 0,1':guidanceFuelDecimal(Math.floor(km*10)/10,1);
+  const display=departureKmText;
   status.textContent=problem?problem.message+(strict.checked?' Filtre de portée conservé.':'')+
     (pending?' Confirmer la valeur ou la modifier.':''):
     !range?'Autonomie inconnue. Distances depuis le départ, sans suivi en temps réel.':
     display(range.total)+' km théoriques − '+guidanceFuelDecimal(range.reserve)+' km de réserve · '+
     display(range.useful)+' km utiles estimés depuis le départ.'+(time?' Saisie à '+time+'.':'')+
     (warning?' '+warning:' Aucune garantie d’accès ou d’ouverture.');
+  if(!$('gpsStopRecall').hidden)showGpsRange(range);
   if(stationChecks().length)renderStations(compared,stopWindow().mode);
 }
 function resetRange(){
+  if($('gpsRangeDialog').open)finishGpsRange(false,false);
   preparedRangePending=false;$('rangeCapacity').value='';
   $("rangeMode").value="none";$("rangeValue").value="";$("rangeOnly").checked=false;rangeMeasuredAt=null;updateRange();
 }
@@ -8786,6 +8791,10 @@ function stationQuoteReview(op,range,old){
   const detour=q.different?'':'+'+distance(q.meters/1000)+' · +'+delay(q.seconds);
   if(!op.previous)stationQuoteText('stationPreviewDifference',detour);
   stationQuoteText('stationQuoteRoute',access+(op.previous&&detour?' · '+detour:'')+' · '+cost);
+  const margin=(op.recall||op.readOnly)&&q.known?gpsRangeBalance(q.km,range):'';
+  $('gpsRangeMargin').hidden=!margin;
+  $('gpsRangeMargin').dataset.warning=String(!!margin&&q.km>=range.useful);
+  stationQuoteText('gpsRangeMargin',margin);
   const s=op.station;
   const before=q.updated?'Estimation initiale · station à '+distance(s.distanceFromStart)+' · +'+distance(s.extraKm)+' · +'+delay(s.extraMin*60)+(old?'':' · '+fmt(s.real)+' €')+'. ':'';
   const fuel=old||q.different?'':fmt(q.purchase)+' € à la pompe + '+fmt(q.detourFuelCost)+' € de carburant du détour au prix de cette station. ';
@@ -8898,7 +8907,9 @@ function gpsStopAnchor(stop){
  return {id,lat:s.lat,lon:s.lon,address:s.address||'Station '+id};
 }
 function forgetGpsStop(){
+ if(gpsRangeDraft)finishGpsRange(false,false);
  gpsRecall=null;
+ $('gpsRangeSummary').textContent='';
  $('gpsStopRecall').hidden=true;
  $('gpsStopAddress').textContent=$('gpsStopNote').textContent='';
 }
@@ -8912,8 +8923,91 @@ function offerGpsStop(anchor){
  gpsRecall={anchor,trip,fix:currentFix};
  if(!gpsRecallCurrent(gpsRecall)){forgetGpsStop();return}
  $('gpsStopAddress').textContent=anchor.address;
- $('gpsStopNote').textContent='Aucun arrêt ajouté. Vérifier le prix et le détour depuis ce départ.';
+ $('gpsStopNote').textContent='Aucun arrêt ajouté. Prix et détour à revérifier.';
  $('gpsStopRecall').hidden=false;
+ showGpsRange(rangeEstimate());
+}
+
+// Reuse the departure controls. Only this trip's settings are edited. The
+// previous reading is cleared by resetRange before the reminder is offered.
+let gpsRangeDraft=null;
+function showGpsRange(range){
+ const strict=$('rangeOnly').checked;
+ const state=strict?'Filtre actif':'Sans filtre de portée';
+ $('gpsRangeSummary').textContent=(!range?'Autonomie inconnue':!range.valid?'Autonomie à corriger':
+  departureKmText(range.useful)+' km utiles · réserve '+guidanceFuelDecimal(range.reserve)+' km')+' · '+state;
+ $('gpsRangeEdit').textContent=range?'Modifier':'Régler';
+ if(gpsRangeDraft){
+  const cons=$('cons').valueAsNumber;
+  $('gpsRangeContext').textContent='Nouveau départ GPS · '+$('fuel').value+
+   ($('rangeMode').value==='liters'&&cons>=1&&cons<=100?' · '+guidanceFuelDecimal(cons)+' L/100 km':'');
+ }
+}
+function openGpsRange(){
+ if(busy||gpsRangeDraft||!gpsRecallCurrent(gpsRecall))return;
+ // A malformed number cannot be restored by assigning its empty DOM value.
+ const incomplete=$('rangeMode').value!=='none'&&
+  ['rangeValue','reserveKm','rangeCapacity'].find(id=>!$(id).disabled&&$(id).validity.badInput);
+ if(incomplete){selectTab('stations');focusStationField(incomplete);return}
+ const dialog=$('gpsRangeDialog');
+ gpsRangeDraft={recall:gpsRecall,initial:departureFields(),only:$('rangeOnly').checked,measured:rangeMeasuredAt};
+ $('gpsRangeBody').append($('rangeInputs'),$('rangeStatus'));
+ updateRange();
+ dialog.showModal();
+ dialog.scrollTop=0;
+ const problem=departureProblem(rangeEstimate());
+ $(problem&&problem.field!=='cons'?problem.field:'rangeMode').focus();
+}
+function finishGpsRange(apply,back=true){
+ const draft=gpsRangeDraft;
+ if(!draft)return;
+ const valid=gpsRecallCurrent(draft.recall);
+ if(apply&&valid){
+  const problem=departureProblem(rangeEstimate());
+  if(problem){
+   updateRange();
+   if(problem.field!=='cons'){$(problem.field).focus();return}
+   // Consumption belongs to the vehicle panel, outside the dialog.
+   finishGpsRange(false,false);
+   $('gpsStopNote').textContent=problem.message;
+   selectTab('stations');focusStationField('cons');return;
+  }
+ }
+ gpsRangeDraft=null;
+ if(!apply||!valid){
+  const v=draft.initial;
+  $('rangeMode').value=v.mode;$('rangeValue').value=v.amount;
+  $('reserveKm').value=v.reserve;$('rangeCapacity').value=v.capacity;
+  $('rangeOnly').checked=draft.only;
+  preparedRangePending=v.pending;rangeMeasuredAt=draft.measured;
+ }
+ $('rangeOptions').append($('rangeInputs'));
+ $('rangeOptions').after($('rangeStatus'));
+ $('gpsRangeDialog').close();
+ $('gpsRangeContext').textContent='';
+ updateRange();updateResumePreparation();
+ if(back&&valid){
+  if(apply)$('gpsStopNote').textContent='Aucun arrêt ajouté. Prix et détour à revérifier.';
+  const target=$(apply?'gpsStopReview':'gpsRangeOpen');
+  target.scrollIntoView({block:'center',behavior:'instant'});target.focus({preventScroll:true});
+ }
+}
+$('gpsRangeOpen').addEventListener('click',openGpsRange);
+$('gpsRangeApply').addEventListener('click',()=>finishGpsRange(true));
+for(const id of ['gpsRangeCancel','gpsRangeClose'])$(id).addEventListener('click',()=>finishGpsRange(false));
+$('gpsRangeDialog').addEventListener('cancel',e=>{e.preventDefault();finishGpsRange(false)});
+$('gpsRangeDialog').addEventListener('close',()=>{if(!$('gpsRangeDialog').open)finishGpsRange(false)});
+
+function gpsRangeBalance(km,range){
+ if(!range?.valid||!Number.isFinite(km)||km<0)return '';
+ const remaining=range.total-range.reserve-km;
+ const amount=Math.abs(remaining);
+ const distance=amount<.001?'moins de 1 m':amount<1?
+  (remaining>0?Math.floor(amount*1000):Math.ceil(amount*1000))+' m':
+  (remaining>0?departureKmText(amount):guidanceFuelDecimal(Math.ceil(amount*10)/10,1))+' km';
+ return remaining===0?'Limite estimée de la réserve atteinte à la station.':
+  remaining<0?'Il manque '+(amount<.001?'':'environ ')+distance+' pour conserver la réserve.':
+  'Marge estimée à la station · '+distance+' au-delà de la réserve.';
 }
 function gpsStopFilters(){
  return JSON.stringify([serviceSelection(),$('stationPriceView').value,$('stationOpeningFilter').value,
@@ -8953,7 +9047,7 @@ async function resolveGpsStop(op,session){
  if(!filter.visible.length){
   const ex=filter.excluded;
   throw Error(filter.error||(ex.freshness?'Prix hors du filtre de fraîcheur.':ex.detour?'Détour hors limite ou non comparable.':
-    ex.range?'Autonomie insuffisante ou inconnue.':ex.unknown||ex.undeclared?'Service demandé non vérifié.':'Horaires incompatibles ou inconnus.'));
+    ex.range?('Autonomie insuffisante ou inconnue. '+gpsRangeBalance(station.distanceFromStart,rangeEstimate())):ex.unknown||ex.undeclared?'Service demandé non vérifié.':'Horaires incompatibles ou inconnus.'));
  }
  return station;
 }
@@ -8973,7 +9067,8 @@ $('gpsStopDismiss').addEventListener('click',()=>{
  forgetGpsStop();$('guidanceOpen').focus();
 });
 $('gpsStopReview').addEventListener('click',()=>{
- if(busy||!gpsRecallCurrent(gpsRecall)||!checkDepartureRange())return;
+ if(busy||!gpsRecallCurrent(gpsRecall))return;
+ if(departureProblem(rangeEstimate())){openGpsRange();return}
  try{
   const session=gpsStopSession();
   readStopMinutes();

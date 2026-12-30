@@ -831,6 +831,15 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #gpsStopRecall{margin-block:12px;padding:12px;border:1px solid var(--line);border-left:3px solid #88c6ff;border-radius:10px;background:var(--panel);overflow-wrap:anywhere}
 #gpsStopRecall p{margin:4px 0 0}
 #gpsStopRecall .dialog-actions{margin-top:10px}
+#gpsRangeOpen{display:flex;align-items:center;gap:12px;width:100%;margin-top:10px;padding:8px 10px;text-align:left;background:var(--bg)}
+#gpsRangeSummary{min-width:0;flex:1}
+#gpsRangeEdit{color:var(--gold);font-weight:650}
+#gpsRangeDialog .dialog-heading{margin-bottom:4px}
+#gpsRangeDialog .dialog-actions button{min-height:46px;white-space:normal;overflow-wrap:anywhere}
+#gpsRangeDialog #rangeStatus{padding:10px;background:var(--panel);border-radius:8px}
+#gpsRangeMargin{color:var(--green);font-weight:650}
+#gpsRangeMargin[data-warning="true"]{color:var(--gold)}
+@container (max-width:22rem){#gpsRangeOpen{flex-wrap:wrap;gap:6px}#gpsRangeSummary{flex-basis:10rem}}
 #gpsStopRecall button{min-width:0;min-height:46px;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
 #gpsStopGuide{width:100%;margin-bottom:6px;min-height:48px;color:#09090e;white-space:normal;overflow-wrap:anywhere}
 #removeStopBtn{min-height:44px}
