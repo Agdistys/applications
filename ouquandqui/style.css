@@ -380,7 +380,7 @@ html{scroll-padding-bottom:calc(var(--bottom-nav-height) + 12px)}
 #guidanceStepsTitle{font-weight:700;color:var(--text);overflow-wrap:anywhere}
 /* Expanded route details can be long. Keep controls clear of the
    destination banner, including at 200% text size. */
-#guidanceDialog:has(#guidanceMore:not([hidden]) :is(#guidanceInfo,#guidanceSource)[open]) .dialog-heading{position:relative;top:auto}
+#guidanceDialog:has(#guidanceMore:not([hidden]) :is(#guidanceInfo,#guidanceSource,#guidanceSettings)[open]) .dialog-heading{position:relative;top:auto}
 /* Both views keep the complete route and the white casing in place. */
 .guidance-map:not([data-progress]) .guidance-ahead{display:none}
 .guidance-map[data-progress] .guidance-route{stroke:#53657c;stroke-width:4;stroke-dasharray:8 6;stroke-linecap:butt}
