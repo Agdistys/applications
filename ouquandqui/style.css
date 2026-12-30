@@ -437,6 +437,9 @@ html[data-map-theme=night] .leaflet-control-attribution{background:#18181de8!imp
 /* Connected guidance: four primary controls, supporting actions on request. */
 .trip-shortcuts{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}.trip-shortcuts button{min-height:44px;margin:0}
 .guidance-map-wrap{position:relative;min-height:0}
+/* During rotation the last projection can outlive the old map by one
+   layout pass. Contain only the markers until ResizeObserver redraws them. */
+.guidance-map-pins{position:absolute;inset:0;pointer-events:none;overflow:clip}
 .guidance-map-wrap #guidanceFollow{
  position:absolute;right:10px;bottom:calc(20px + 1.8rem);z-index:500;
  min-height:48px;max-width:calc(100% - 74px);margin:0;padding:8px 12px;

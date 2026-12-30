@@ -164,3 +164,28 @@ test('la fin du trajet conserve uniquement le drapeau et la position',async({pag
  await expect(page.locator('.guidance-location')).toBeVisible();
  expect(h.errors).toEqual([]);
 });
+
+for(const leaflet of [true,false]){
+ test((leaflet?'Carte':'Schéma')+' • avant le redessin, les anciennes coordonnées ne doivent pas élargir le guidage',async({page},t)=>{
+  const h=await drive(page,{leaflet});
+  await onVertex(page,1);
+  // Recreate a rotation in one layout pass, before ResizeObserver can
+  // reproject the turn. Keep a real route and restore the original point.
+  const measurement=await pin(page).evaluate(el=>{
+   const dialog=el.closest('dialog'),map=el.closest('.guidance-map-wrap');
+   const original=el.style.left;
+   try{
+    el.style.left=(dialog.clientWidth+160)+'px';
+    return {outside:el.getBoundingClientRect().left>map.getBoundingClientRect().right,
+     overflow:dialog.scrollWidth-dialog.clientWidth};
+   }finally{el.style.left=original}
+  });
+  expect(measurement.outside).toBe(true);
+  expect(measurement.overflow).toBeLessThanOrEqual(1);
+  await page.setViewportSize({width:844,height:390});await readingOverflow(page);
+  await onVertex(page,1);await readingOverflow(page);
+  await photo(page,t,'rotation-'+(leaflet?'carte':'schema'));
+  await page.setViewportSize({width:390,height:844});await readingOverflow(page);
+  await onVertex(page,1);await stable(page,h);
+ });
+}
