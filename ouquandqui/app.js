@@ -5451,12 +5451,13 @@ function departureStopWarning(terms,range,strict){
   ' Revoir ou retirer cet arrêt avant le guidage.';
 }
 // END DEPARTURE RANGE MODEL
-function rangeEstimate(){
+function departureFields(){
  const field=$('rangeCapacity');
- return departureRangeEstimate({mode:$('rangeMode').value,amount:$('rangeValue').value,
+ return {mode:$('rangeMode').value,amount:$('rangeValue').value,
   reserve:$('reserveKm').value,cons:$('cons').value,capacity:field.validity.badInput?NaN:field.value,
-  pending:preparedRangePending});
+  pending:preparedRangePending};
 }
+function rangeEstimate(){return departureRangeEstimate(departureFields())}
 function departurePreset(){
  const vehicle=profile.vehicles.find(v=>v.id===tripVehicleId);
  return guidanceTankContext(null,vehicle,$('routeVehicle').value,$('fuel').value,null).preset;
@@ -10543,11 +10544,120 @@ function bindMultiOpening(){
 const multiState={draft:null,proposal:null,confirmed:null,controller:null,sequence:0,raw:null,store:{version:1,entries:[]},blocked:false,imported:null,sharingInvalid:false,openingInvalid:false};
 const multiKey='dragonroute.multi-stops.v1.'+PROFILE_SCOPE;
 const multiClone=x=>JSON.parse(JSON.stringify(x));
-function multiMainKey(){return trip?JSON.stringify([trip.a,trip.b,trip.base.distance,trip.base.duration,trip.base.geometry,trip.meetings,trip.routing,$('fuel').value]):null}
+function multiMainKey(){return trip?JSON.stringify([tripVehicleId,trip.a,trip.b,trip.base.distance,trip.base.duration,trip.base.geometry,trip.meetings,trip.routing,$('fuel').value]):null}
 function multiMessage(text){$('multiMessage').textContent=text}
 function multiAbort(){multiState.sequence++;multiState.controller?.abort();multiState.controller=null;$('multiCancel').hidden=true;$('multiCalculate').disabled=false}
 function multiInvalidate(){multiRangeClose();multiSwapClose();multiResetOpening();multiResetSharing();multiResetTiming();multiDisposeMap('Preview');multiAbort();multiState.proposal=null;$('multiPreview').hidden=true;$('multiAccept').checked=false;$('multiConfirm').disabled=true}
-function multiReadInputs(){return multiInputs({cons:$('multiCons').value,initial:$('multiInitial').value,capacity:$('multiCapacity').value,reserve:$('multiReserve').value,referencePrice:$('multiPrice').value})}
+// BEGIN MULTI DEPARTURE MODEL
+function multiDepartureSeed(raw){
+ const estimate=departureRangeEstimate(raw);
+ // Only a checked declaration in litres can seed a quantity. A purchase is never a level.
+ function value(x,min,max){
+  if(typeof x==='string'&&!x.trim())return null;
+  try{return multiNumber(x,min,max)}catch{return null}
+ }
+ const inputs={cons:value(raw.cons,1,100),reserve:value(raw.reserve,0,500),initial:null,capacity:null};
+ if(estimate&&!estimate.valid)return {inputs,note:estimate.message,field:estimate.field};
+ if(!estimate)return {inputs,note:'Niveau non renseigné.'};
+ if(raw.mode!=='liters')return {inputs,note:'Les kilomètres ne sont pas convertis en litres.'};
+ if(Number(raw.amount)>1000||estimate.capacity>1000)
+  return {inputs,note:'Quantités non reprises. Limite de 1 000 L pour ce parcours.'};
+ inputs.initial=Number(raw.amount);
+ inputs.capacity=estimate.capacity;
+ return {inputs,note:''};
+}
+function multiDepartureCheck(raw){
+ const issue=(id,message)=>({id,message});
+ const inputs={};
+ for(const [key,id,label,min,max,optional] of [
+  ['initial','multiInitial','Niveau',0,1000,true],['capacity','multiCapacity','Capacité',1,1000,true],
+  ['reserve','multiReserve','Réserve',0,500,false],['cons','multiCons','Consommation',1,100,false]
+ ]){
+  const value=raw[key];
+  if(typeof value==='string'&&value!==''&&!value.trim())return issue(id,label+' à vérifier.');
+  try{inputs[key]=multiNumber(value,min,max,optional)}
+  catch{return issue(id,label+' à vérifier ('+min+' à '+max+').')}
+ }
+ if(inputs.capacity!==null&&inputs.initial!==null&&inputs.initial>inputs.capacity)
+  return issue('multiInitial','Le carburant au départ dépasse la capacité déclarée.');
+ const usable=inputs.capacity===null||inputs.initial===null?null:Math.max(0,100*inputs.initial/inputs.cons-inputs.reserve);
+ return {inputs,usable};
+}
+// END MULTI DEPARTURE MODEL
+const multiDepartureFields={initial:'multiInitial',capacity:'multiCapacity',reserve:'multiReserve',cons:'multiCons'};
+function multiReadValue(id){
+ const input=$(id);
+ return input.validity.badInput?NaN:input.value;
+}
+function multiReadDeparture(){
+ return multiDepartureCheck(Object.fromEntries(Object.entries(multiDepartureFields).map(([k,id])=>[k,multiReadValue(id)])));
+}
+function multiReadInputs(){
+ const check=multiReadDeparture();
+ if(check.id){$(check.id).focus();throw Error(check.message)}
+ return multiInputs({...check.inputs,referencePrice:multiReadValue('multiPrice')});
+}
+function multiDepartureLabel(inputs){
+ const label=inputs.initial===null?'Niveau inconnu':guidanceFuelDecimal(inputs.initial)+' L';
+ const tank=inputs.capacity===null?'Réservoir inconnu':guidanceFuelDecimal(inputs.capacity)+' L';
+ const amount=inputs.initial===null&&inputs.capacity===null?'Niveau et réservoir inconnus':
+  inputs.initial!==null&&inputs.capacity!==null?guidanceFuelDecimal(inputs.initial)+' / '+tank:label+' · '+tank;
+ return amount+' · Réserve '+guidanceFuelDecimal(inputs.reserve)+' km';
+}
+function multiDepartureSource(d){
+ return d?.sourceKey&&d.sourceKey===multiMainKey()?multiDepartureSeed(departureFields()):null;
+}
+function multiCanUseDeparture(source){
+ const data=source?.inputs;
+ // Never erase a tank entered in the draft when only a level was declared.
+ return !!data&&data.initial!==null&&(data.capacity!==null||multiReadValue('multiCapacity')==='');
+}
+function multiRenderDeparture(refresh=true){
+ const d=multiState.draft;if(!d)return;
+ // The trip is inert while editing. Check its full geometry on open and on apply, not on each digit.
+ if(refresh)multiState.departureSource=multiDepartureSource(d);
+ const check=multiReadDeparture(),source=multiState.departureSource,v=check.inputs;
+ const same=(a,b)=>a&&b&&Object.keys(multiDepartureFields).every(k=>a[k]===b[k]);
+ const notice=$('multiDepartureNote'),use=$('multiDepartureUse');
+ const fresh=source?.inputs;
+ for(const id of Object.values(multiDepartureFields))$(id).setAttribute('aria-invalid',String(check.id===id));
+ $('multiDepartureSummary').textContent=v?multiDepartureLabel(v):check.message;
+ $('multiDepartureSummary').classList.toggle('multi-alert',!v);
+ const km=check.usable;
+ $('multiDepartureReach').textContent=!v?'':km===null?'Portée inconnue · niveau et capacité nécessaires.':
+  (km>0&&km<0.1?'Moins de 0,1':guidanceFuelDecimal(Math.floor(km*10)/10,1))+' km utiles estimés au départ.';
+ const changed=source&&JSON.stringify(source)!==d.departureSnapshot;
+ notice.textContent=!d.sourceKey?'Copie du parcours · valeurs indépendantes.':
+  !source?'Autre trajet ou véhicule · valeurs du brouillon conservées.':
+  changed?'Départ modifié · brouillon conservé. '+(source.note||''):
+  !same(v,fresh)?'Réglages propres à ce parcours.':
+  source.note||'Valeurs reprises du départ.';
+ use.hidden=!multiCanUseDeparture(source)||!!same(v,fresh);
+ use.textContent=use.hidden?'':'Reprendre le départ · '+multiDepartureLabel(fresh)+' · '+guidanceFuelDecimal(fresh.cons)+' L/100 km';
+ $('multiDepartureReview').hidden=!source?.field||$('preparedDialog').open||!$('multiOpen').getClientRects().length;
+}
+function multiApplyDeparture(){
+ const d=multiState.draft,source=multiDepartureSource(d);
+ if(!multiCanUseDeparture(source))return;
+ multiInvalidate();
+ for(const [key,id] of Object.entries(multiDepartureFields))$(id).value=source.inputs[key]??'';
+ d.departureSnapshot=JSON.stringify(source);
+ multiRenderDeparture();$('multiDepartureEdit').focus();
+ multiMessage('Valeurs du départ reprises. Étapes, achats et prix de référence conservés.');
+}
+function multiBindDeparture(){
+ $('multiDepartureUse').addEventListener('click',multiApplyDeparture);
+ $('multiDepartureEdit').addEventListener('click',()=>{
+  const {id,inputs:v}=multiReadDeparture();
+  $(id||(v.initial!==null&&v.capacity===null?'multiCapacity':'multiInitial')).focus();
+ });
+ $('multiDepartureReview').addEventListener('click',()=>{
+  const field=multiDepartureSource(multiState.draft)?.field;if(!field)return;
+  $('multiDialog').addEventListener('close',()=>focusStationField(field),{once:true});
+  $('multiDialog').close();
+ });
+ for(const id of Object.values(multiDepartureFields))$(id).addEventListener('input',()=>multiRenderDeparture(false));
+}
 function multiFillInputs(v){for(const [id,key] of [['multiCons','cons'],['multiInitial','initial'],['multiCapacity','capacity'],['multiReserve','reserve'],['multiPrice','referencePrice']])$(id).value=v[key]===null?'':v[key]}
 function multiStation(s){return {kind:'station',id:'station:'+s.id,name:s.address||s.name||s.city||'Station',point:[s.lat,s.lon],liters:null,pause:null,price:Number.isFinite(s.price)?s.price:null,updated:s.updated==null?null:String(s.updated),receivedAt:s.receivedAt==null?null:String(s.receivedAt)}}
 function multiNew(){
@@ -10555,9 +10665,10 @@ function multiNew(){
  if(!busy&&multiActive)return multiDraftFromActive();
  if(busy||!trip){multiMessage('Calculer un trajet routier avant de préparer ses étapes.');return}
  try{const routing=multiRouting(trip.routing),nodes=routePlanNodes().map(n=>({kind:n.kind,id:n.kind,name:n.kind==='start'?trip.places.start:n.kind==='end'?trip.places.end:n.kind==='pickup'?trip.meetings.pickup.label:trip.meetings.dropoff.label,point:n.point}));
-  multiInvalidate();multiState.draft={version:1,id:crypto.randomUUID(),name:'Parcours à plusieurs arrêts',savedAt:null,calculatedAt:new Date().toISOString(),routing,reference:{distance:trip.base.distance,duration:trip.base.duration},meeting:trip.meetings?{distance:trip.meetings.reference.base.distance,duration:trip.meetings.reference.base.duration,...trip.meetings.limits}:null,nodes,inputs:{cons:Number($('cons').value),initial:$('rangeMode').value==='liters'&&$('rangeValue').value!==''?Number($('rangeValue').value):null,capacity:null,reserve:Number($('reserveKm').value),referencePrice:budgetReference?.stationId?null:$('budgetPrice').value===''?null:Number($('budgetPrice').value)},fuel:$('fuel').value,sourceKey:multiMainKey()};
+  const seed=multiDepartureSeed(departureFields());
+  multiInvalidate();multiState.draft={version:1,departureSnapshot:JSON.stringify(seed),id:crypto.randomUUID(),name:'Parcours à plusieurs arrêts',savedAt:null,calculatedAt:new Date().toISOString(),routing,reference:{distance:trip.base.distance,duration:trip.base.duration},meeting:trip.meetings?{distance:trip.meetings.reference.base.distance,duration:trip.meetings.reference.base.duration,...trip.meetings.limits}:null,nodes,inputs:{...seed.inputs,referencePrice:budgetReference?.stationId?null:$('budgetPrice').value===''?null:Number($('budgetPrice').value)},fuel:$('fuel').value,sourceKey:multiMainKey()};
   if(selectedStop){const station=multiStation(selectedStop.station),pos=routePlanNodes(selectedStop.station).findIndex(n=>n.kind==='station');multiState.draft.nodes.splice(pos,0,station)}
-  multiDisposeMap('Confirmed');multiResetNavigation();multiResetBudget();multiFillInputs(multiState.draft.inputs);$('multiSaved').hidden=true;$('multiConfirmed').hidden=true;multiRenderEditor();multiMessage('Brouillon prêt. Ajouter deux ou trois stations et vérifier leur ordre. Aucun trajet remplacé.');
+  multiDisposeMap('Confirmed');multiResetNavigation();multiResetBudget();multiFillInputs(multiState.draft.inputs);$('multiSaved').hidden=true;$('multiConfirmed').hidden=true;multiRenderEditor();multiMessage('Ajouter deux ou trois stations dans l’ordre du trajet.');
  }catch(e){multiMessage(e.message)}
 }
 function multiCandidates(){
@@ -10566,7 +10677,7 @@ function multiCandidates(){
 function multiRenderEditor(){
  const d=multiState.draft;if(!d)return;const esc=escapeHtml;
  $('multiSaved').hidden=true;
- $('multiEditor').hidden=false;$('multiContext').textContent=routingLabel(d.routing)+' · '+d.fuel+'. Les coordonnées des étapes seront transmises au moteur au clic sur « Calculer ». Péages et horaires des arrêts à vérifier pour ce nouveau parcours.';
+ $('multiEditor').hidden=false;multiRenderDeparture();$('multiContext').textContent=routingLabel(d.routing)+' · '+d.fuel+' · Coordonnées transmises au moteur au clic sur « Calculer ».';
  $('multiNodes').innerHTML=d.nodes.map((n,i)=>'<li data-multi-node="'+i+'"><strong>'+esc(n.name)+'</strong> · '+({start:'départ',end:'arrivée',station:'station',pickup:'prise en charge',dropoff:'dépose'}[n.kind])+(n.kind==='station'?'<div class="multi-fields"><div><label for="multiLiters'+i+'">Achat prévu (L, facultatif)</label><input id="multiLiters'+i+'" data-multi-field="liters" type="number" min="0" max="1000" step="any" value="'+(n.liters??'')+'"></div><div><label for="multiPause'+i+'">Pause (min, facultatif)</label><input id="multiPause'+i+'" data-multi-field="pause" type="number" min="0" max="1440" step="any" value="'+(n.pause??'')+'"></div></div>':'')+(i>0&&i<d.nodes.length-1?'<div class="dialog-actions"><button type="button" class="ghost" data-multi-up="'+i+'" '+(i===1?'disabled':'')+' aria-label="Avancer '+esc(n.name)+'">↑ Avancer</button><button type="button" class="ghost" data-multi-down="'+i+'" '+(i===d.nodes.length-2?'disabled':'')+' aria-label="Reculer '+esc(n.name)+'">↓ Reculer</button>'+(n.kind==='station'?'<button type="button" class="ghost" data-multi-remove="'+i+'">Retirer</button>':'')+'</div>':'')+'</li>').join('');
  const candidates=multiCandidates();$('multiCandidate').replaceChildren(...candidates.map(s=>new Option((s.address||s.city||'Station')+' · '+(s.price?fmt(s.price,3)+' €/L':'prix à vérifier'),String(s.id))));
  if(!candidates.length)$('multiCandidate').add(new Option('Rechercher des stations sur le trajet affiché',''));$('multiAdd').disabled=!candidates.length||d.nodes.filter(n=>n.kind==='station').length>=3;
@@ -10577,7 +10688,7 @@ function multiDraw(plan){
 }
 function multiDescription(p,historical=false,view='Preview',budgetInvalid=multiState.budgetInvalid){
  const v=multiReview(p),esc=escapeHtml,signed=x=>(x>0?'+':'')+fmt(x,1),status={within:'Dans la portée théorique, réserve conservée',reserve:'Réserve entamée selon la déclaration',unreachable:'Carburant déclaré insuffisant pour atteindre cette étape',unknown:'Autonomie inconnue'};
- return '<p><strong>'+esc(p.name)+'</strong> · '+esc(routingLabel(p.routing))+' · '+esc(p.fuel)+'</p><p class="note">Calcul du '+esc(new Date(p.calculatedAt).toLocaleString('fr-FR'))+(p.savedAt?' · enregistré le '+esc(new Date(p.savedAt).toLocaleString('fr-FR')):'')+'. '+(historical?'Lecture datée, prix et trajet non actualisés. ':'Aperçu du calcul demandé. ')+'IGN / BD TOPO ou OpenStreetMap / OSRM selon le moteur indiqué. '+(p.route.resourceVersion?'Données : '+esc(p.route.resourceVersion)+'.':'')+'</p>'+(p.timing?multiTimingMarkup(p,historical):'')+multiOpeningMarkup(p,historical,view==='Active'||view==='Swap'?false:multiState.openingInvalid)+multiMapMarkup(p,view)+'<p>Étapes numérotées dans l’ordre ci-dessous ; le schéma sans fond reste disponible. Accès, état des routes, ouverture et carburant disponible non garantis.</p><ol class="multi-map-list">'+p.nodes.map((n,i)=>'<li><button type="button" class="ghost" data-multi-focus="'+i+'" aria-pressed="false">'+(i+1)+'. '+esc(n.name)+'</button>'+(n.kind==='station'?' · achat '+(n.liters===null?'inconnu':fmt(n.liters,1)+' L')+' · pause '+(n.pause===null?'inconnue':fmt(n.pause,1)+' min'):'')+'</li>').join('')+'</ol><p><strong>'+fmt(p.route.distance/1000,1)+' km · '+fmt(p.route.duration/60,1)+' min de conduite</strong>. Pauses carburant : '+(v.pauses===null?'durée totale inconnue':fmt(v.pauses,1)+' min')+'. Conduite + pauses carburant : '+(v.totalSeconds===null?'inconnu':fmt(v.totalSeconds/60,1)+' min')+'. Hors autres pauses, embarquement et trafic en direct.</p><p>Écart au trajet de référence : '+signed((p.route.distance-p.reference.distance)/1000)+' km · '+signed((p.route.duration-p.reference.duration)/60)+' min de conduite.</p><h4>Autonomie par portion</h4><p>Consommation '+fmt(p.inputs.cons,1)+' L/100 km · départ '+(p.inputs.initial===null?'inconnu':fmt(p.inputs.initial,1)+' L')+' · capacité '+(p.inputs.capacity===null?'inconnue':fmt(p.inputs.capacity,1)+' L')+' · réserve '+fmt(p.inputs.reserve,1)+' km. Aucune quantité supposée remise à niveau.</p>'+v.legs.map((l,i)=>'<div class="multi-leg '+(l.status==='within'?'':'multi-alert')+'"><strong>'+(i+1)+' → '+(i+2)+' · '+esc(l.to)+'</strong><p>'+fmt(l.km,1)+' km · '+fmt(l.minutes,1)+' min · cumul '+fmt(l.totalKm,1)+' km.</p><p>'+status[l.status]+(l.arrival===null?'':' · reste théorique '+fmt(l.arrival,2)+' L')+'.'+(l.refill==='overflow'?' Achat prévu supérieur à la place disponible ; autonomie suivante inconnue.':l.refill==='unknown'?' Achat non renseigné ; autonomie suivante inconnue.':'')+'</p></div>').join('')+'<h4>Budget du parcours</h4><p>Carburant consommé estimé : '+fmt(v.consumed,2)+' L'+(v.fuelCost===null?' · prix de référence inconnu':' · '+fmt(v.fuelCost)+' € au prix déclaré de '+fmt(p.inputs.referencePrice,3)+' €/L')+'.</p><p>Achats aux stations au calcul initial · '+(v.allPurchases?fmt(v.subtotal)+' €':'incomplets · '+fmt(v.subtotal)+' € renseignés')+'. Prix reçus au calcul, soumis à actualisation. Ces achats ne sont pas ajoutés au coût du carburant consommé.</p>'+(p.budget?multiBudgetMarkup(p,historical,budgetInvalid):'<p class="multi-alert">Péages et autres frais non qualifiés pour ce parcours : budget total incomplet. Aucune ancienne confirmation de péage transférée.</p>')+multiSharingMarkup(p,historical,budgetInvalid||multiState.sharingInvalid)+(v.sharedDistance===null?'':'<p>Rencontres conservées : '+fmt(v.sharedDistance/1000,1)+' km partagés sur ce tracé. La répartition utilise la portion explicitement confirmée dans le partage des frais.</p>');
+ return '<p><strong>'+esc(p.name)+'</strong> · '+esc(routingLabel(p.routing))+' · '+esc(p.fuel)+'</p><p class="note">Calcul du '+esc(new Date(p.calculatedAt).toLocaleString('fr-FR'))+(p.savedAt?' · enregistré le '+esc(new Date(p.savedAt).toLocaleString('fr-FR')):'')+'. '+(historical?'Lecture datée, prix et trajet non actualisés. ':'Aperçu du calcul demandé. ')+'IGN / BD TOPO ou OpenStreetMap / OSRM selon le moteur indiqué. '+(p.route.resourceVersion?'Données : '+esc(p.route.resourceVersion)+'.':'')+'</p>'+(p.timing?multiTimingMarkup(p,historical):'')+multiOpeningMarkup(p,historical,view==='Active'||view==='Swap'?false:multiState.openingInvalid)+multiMapMarkup(p,view)+'<p>Étapes numérotées dans l’ordre ci-dessous ; le schéma sans fond reste disponible. Accès, état des routes, ouverture et carburant disponible non garantis.</p><ol class="multi-map-list">'+p.nodes.map((n,i)=>'<li><button type="button" class="ghost" data-multi-focus="'+i+'" aria-pressed="false">'+(i+1)+'. '+esc(n.name)+'</button>'+(n.kind==='station'?' · achat '+(n.liters===null?'inconnu':fmt(n.liters,1)+' L')+' · pause '+(n.pause===null?'inconnue':fmt(n.pause,1)+' min'):'')+'</li>').join('')+'</ol><p><strong>'+fmt(p.route.distance/1000,1)+' km · '+fmt(p.route.duration/60,1)+' min de conduite</strong>. Pauses carburant : '+(v.pauses===null?'durée totale inconnue':fmt(v.pauses,1)+' min')+'. Conduite + pauses carburant : '+(v.totalSeconds===null?'inconnu':fmt(v.totalSeconds/60,1)+' min')+'. Hors autres pauses, embarquement et trafic en direct.</p><p>Écart au trajet de référence : '+signed((p.route.distance-p.reference.distance)/1000)+' km · '+signed((p.route.duration-p.reference.duration)/60)+' min de conduite.</p><h4>Autonomie par portion</h4><p>Consommation '+guidanceFuelDecimal(p.inputs.cons,1)+' L/100 km · départ '+(p.inputs.initial===null?'inconnu':guidanceFuelDecimal(p.inputs.initial,1)+' L')+' · capacité '+(p.inputs.capacity===null?'inconnue':guidanceFuelDecimal(p.inputs.capacity,1)+' L')+' · réserve '+guidanceFuelDecimal(p.inputs.reserve,1)+' km. Aucune quantité supposée remise à niveau.</p>'+v.legs.map((l,i)=>'<div class="multi-leg '+(l.status==='within'?'':'multi-alert')+'"><strong>'+(i+1)+' → '+(i+2)+' · '+esc(l.to)+'</strong><p>'+fmt(l.km,1)+' km · '+fmt(l.minutes,1)+' min · cumul '+fmt(l.totalKm,1)+' km.</p><p>'+status[l.status]+(l.arrival===null?'':' · reste théorique '+fmt(l.arrival,2)+' L')+'.'+(l.refill==='overflow'?' Achat prévu supérieur à la place disponible ; autonomie suivante inconnue.':l.refill==='unknown'?' Achat non renseigné ; autonomie suivante inconnue.':'')+'</p></div>').join('')+'<h4>Budget du parcours</h4><p>Carburant consommé estimé : '+fmt(v.consumed,2)+' L'+(v.fuelCost===null?' · prix de référence inconnu':' · '+fmt(v.fuelCost)+' € au prix déclaré de '+fmt(p.inputs.referencePrice,3)+' €/L')+'.</p><p>Achats aux stations au calcul initial · '+(v.allPurchases?fmt(v.subtotal)+' €':'incomplets · '+fmt(v.subtotal)+' € renseignés')+'. Prix reçus au calcul, soumis à actualisation. Ces achats ne sont pas ajoutés au coût du carburant consommé.</p>'+(p.budget?multiBudgetMarkup(p,historical,budgetInvalid):'<p class="multi-alert">Péages et autres frais non qualifiés pour ce parcours : budget total incomplet. Aucune ancienne confirmation de péage transférée.</p>')+multiSharingMarkup(p,historical,budgetInvalid||multiState.sharingInvalid)+(v.sharedDistance===null?'':'<p>Rencontres conservées : '+fmt(v.sharedDistance/1000,1)+' km partagés sur ce tracé. La répartition utilise la portion explicitement confirmée dans le partage des frais.</p>');
 }
 async function multiCalculate(){
  const d=multiState.draft;if(!d)return;multiInvalidate();const sequence=multiState.sequence,controller=new AbortController();multiState.controller=controller;
@@ -10914,6 +11025,7 @@ function bindMultiSwap(){
 }
 function bindMultiStops(){
  bindMultiSwap();bindMultiRange();
+ multiBindDeparture();
  $('multiOpen').addEventListener('click',()=>multiOpen());$('multiLibraryOpen').addEventListener('click',()=>multiOpen(true));$('multiNew').addEventListener('click',multiNew);$('multiLibrary').addEventListener('click',multiLibrary);
  $('multiDialog').addEventListener('close',()=>{multiResetBudget();multiDisposeMaps();multiResetNavigation();multiInvalidate();multiState.imported=null;$('multiImportPreview').hidden=true;if(!$('preparedDialog').open&&$('multiOpen').getClientRects().length)$('multiOpen').focus()});
  $('multiAdd').addEventListener('click',()=>{const d=multiState.draft,s=multiCandidates().find(s=>String(s.id)===$('multiCandidate').value);if(!d||!s||d.nodes.filter(n=>n.kind==='station').length>=3)return;multiInvalidate();d.nodes.splice(-1,0,multiStation(s));multiRenderEditor();multiMessage('Station ajoutée au brouillon. Vérifier son ordre et recalculer le parcours.');$('multiCalculate').focus()});
