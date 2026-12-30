@@ -11980,9 +11980,11 @@ function guidanceLegAccess(model,leg,at){
  const target=model.ends[leg],start=leg?model.ends[leg-1].at:0;
  if(![start,target?.at,target?.roadMeters,at].every(Number.isFinite)||
     target.roadMeters<=0||at<start||at>target.at)return null;
- let cursor=start,total=0,left=0;
+ let cursor=start,total=0,left=0,last=null;
  for(const step of model.steps){
   if(step.leg!==leg)continue;
+  if((!last)!==(step.type==='depart')||last?.type==='arrive')return null;
+  last=step;
   const {at:from,end,roadMeters}=step;
   if(![from,end,roadMeters].every(Number.isFinite)||roadMeters<0||
      from!==cursor||end<from||(end===from)!==(roadMeters===0))return null;
@@ -11990,8 +11992,42 @@ function guidanceLegAccess(model,leg,at){
   total+=roadMeters;cursor=end;
  }
  // Only apportion small discrepancies attributable to provider rounding.
- if(cursor!==target.at||total<=0||Math.abs(total-target.roadMeters)>2)return null;
+ if(last?.type!=='arrive'||cursor!==target.at||total<=0||Math.abs(total-target.roadMeters)>2)return null;
  return target.roadMeters*(left/total)/1000;
+}
+// A meeting is a guidance target, never a refuelling stop. Only cross
+// ordered, identified meeting legs with a continuous road on both sides.
+function guidanceRangeBeyond(model,leg,firstKm){
+ const kinds=model.ends.map(end=>end?.node?.kind);
+ if(kinds.filter(k=>k==='pickup'||k==='dropoff').join(',')!=='pickup,dropoff')return null;
+ const meetings=[];
+ let meters=firstKm*1000;
+ for(let i=leg;i<model.ends.length;i++){
+  const end=model.ends[i],node=end?.node,original=model.nodes?.[i+1];
+  if(!node||!original||original.kind!==node.kind||!node.point?.every(Number.isFinite)||
+     !end.point?.every(Number.isFinite)||node.point.length!==2||end.point.length!==2||
+     !node.point.every((v,k)=>original.point?.[k]===v))return null;
+  const {kind,offset}=guidanceTarget(model,i);
+  if(!(offset<=25))return null;
+  if(i!==leg){
+   // A manoeuvre gap can hide a drive back from the meeting. Check the
+   // departure as well as the arrival before counting this whole leg.
+   const previous=model.ends[i-1],departure=model.steps.find(step=>step.leg===i);
+   if(departure?.type!=='depart'||departure.point?.length!==2||!departure.point.every(Number.isFinite)||
+      guidanceMeters(previous.point,departure.point)>2||
+      guidanceMeters(departure.point,[previous.node.point[1],previous.node.point[0]])>25)return null;
+   const km=guidanceLegAccess(model,i,previous.at);
+   if(!Number.isFinite(km)||km<=0)return null;
+   meters+=end.roadMeters;
+  }
+  if(kind!=='stop'){
+   if(node.kind!==kind||!Number.isFinite(meters))return null;
+   return {kind,targetLeg:i,meetings,access:meters/1000};
+  }
+  if(node.kind!=='pickup'&&node.kind!=='dropoff')return null;
+  meetings.push(node.kind);
+ }
+ return null;
 }
 function guidanceRangeOutlook(model,state,r,revision,now){
  if(r?.status!=='current'||!r.anchor||!state?.last||state.status!=='active'||
@@ -12002,12 +12038,13 @@ function guidanceRangeOutlook(model,state,r,revision,now){
     r.remaining<0||r.reserve<0||now<r.declaredAt||now<r.updatedAt||now-r.updatedAt>15000||
     !model?.ends?.[state.leg])return null;
  const {kind,offset}=guidanceTarget(model,state.leg);
- // A later station beyond a meeting, or a gap at the last road point,
- // has no complete distance on this leg. Never extrapolate it.
- if(kind==='stop'||!Number.isFinite(offset)||offset>25)return {kind,state:'unknown'};
+ const unknown={kind,state:'unknown'};
+ if(!Number.isFinite(offset)||offset>25)return unknown;
  const access=guidanceLegAccess(model,state.leg,state.projectedAt);
- if(!Number.isFinite(access)||access<0)return {kind,state:'unknown'};
- return {kind,access,...guidanceFuelMargin(access,{range:r.remaining,reserve:r.reserve})};
+ if(!Number.isFinite(access)||access<0)return unknown;
+ const route=kind==='stop'?guidanceRangeBeyond(model,state.leg,access):{kind,access};
+ if(!route)return unknown;
+ return {...route,...guidanceFuelMargin(route.access,{range:r.remaining,reserve:r.reserve})};
 }
 // A stationary shortcut needs two nearby fixes. A missing speed alone
 // cannot establish a stop. This never pauses the watch or advances a leg.
@@ -12036,7 +12073,7 @@ function guidanceRangeCue(model,state,r,revision,spoken,heard,now){
  if(next.distance<=upcoming+7*speed)return null;
  // Same stop after a rejoin or recalculation keeps its history. Never
  // persist a position or a speech history outside this guidance session.
- const key=view.kind+':'+model.ends[state.leg].node.point.join(',');
+ const key=view.kind+':'+model.ends[view.targetLeg??state.leg].node.point.join(',');
  const level=view.state==='short'||view.state==='empty'?2:1;
  if((heard?.get(key)||0)>=level)return null;
  const place=view.kind==='station'?'la station':'la destination';
@@ -16676,6 +16713,8 @@ function guidanceRangeDetail(view){
  const title=view.kind==='station'?'Station':'Destination';
  if(view.state==='unknown')return title+' · accès routier incomplet. Marge inconnue.';
  const values=[title+' à environ '+km(view.access)];
+ if(view.meetings?.length)values.push(view.meetings.length===2?'prise en charge et dépose incluses':
+  view.meetings[0]==='pickup'?'prise en charge incluse':'dépose incluse');
  if(view.state==='short')values.push('manque estimé de '+km(-view.remaining));
  else{
   values.push('reste estimé de '+km(view.remaining));
@@ -16691,6 +16730,9 @@ function guidanceRangeAction(g,view,now){
  if(!view||view.kind==='stop'||view.state==='margin'||view.state==='unknown'||
     g.paused||g.invalid||g.loading||!g.range?.rest?.stopped||
     now-g.range.rest.lastAt>2000||!guidanceNetworkState(g).ready)return '';
+ // A later pump cannot be replaced in place of a pickup or dropoff.
+ // The existing search can still propose an additional station at rest.
+ if(view.meetings?.length)return g.owner.toll&&view.kind==='station'?'':'search';
  return view.kind==='station'?'replace':'search';
 }
 function guidanceFuelButton(g,action){
