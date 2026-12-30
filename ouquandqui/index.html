@@ -584,8 +584,9 @@
 <dialog id="guidanceDialog" class="guidance-dialog" aria-labelledby="guidanceTitle">
  <div class="dialog-heading"><h2 id="guidanceTitle">Guidage</h2>
  <details id="guidanceTarget" hidden>
-  <summary><span><strong id="guidanceTargetTitle"></strong><span id="guidanceTargetDistance"></span></span><span id="guidanceTargetName" dir="auto"></span></summary>
+  <summary><span><strong id="guidanceTargetTitle"></strong> <span id="guidanceTargetTime" hidden></span><span id="guidanceTargetDistance"></span></span><span id="guidanceTargetName" dir="auto"></span></summary>
   <div id="guidanceTargetDetails">
+   <p id="guidanceTargetEstimate" hidden></p>
    <p id="guidanceTargetAccess"></p>
    <ol id="guidanceTargetUpcoming" aria-label="Ensuite"></ol>
   </div>
@@ -657,7 +658,7 @@
   <button id="guidanceSketch" class="ghost" type="button" hidden>Schéma</button>
   <button id="guidanceRetryMap" class="ghost" type="button" aria-describedby="guidanceMapMessage">Réessayer</button>
  </div>
- <div id="guidanceTripStats" class="guidance-trip-stats" hidden><strong id="guidanceArrival" aria-label="Arrivée estimée"></strong><strong id="guidanceMinutes"></strong><span id="guidanceKilometers"></span><small>Estimations · hors trafic</small></div>
+ <div id="guidanceTripStats" class="guidance-trip-stats" hidden><strong id="guidanceArrival"></strong><strong id="guidanceMinutes"></strong><span id="guidanceKilometers"></span><small>Hors trafic et pauses</small></div>
  <button id="guidancePumpOpen" type="button" class="ghost" aria-haspopup="dialog" aria-controls="guidanceRangeDialog" hidden>⛽ Noter mon autonomie</button>
  <div id="guidanceRangeAlert" class="app-notice" hidden>
   <span id="guidanceRangeNoticeText" role="status"></span>

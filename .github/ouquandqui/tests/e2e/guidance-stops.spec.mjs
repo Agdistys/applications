@@ -62,10 +62,12 @@ for(const ign of [false,true]){
  const provider=ign?'IGN':'OSRM';
  test(provider+' • prise en charge annoncée puis pause vers la dépose',async({page:p},t)=>{
   const h=await meetings(p,{ign});await approach(p);
+  await expect(p.locator('#guidanceTargetTime')).toHaveText('≈ 12:00');await expect(p.locator('#guidanceArrival')).toContainText('Arrivée finale');
   await expect(line(p)).toHaveText('Prise en charge');expect(await phrases(p)).toEqual(['Prise en charge dans 90 mètres.']);
   await fix(p,point(120,48),{seconds:5,speed:5});expect(await phrases(p)).toHaveLength(1);
   if(ign)await shot(p,t,'approche');
   await pause(p);await expect(line(p)).toHaveText('Pause · prise en charge');
+  await expect(p.locator('#guidanceTargetTime')).toBeEmpty();
   await expect(next(p)).toHaveAccessibleName('Repartir vers le point de dépose');
   await expect(status(p)).toContainText('Vérifier le lieu du rendez-vous.');
   await expect(steps(p)).toContainText('Repartir du point de prise en charge');
@@ -74,6 +76,7 @@ for(const ign of [false,true]){
  test(provider+' • dépose et destination après une reprise volontaire',async({page:p},t)=>{
   const h=await meetings(p,{ign});await pause(p);await next(p).click();
   await fix(p,pickup,{seconds:15,speed:0});await expect(target(p)).toContainText('Dépose');
+  await expect(p.locator('#guidanceTargetTime')).toHaveText('≈ 12:00');
   await expect(steps(p)).not.toContainText('Rejoindre le départ');
   await fix(p,point(270,230),{seconds:23,speed:5});
   await expect(line(p)).toHaveText('Dépose');expect((await phrases(p)).at(-1)).toBe('Dépose dans 90 mètres.');
@@ -114,6 +117,7 @@ for(const ign of [false,true]){
  });
  test(provider+' • rendez-vous en retrait, accès annoncé et lieu consultable à l’arrêt',async({page:p},t)=>{
   const h=await meetings(p,{ign,offset:true});await approach(p);
+  await expect(p.locator('#guidanceTargetTime')).toHaveText('Accès ≈ 12:00');
   await expect(line(p)).toHaveText('Accès au point de prise en charge');
   await expect(p.locator('#guidanceEndNote')).toContainText('50 m');
   expect(await phrases(p)).toEqual(['Accès au point de prise en charge dans 90 mètres.']);

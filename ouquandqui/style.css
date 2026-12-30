@@ -605,6 +605,12 @@ button.primary,button.primary:disabled,button.primary span,button.primary strong
 #guidanceTarget summary>span{grid-column:1;min-width:0}
 #guidanceTarget summary>span:first-child{color:#a7d6ff;font-size:1.05rem;font-weight:700}
 #guidanceTarget[data-kind=station] summary>span:first-child{color:#ffd06a}
+@media (max-height:500px){
+ #guidanceDialog:has(#guidanceTargetTime:not([hidden])) .dialog-heading{position:relative;top:auto}
+}
+#guidanceTargetTime{font-weight:800;font-variant-numeric:tabular-nums;color:var(--text);text-wrap:balance}
+#guidanceTargetDistance{font-size:.95rem;font-weight:600}
+#guidanceTargetEstimate{color:var(--text);font-variant-numeric:tabular-nums}
 #guidanceTargetName{font-size:.94rem;font-weight:500;overflow-wrap:anywhere;line-height:1.3}
 #guidanceTarget:not([open]) #guidanceTargetName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #guidanceTarget[open]{max-height:36dvh;overflow:auto;overscroll-behavior:contain}
