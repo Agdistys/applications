@@ -2809,7 +2809,7 @@ function refreshStationClock(now=Date.now()){
  }else if(changed){
   // Keep the list, keyboard focus, map zoom and marker groups intact on a minute tick.
   stationBoard=next;
-  renderStationReview();
+  plannedReview.render();
   const byId=new Map(compared.map(s=>[s.id,s]));
   for(const card of $('stationCards').querySelectorAll('[data-station]')){
    const station=byId.get(card.dataset.station);
@@ -4562,71 +4562,87 @@ function filterStations(stations){
  return {visible,review,excluded,error:''};
 }
 
-const stationReview={rows:[],page:0,size:10};
-function updateStationReview(rows){
- const panel=$('stationReview'),total=rows.length;
- const hadFocus=panel.contains(document.activeElement);
- const previous=stationReview.rows[stationReview.page*stationReview.size]?.station;
- const anchor=previous?rows.findIndex(row=>row.station.id===previous.id):-1;
- stationReview.rows=rows;
- stationReview.page=anchor<0?0:Math.floor(anchor/stationReview.size);
- panel.hidden=!total;
- $('stationReviewTitle').textContent=total===1?'1 station à vérifier':total+' stations à vérifier';
- if(!total){
-  panel.open=false;
-  $('stationReviewRows').replaceChildren();
-  $('stationReviewPage').textContent='';
-  $('stationReviewNav').hidden=true;
-  if(hadFocus)$('stationFilterCount').focus({preventScroll:true});
-  return;
+// Review cards are read-only. Each surface owns its page and expansion state.
+function createStationReview(prefix,fallback,guided=false){
+ const el=suffix=>$(prefix+suffix),panel=el(''),container=el('Rows'),size=10;
+ let rows=[],page=0;
+ function update(next){
+  const hadFocus=panel.contains(document.activeElement);
+  const previous=rows[page*size]?.station;
+  const anchor=previous?next.findIndex(row=>row.station.id===previous.id):-1;
+  rows=next;
+  page=anchor<0?0:Math.floor(anchor/size);
+  panel.hidden=!rows.length;
+  el('Title').textContent=rows.length===1?'1 station à vérifier':rows.length+' stations à vérifier';
+  if(!rows.length){
+   panel.open=false;
+   container.replaceChildren();
+   el('Page').textContent='';
+   el('Nav').hidden=true;
+   if(hadFocus)$(fallback).focus({preventScroll:true});
+  }else if(panel.open)render();
+  else container.replaceChildren();
  }
- if(panel.open)renderStationReview();
- else $('stationReviewRows').replaceChildren();
+ function locked(){return guided?guidance?.fuel?.busy:busy}
+ function render(){
+  if(!panel.open||!rows.length)return;
+  const focus=container.contains(document.activeElement)?document.activeElement.closest('[data-review-entry]')?.dataset.reviewEntry:null;
+  const expanded=new Set([...container.querySelectorAll('details[open]')].map(el=>el.dataset.reviewEntry));
+  const group=rows.slice(page*size,(page+1)*size);
+  const cards=group.map(row=>stationReviewCard(row,expanded.has(row.station.id),guided));
+  container.replaceChildren(...cards);
+  const total=Math.ceil(rows.length/size);
+  el('Page').textContent='Page '+(page+1)+' sur '+total;
+  el('Nav').hidden=total<2;
+  el('Prev').disabled=locked()||page===0;
+  el('Next').disabled=locked()||page+1>=total;
+  if(focus)(cards.find(el=>el.dataset.reviewEntry===focus)?.firstChild||el('Title')).focus({preventScroll:true});
+ }
+ function change(delta){
+  if(locked()||page+delta<0||(page+delta)*size>=rows.length)return;
+  page+=delta;
+  render();
+  const first=container.querySelector('summary');
+  first?.focus({preventScroll:true});
+  first?.scrollIntoView({block:'start',behavior:'instant'});
+ }
+ function bind(){
+  panel.addEventListener('toggle',render);
+  el('Prev').addEventListener('click',()=>change(-1));
+  el('Next').addEventListener('click',()=>change(1));
+ }
+ return {update,render,bind};
 }
-function renderStationReview(){
- const {page,size,rows}=stationReview,container=$('stationReviewRows');
- if(!$('stationReview').open||!rows.length)return;
- const focus=document.activeElement?.closest('[data-review-entry]')?.dataset.reviewEntry;
- const expanded=new Set([...container.querySelectorAll('details[open]')].map(el=>el.dataset.reviewEntry));
- const group=rows.slice(page*size,(page+1)*size);
- const cards=group.map(({station:s,serviceReason,checkHours,missing})=>{
-  const card=document.createElement('details'),label=document.createElement('summary');
-  card.dataset.reviewEntry=s.id;
-  card.open=expanded.has(s.id);
-  const title=document.createElement('strong'),why=document.createElement('span');
-  title.textContent=(s.variant?'Autre tracé '+s.number:'Point '+s.number)+' · '+s.address;
-  const reasons=[];
-  if(checkHours)reasons.push('Horaires incertains');
-  if(serviceReason)reasons.push(serviceReason==='unknown'?'Services non renseignés':
-   missing.length===1?'Service non déclaré':'Services non déclarés');
-  why.textContent=reasons.join(' · ');
-  label.append(title,why);card.append(label);
-  const line=text=>{const el=document.createElement('p');el.textContent=text;card.append(el)};
-  if(missing.length)line('À confirmer auprès de la station — '+missing.join(', ')+'.');
-  if(s.services.length)line('Services déclarés — '+s.services.join(', ')+'.');
-  line(openingText(s));
-  line(s.fuel+' · '+stationPriceText(s));
-  const at=priceInstant(s.receivedAt);
-  line('DGCCRF · Fiche '+s.id+(at===null?' · Date de consultation inconnue':' · Consultée le '+arrivalLabel(at)+' (Paris)'));
-  if(selectedStop?.station?.id===s.id)line('Arrêt déjà choisi, conservé hors filtre.');
-  return card;
- });
- container.replaceChildren(...cards);
- const total=Math.ceil(rows.length/size);
- $('stationReviewPage').textContent='Page '+(page+1)+' sur '+total;
- $('stationReviewNav').hidden=total<2;
- $('stationReviewPrev').disabled=busy||page===0;
- $('stationReviewNext').disabled=busy||page+1>=total;
- if(focus)(cards.find(el=>el.dataset.reviewEntry===focus)?.firstChild||$('stationReviewTitle')).focus({preventScroll:true});
-}
-function changeStationReview(delta){
- const page=stationReview.page+delta;
- if(busy||page<0||page*stationReview.size>=stationReview.rows.length)return;
- stationReview.page=page;
- renderStationReview();
- const first=$('stationReviewRows').querySelector('summary');
- first?.focus({preventScroll:true});
- first?.scrollIntoView({block:'start',behavior:'instant'});
+const plannedReview=createStationReview('stationReview','stationFilterCount');
+const pausedReview=createStationReview('fuelCheck','guidanceFuelStatus',true);
+function stationReviewCard({station:s,serviceReason,checkHours,missing,originAt,fuel},expanded,guided){
+ const card=document.createElement('details'),label=document.createElement('summary');
+ card.dataset.reviewEntry=s.id;
+ card.open=expanded;
+ const title=document.createElement('strong'),why=document.createElement('span');
+ title.textContent=(s.variant?'Autre tracé '+s.number:'Point '+s.number)+' · '+s.address;
+ const reasons=[];
+ if(checkHours)reasons.push('Horaires incertains');
+ if(serviceReason)reasons.push(serviceReason==='unknown'?'Services non renseignés':
+  missing.length===1?'Service non déclaré':'Services non déclarés');
+ if(guided&&s.approach)reasons.push(guidanceApproachLabel(s.approach));
+ why.textContent=reasons.join(' · ');
+ label.append(title,why);card.append(label);
+ const line=text=>{const el=document.createElement('p');el.textContent=text;card.append(el)};
+ if(missing.length)line('À confirmer auprès de la station — '+missing.join(', ')+'.');
+ if(s.services?.length)line('Services déclarés — '+s.services.join(', ')+'.');
+ if(guided){
+  const opening=guidanceFuelArrival(s,originAt);
+  line(fuelAccessText(s.distanceFromStart)+' depuis le relevé.');
+  line(s.pausesUnknown?'Arrivée incertaine · durée des arrêts précédents inconnue.':
+   (Number.isFinite(opening.arrival)?'Arrivée estimée le '+arrivalLabel(opening.arrival)+' (Paris) · ':'')+
+   (opening.reason||'Horaires à vérifier.'));
+ }else line(openingText(s));
+ line((fuel||s.fuel)+' · '+stationPriceText(s));
+ const at=priceInstant(s.receivedAt);
+ line('DGCCRF · Fiche '+s.id+(at===null?' · Date de consultation inconnue':' · Consultée le '+arrivalLabel(at)+' (Paris)'));
+ if(!guided&&selectedStop?.station?.id===s.id)line('Arrêt déjà choisi, conservé hors filtre.');
+ return card;
 }
 function refreshStationMap(visible,fit=false){
   if(!trip)return;
@@ -4751,7 +4767,7 @@ function renderStations(stations,mode,fit=false,options={}){
   stationListPage.pointIds=pointIds;
   const variants=filterStations(stationSearch?.other||[]);
   const otherCount=showVariantStations(variants);
-  updateStationReview([...review,...variants.review]);
+  plannedReview.update([...review,...variants.review]);
   $("stationListControls").hidden=!stations.length&&!stationSearch?.other?.length;
   $("eligibleCount").textContent=String(visible.length);updateStationEmpty(visible.length+otherCount);
   $("stationFilterStatus").hidden=false;
@@ -7670,7 +7686,7 @@ function clearStations(){
   if(stationJob){stationJob.controller.abort();stationJob.invalid=true}
   clearTimeout(plannedAccessTimer);movePlannedGroup();clearTimeout(plannedWaitTimer);$("stationContinuation").hidden=true;$("stationEmpty").hidden=true;
   selectedStop=null;invalidateStationPrice();
-  updateStationReview([]);$('stationFilterBreakdown').open=false;
+  plannedReview.update([]);$('stationFilterBreakdown').open=false;
   stationBoard.clear();$('stationClockNotice').hidden=true;$('selectedOpening').hidden=true;
   $('stationVariants').hidden=true;$('stationVariants').open=false;$('variantStations').replaceChildren();$('variantCheckNote').hidden=true;
   compared=[];stationSearch=null;stationListPage.descending=false;stationListPage.index=0;stationListPage.ids=[];stationListPage.signature='';mapConsultation.id=null;mapConsultation.back=null;updateMapNavigation();updateStationPagination();updateResumePreparation();
@@ -8801,9 +8817,7 @@ function bind(){
     });
   }
   for(const id of ["maxDetourKm","maxDetourMin","serviceChoices","stationOpeningFilter","stationPriceView"]){$(id).addEventListener("input",()=>{if(!busy&&stationSearch)renderStations(compared,stopWindow().mode)})}
-  $('stationReview').addEventListener('toggle',renderStationReview);
-  $('stationReviewPrev').addEventListener('click',()=>changeStationReview(-1));
-  $('stationReviewNext').addEventListener('click',()=>changeStationReview(1));
+  plannedReview.bind();
   $("resetStationFilters").addEventListener("click",()=>{
     if(busy)return;
     $("stationPriceView").value="recent";$("maxDetourKm").value="";$("maxDetourMin").value="";$("stationOpeningFilter").value="all";$("rangeOnly").checked=false;
@@ -11637,7 +11651,7 @@ function guidanceFuelResultsFor(f,rows=f.rows,now=Date.now()){
  return guidanceFuelFilter(rows,f.options,f.origin.at,now,f.window);
 }
 function guidanceFuelFilter(rows,options,originAt,now=Date.now(),zone=null){
- const expired=!Number.isFinite(originAt)||now<originAt||now-originAt>300000;
+ const expired=guidanceFuelNeedsPosition(originAt,false,now),review=[];
  const excluded={price:0,detour:0,services:0,range:0,opening:0,early:0,late:0,unverified:0,revised:0};
  const useful=guidanceFuelUseful(options);
  const visible=expired?[]:rows.filter(s=>{
@@ -11649,9 +11663,19 @@ function guidanceFuelFilter(rows,options,originAt,now=Date.now(),zone=null){
   }
   if(options.maxKm!==null&&(!Number.isFinite(s.extraKm)||s.extraKm<0||s.extraKm>options.maxKm)||
      options.maxMin!==null&&(!Number.isFinite(s.extraMin)||s.extraMin<0||s.extraMin>options.maxMin)){excluded.detour++;return false}
-  if(options.services.some(x=>!s.services?.includes(x))){excluded.services++;return false}
-  if(options.onlyRange&&!guidanceFuelMargin(s.distanceFromStart,options).inside){excluded.range++;return false}
-  if(options.opening!=='all'&&guidanceFuelArrival(s,originAt).state!==options.opening){excluded.opening++;return false}return true;
+  const missing=options.services.filter(x=>!s.services?.includes(x));
+  const outside=options.onlyRange&&!guidanceFuelMargin(s.distanceFromStart,options).inside;
+  const hours=options.opening==='all'?null:guidanceFuelArrival(s,originAt).state;
+  const mismatch=hours!==null&&hours!==options.opening;
+  if(!missing.length&&!outside&&!mismatch)return true;
+  // Keep the existing primary exclusion count, even when several checks fail.
+  excluded[missing.length?'services':outside?'range':'opening']++;
+  const checkHours=options.opening==='compatible'&&hours==='unknown';
+  if(!outside&&(!mismatch||checkHours)&&(missing.length||checkHours)){
+   const serviceReason=missing.length?(s.services?.length?'undeclared':'unknown'):null;
+   review.push({station:s,checkHours,missing,serviceReason,originAt,fuel:options.fuel});
+  }
+  return false;
  });
  const soon=options.mode==='soon';
  const secondary=soon?'real':'distanceFromStart';
@@ -11659,7 +11683,7 @@ function guidanceFuelFilter(rows,options,originAt,now=Date.now(),zone=null){
  const forward=ranked.filter(s=>!s.approach&&!s.variant);
  const sorted=forward.concat(ranked.filter(s=>s.approach&&!s.variant),ranked.filter(s=>s.variant));
  const winners=stationWinners(forward,['Compromis','Pompe','Rapide']);
- return {expired,excluded,useful,rows:sorted.map(s=>({...s,...stationAwards(s,winners)}))};
+ return {expired,excluded,useful,review,rows:sorted.map(s=>({...s,...stationAwards(s,winners)}))};
 }
 // The last leg constraint still applies to a wider replacement search.
 // A suggestion is only a form edit. It must not move the origin or run GPS.
@@ -14196,6 +14220,7 @@ function guidanceFuelMode(g,replace){
  $('guidanceFuelDialog').scrollTop=0;$('guidanceFuelTitle').focus({preventScroll:true});
 }
 function guidanceFuelClose(restore=true){
+ pausedReview.update([]);$('fuelCheckOrigin').textContent='';
  guidanceRangeResetOffer();
  guidanceBookClose(false);
  $('fuelFindText').value='';$('fuelFindService').value='';$('fuelFindStatus').textContent='';
@@ -14662,7 +14687,33 @@ function bindFuelFind(){
   }
  });
 }
-function fuelMemoryResults(f,rows,current){
+// The guide's read-only list uses the same local search and bookmark scope,
+// without adding uncertain stops to the map, awards, totals or selection.
+function fuelCheckCurrent(g,f){
+ return !!(f?.origin&&g.paused&&!document.hidden&&!f.busy&&guidanceFuelCurrent(g,f)&&
+  f.key===guidanceFuelOptionsKey()&&!guidanceFuelRenew(g,f)&&f.priceKey===guidanceFuelViewKey(g,f));
+}
+function fuelCheckView(f,review,book){
+ const show=!!review?.length&&fuelCheckCurrent(guidance,f);
+ const subset=show?guidanceFuelMemory(book,review.map(r=>r.station),f.scope,f.find||{}).visible:[];
+ const included=new Set(subset);
+ pausedReview.update(show?review.filter(r=>included.has(r.station)):[]);
+ $('fuelCheckOrigin').textContent=subset.length?'Position du '+arrivalLabel(f.origin.at)+' (Paris) · '+
+  (f.replacing?'Remplacement à l’étude. Arrêt conservé.':'Guidage en pause.'):'';
+}
+function bindFuelCheck(){
+ pausedReview.bind();
+ // A stored response may expire between two ticks of the guidance clock.
+ $('fuelCheck').addEventListener('click',event=>{
+  const g=guidance,f=g?.fuel;
+  if(fuelCheckCurrent(g,f))return;
+  event.preventDefault();
+  event.stopPropagation();
+  pausedReview.update([]);
+  if(f&&!document.hidden&&guidanceFuelCurrent(g,f))guidanceFuelRender(g,f);
+ },true);
+}
+function fuelMemoryResults(f,rows,current,review){
  const ready=!!(current&&f.origin&&f.found);
  let book=null;
  if(ready)try{if(!profileWriteBlocked&&profileUnchanged())book=profile}catch{}
@@ -14672,6 +14723,7 @@ function fuelMemoryResults(f,rows,current){
  const {totals,matched,mode,visible}=memory;
  f.scope=mode;f.visible=visible;
  fuelFindView(f,rows,ready);
+ fuelCheckView(f,ready?review:[],book);
  const strip=$('fuelMemory'),buttons=$('fuelMemoryFilters');
  const active=mode!=='all';
  const conflict=ready&&!book;
@@ -14819,7 +14871,7 @@ function guidanceFuelShowChoice(){
 function guidanceFuelRender(g,f){
  if(!guidanceFuelCurrent(g,f))return;if(f.rows.length||f.previous&&guidanceFuelNeedsPosition(f.previous.origin.at))f.previous=null;f.priceKey=guidanceFuelViewKey(g,f);const current=f.key&&f.key===guidanceFuelOptionsKey(),filtered=current&&f.origin?guidanceFuelResultsFor(f):{rows:[],expired:false,excluded:{}},renew=current&&guidanceFuelRenew(g,f);
  fuelTargetRender(f);
- fuelMemoryResults(f,filtered.rows,current);
+ fuelMemoryResults(f,filtered.rows,current,filtered.review);
  if(f.group){
   closeFuelGroup(f,false);
   $('guidanceFuelSearch').focus();
@@ -15513,6 +15565,7 @@ function bindGuidanceFuel(){
   if(el){el.focus({preventScroll:true});el.scrollIntoView({block:'center',behavior:'instant'})}
  });
  bindFuelMemory();
+ bindFuelCheck();
  bindFuelFind();
  bindFuelEmpty();
  $('fuelOrderKey').addEventListener('change',()=>guidanceFuelSort('change'));

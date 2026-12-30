@@ -1084,14 +1084,14 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #stationFilterStatus{margin-block:14px}
 #stationFilterCount,#stationFilterBreakdown{margin:0}
 #stationFilterBreakdown{border:0;padding:0}
-#stationReview{border:1px solid var(--gold);border-radius:12px;padding:0 12px;margin:12px 0;overflow-wrap:anywhere}
-#stationReview summary{min-height:44px;padding:12px 0;line-height:1.45;scroll-margin-block:1rem}
-#stationReviewTitle{font-size:1rem;font-weight:700;color:var(--gold)}
-#stationReview>.note{margin:0 0 12px}
-#stationReviewRows details{padding:0;margin:0}
-#stationReviewRows summary{color:var(--text);font-size:.875rem}
-#stationReviewRows span{display:block;color:var(--gold);font-size:.8125rem;margin-top:4px}
-#stationReviewRows p{color:var(--muted);font-size:.8125rem;margin:0 0 12px;white-space:normal}
-#stationReviewNav{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 12px}
-#stationReviewNav span{flex-basis:100%}
-#stationReviewNav button{flex:1 1 7rem;min-width:0}
+:is(#stationReview,#fuelCheck){border:1px solid var(--gold);border-radius:12px;padding:0 12px;margin:12px 0;overflow-wrap:anywhere}
+:is(#stationReview,#fuelCheck) summary{min-height:44px;padding:12px 0;line-height:1.45;scroll-margin-block:1rem}
+:is(#stationReviewTitle,#fuelCheckTitle){font-size:1rem;font-weight:700;color:var(--gold)}
+:is(#stationReview,#fuelCheck)>.note{margin:0 0 12px}
+:is(#stationReviewRows,#fuelCheckRows) details{padding:0;margin:0}
+:is(#stationReviewRows,#fuelCheckRows) summary{color:var(--text);font-size:.875rem}
+:is(#stationReviewRows,#fuelCheckRows) span{display:block;color:var(--gold);font-size:.8125rem;margin-top:4px}
+:is(#stationReviewRows,#fuelCheckRows) p{color:var(--muted);font-size:.8125rem;margin:0 0 12px;white-space:normal}
+:is(#stationReviewNav,#fuelCheckNav){display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 12px}
+:is(#stationReviewNav,#fuelCheckNav) span{flex-basis:100%}
+:is(#stationReviewNav,#fuelCheckNav) button{flex:1 1 7rem;min-width:0}

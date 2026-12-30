@@ -1563,7 +1563,7 @@
   <button id="guidanceFuelRestore" type="button" class="ghost" hidden>↶ Reprendre les critères de cet arrêt</button>
   <button id="guidanceFuelSearch" class="primary" type="submit">Chercher depuis ma position actuelle</button>
  </form>
- <p id="guidanceFuelStatus" role="status"></p><button id="guidanceFuelCancel" class="ghost" type="button" hidden>Interrompre la recherche</button>
+ <p id="guidanceFuelStatus" role="status" tabindex="-1"></p><button id="guidanceFuelCancel" class="ghost" type="button" hidden>Interrompre la recherche</button>
  <section id="fuelCollect" hidden aria-labelledby="fuelCollectCount">
   <h3 id="fuelCollectCount"></h3>
   <p id="fuelCollectWait" class="note" hidden></p>
@@ -1582,6 +1582,17 @@
    <button id="fuelResumePass" type="button" class="ghost">Passer à la suivante</button>
   </div>
  </section>
+ <details id="fuelCheck" hidden>
+  <summary id="fuelCheckTitle"></summary>
+  <p class="note" id="fuelCheckOrigin"></p>
+  <p class="note">Hors classement. Horaires habituels, jours fériés et exceptions à confirmer.</p>
+  <div id="fuelCheckRows"></div>
+  <nav id="fuelCheckNav" hidden aria-label="Stations à vérifier en pause">
+   <span id="fuelCheckPage" role="status"></span>
+   <button type="button" class="ghost" id="fuelCheckPrev" aria-controls="fuelCheckRows">Précédente</button>
+   <button type="button" class="ghost" id="fuelCheckNext" aria-controls="fuelCheckRows">Suivante</button>
+  </nav>
+ </details>
  <section id="fuelEmpty" aria-label="Poursuivre la recherche de station" hidden>
   <p id="fuelEmptyNote"></p>
   <div id="fuelEmptyNext"></div>
