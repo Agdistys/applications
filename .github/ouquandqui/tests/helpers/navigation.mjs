@@ -1,3 +1,4 @@
+import {readFile} from 'node:fs/promises';
 async function showGuidanceOptions(page){if(await page.locator('#guidanceMore').isHidden())await page.locator('#guidanceMoreButton').click()}
 import {expect} from '@playwright/test';
 import {mockDragonRoute,geocodingPattern,addressFeature,placesResponse} from './dragonroute.mjs';
@@ -17,7 +18,12 @@ export function reply(url){
 }
 export async function fixture(page,{ign=false,leaflet=false,routeReply=reply,freeze=true,prepare=true,hooks=''}={}){
  await mockDragonRoute(page,{freeze});
- await page.route('**/applications/ouquandqui/app.js',async r=>{const response=await r.fetch();const source=await response.text();await r.fulfill({response,body:source.replace('// END GUIDANCE CONTROLLER',`window.navTest={route:()=>JSON.stringify(trip.base),stopPan:()=>{guidance.map.stop()},camera:()=>{const m=guidance.map,c=m.getCenter();return [c.lng,c.lat,m.getZoom()]},multi:(route,points)=>{multiActive={plan:{route,routing:structuredClone(trip.routing),nodes:points.map((p,i)=>({point:[p[1],p[0]],kind:i===0?'start':i===points.length-1?'end':'station',name:'Point public '+i})),name:'Parcours public'}}},station:(via,p,address='Station publique')=>{selectedStop={station:{id:'public',address,lat:p[1],lon:p[0]},via,confirmedAt:Date.now()}}};\n${hooks}\n// END GUIDANCE CONTROLLER`)})});
+ // This fixture always instruments the script. Read the same file served by
+ // tests/serve.py directly, avoiding a second 1.7 MB transfer through Playwright
+ // per scenario. Do not cache instrumented code or share hooks between tests.
+ await page.route('**/applications/ouquandqui/app.js',async r=>{
+  const source=await readFile(new URL('../../../../ouquandqui/app.js',import.meta.url),'utf8');
+  await r.fulfill({contentType:'application/javascript; charset=utf-8',body:source.replace('// END GUIDANCE CONTROLLER',`window.navTest={route:()=>JSON.stringify(trip.base),stopPan:()=>{guidance.map.stop()},camera:()=>{const m=guidance.map,c=m.getCenter();return [c.lng,c.lat,m.getZoom()]},multi:(route,points)=>{multiActive={plan:{route,routing:structuredClone(trip.routing),nodes:points.map((p,i)=>({point:[p[1],p[0]],kind:i===0?'start':i===points.length-1?'end':'station',name:'Point public '+i})),name:'Parcours public'}}},station:(via,p,address='Station publique')=>{selectedStop={station:{id:'public',address,lat:p[1],lon:p[0]},via,confirmedAt:Date.now()}}};\n${hooks}\n// END GUIDANCE CONTROLLER`)})});
  const calls=[],errors=[],control={};page.on('pageerror',e=>errors.push(e.message));
  if(leaflet){await page.route('https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js',r=>r.fulfill({path:'node_modules/leaflet/dist/leaflet.js',contentType:'application/javascript'}));await page.route('https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css',r=>r.fulfill({path:'node_modules/leaflet/dist/leaflet.css',contentType:'text/css'}));}
  await page.route(geocodingPattern,r=>{const b=new URL(r.request().url()).searchParams.get('q').includes('Valence');return r.fulfill({json:placesResponse(addressFeature(...(b?end:start),b?'Arrivée publique':'Départ public'))})});

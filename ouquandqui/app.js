@@ -14422,11 +14422,17 @@ function guidanceTestVoice(){
   shortage:'Carburant. Autonomie estimée insuffisante pour atteindre la station.'};
  guidanceSpeak(g,samples[$('guidanceVoiceSample').value]||samples.turn,true);
 }
+function screenAccess(){
+ try{
+  const api=navigator.wakeLock;
+  return typeof api?.request==='function'?{api}:{problem:'unsupported'};
+ }catch{return {problem:'denied'}}
+}
 // A screen request belongs to exactly one visible, running watch. Releasing
 // the screen does not imply a GPS failure or a change to the route.
 function guidanceScreen(g,status){
  if(!$('guidanceAwake').checked)status='off';
- else if(typeof navigator.wakeLock?.request!=='function')status='unsupported';
+ else status=screenAccess().problem||status;
  const labels={
   ready:'Le maintien sera demandé au départ.',
   paused:'Écran libéré. Nouvelle demande à la reprise du guidage.',
@@ -14562,15 +14568,15 @@ function guidanceReleaseWatch(g){
 }
 async function guidanceWake(g){
  if(!guidanceCurrent(g)||document.hidden||g.paused||g.watch===null||g.wake||g.screen==='pending')return;
- if(!$('guidanceAwake').checked||typeof navigator.wakeLock?.request!=='function'){
-  guidanceScreen(g,'off');return;
- }
+ if(!$('guidanceAwake').checked){guidanceScreen(g,'off');return}
+ const {api,problem}=screenAccess();
+ if(problem){guidanceScreen(g,problem);return}
  const epoch=++g.wakeEpoch;
  const current=()=>guidanceCurrent(g)&&!document.hidden&&!g.paused&&g.wakeEpoch===epoch&&$('guidanceAwake').checked;
  guidanceScreen(g,'pending');
  let lock;
  try{
-  lock=await navigator.wakeLock.request('screen');
+  lock=await api.request('screen');
   if(!current()){guidanceDropScreen(lock);return}
   if(lock.released){guidanceScreen(g,'lost');return}
   lock.addEventListener('release',()=>{
@@ -14581,7 +14587,7 @@ async function guidanceWake(g){
   g.wake=lock;guidanceScreen(g,'active');
  }catch(error){
   guidanceDropScreen(lock);
-  if(current())guidanceScreen(g,error?.name==='NotAllowedError'?'denied':'failed');
+  if(current())guidanceScreen(g,['NotAllowedError','SecurityError'].includes(error?.name)?'denied':'failed');
  }
 }
 function guidanceVisibility(){
@@ -18472,8 +18478,132 @@ function bindSignalCheck(){
  });
  window.addEventListener('pagehide',()=>{if($('signalDialog').open)signalClose()});
 }
+// Essai à l'arrêt. Un seul propriétaire par demande, distinct du guidage.
+// Une réponse peut arriver après une fermeture ou pendant un autre essai.
+function bindScreenCheck(){
+ const panel=$('screenDialog'),settings=$('sourcesDialog'),toggle=$('screenToggle');
+ const status=$('screenStatus'),hint=$('screenHint'),clock=$('screenClock');
+ const duration=60000,waitLimit=8000;
+ const states={
+  ready:['Prêt pour le test','À l’arrêt, garder cette page visible pendant une minute.'],
+  missing:['Maintien indisponible','Ce navigateur ne propose pas cette fonction.'],
+  waiting:['Demande en cours…','En attente de la réponse du navigateur.'],
+  active:['Maintien accepté','Observer l’écran ou changer d’application et revenir ici.'],
+  denied:['Maintien refusé','Vérifier les réglages de l’appareil et du navigateur.'],
+  failed:['Maintien non confirmé','La mise en veille reste possible.'],
+  timeout:['Délai dépassé','Le navigateur n’a pas confirmé le maintien.'],
+  lost:['Maintien interrompu','L’appareil a libéré l’écran avant la fin du test.'],
+  stopped:['Test arrêté','Une nouvelle demande reste possible.'],
+  finished:['Minute écoulée','Vérifier si l’écran est resté allumé sans intervention.'],
+  hidden:['Test interrompu','La page a quitté le premier plan.'],
+  back:['Retour au premier plan','Le test a été interrompu. Relancer pour vérifier le maintien.']
+ };
+ let job=null,last=null;
+ function render(phase){
+  status.dataset.phase=phase;
+  [status.textContent,hint.textContent]=states[phase];
+  toggle.hidden=phase==='missing';
+  toggle.textContent=job?'Arrêter le test':phase==='ready'?'Tester à l’arrêt':'Refaire le test';
+  $('screenMeter').hidden=!job;
+  if(!job)clock.textContent='';
+ }
+ function report(run,text){
+  if(last===run)$('screenRelease').textContent=text;
+ }
+ async function drop(run,lock){
+  if(!lock)return;
+  report(run,'Libération en cours…');
+  try{
+   if(!lock.released)await lock.release();
+   if(lock.released===true){report(run,'Écran libéré.');return}
+  }catch{}
+  report(run,'Libération non confirmée.');
+ }
+ function finish(phase){
+  const run=job;
+  if(!run)return;
+  job=null;
+  clearInterval(run.timer);
+  clearTimeout(run.limit);
+  clearTimeout(run.wait);
+  render(phase);
+  if(run.lock)drop(run,run.lock);
+ }
+ function check(run){
+  if(job!==run)return false;
+  if(document.hidden||!panel.open||!settings.open||guidance){
+   finish('hidden');return false;
+  }
+  const elapsed=Math.max(performance.now()-run.clock,Date.now()-run.started);
+  if(!run.lock&&elapsed>=waitLimit){finish('timeout');return false}
+  if(run.lock?.released){finish('lost');return false}
+  if(elapsed>=duration){finish('finished');return false}
+  const text=Math.ceil((duration-elapsed)/1000)+' s';
+  if(clock.textContent!==text)clock.textContent=text;
+  $('screenProgress').value=duration-elapsed;
+  return true;
+ }
+ function provider(){
+  const {api,problem}=screenAccess();
+  if(problem)render(problem==='unsupported'?'missing':problem);
+  return api;
+ }
+ async function start(){
+  if(job){finish('stopped');return}
+  if(!panel.open||!settings.open||guidance||signalJob||voiceSetup||document.hidden)return;
+  last=null;$('screenRelease').textContent='';
+  const api=provider();if(!api)return;
+  const run=last=job={started:Date.now(),clock:performance.now()};
+  render('waiting');check(run);
+  run.timer=setInterval(()=>check(run),500);
+  run.wait=setTimeout(()=>{if(job===run&&!run.lock)finish('timeout')},waitLimit);
+  run.limit=setTimeout(()=>{if(job===run)finish(run.lock?'finished':'timeout')},duration);
+  let lock;
+  try{
+   lock=await api.request('screen');
+   if(!check(run)){drop(run,lock);return}
+   if(lock?.released){finish('lost');return}
+   if(lock?.released!==false||typeof lock.release!=='function'||typeof lock.addEventListener!=='function'){
+    finish('failed');drop(run,lock);return;
+   }
+   lock.addEventListener('release',()=>{
+    if(job===run)finish(document.hidden?'hidden':'lost');
+   },{once:true});
+   run.lock=lock;clearTimeout(run.wait);render('active');
+  }catch(e){
+   if(check(run))finish(['NotAllowedError','SecurityError'].includes(e?.name)?'denied':'failed');
+   drop(run,lock);
+  }
+ }
+ function close(){
+  last=null;finish('stopped');
+  $('screenInfo').open=false;
+  $('screenRelease').textContent='';
+  if(panel.open)panel.close();
+  if(settings.open)$('settingsScreen').focus();
+ }
+ $('settingsScreen').addEventListener('click',()=>{
+  if(!settings.open||panel.open||guidance||voiceSetup||$('signalDialog').open)return;
+  last=null;$('screenRelease').textContent='';
+  if(provider())render('ready');
+  panel.showModal();$('screenTitle').focus();panel.scrollTop=0;
+ });
+ toggle.addEventListener('click',start);
+ $('screenClose').addEventListener('click',close);
+ $('screenVoice').addEventListener('click',()=>{close();$('settingsVoice').focus();voiceSetupOpen()});
+ $('screenSignal').addEventListener('click',()=>{close();$('settingsSignal').click()});
+ panel.addEventListener('cancel',e=>{e.preventDefault();close()});
+ panel.addEventListener('close',()=>{if(!panel.open&&job)close()});
+ settings.addEventListener('close',()=>{if(!settings.open&&panel.open)close()});
+ document.addEventListener('visibilitychange',()=>{
+  if(!panel.open)return;
+  if(document.hidden)finish('hidden');
+  else if(status.dataset.phase==='hidden')render('back');
+ });
+ window.addEventListener('pagehide',()=>{if(panel.open)close()});
+}
 function bindBottomNavigation(){
- bindSignalCheck();
+ bindSignalCheck();bindScreenCheck();
  const nav=$('bottomNav'),dialogs=[['journalDialog','journalBtn'],['profileDialog','profileBtn'],['sourcesDialog','sourcesBtn']];
  const sync=()=>{const active=dialogs.find(([id])=>$(id).open)?.[1]||'tripsTab';for(const el of nav.querySelectorAll('button')){if(el.id===active)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current')}};
  const observer=new MutationObserver(sync);for(const [id] of dialogs)observer.observe($(id),{attributes:true,attributeFilter:['open']});

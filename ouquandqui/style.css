@@ -703,6 +703,31 @@ button.primary,button.primary:disabled,button.primary span,button.primary strong
 /* Préparer la voix avant le premier tracé. */
 #guidanceDialog .guidance-map-wrap:not(:has(.guidance-map:not([hidden]))){display:none}
 .guidance-primary:has(#guidanceFuelOpen[hidden]){grid-template-columns:repeat(3,minmax(0,1fr))}
+#settingsQuick{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+@container (max-width:40rem){#settingsQuick{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (max-width:16rem){#settingsQuick{grid-template-columns:1fr}}
+#settingsQuick button,#screenDialog .dialog-actions button{min-height:48px;font-weight:600;font-size:.875rem}
+#screenDialog .screen-report{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--gold);padding:16px;border-radius:12px}
+#screenStatus{color:var(--gold);font-size:1.15rem;line-height:1.35}
+#screenStatus[data-phase=active]{color:var(--green)}
+#screenDialog .note{margin:8px 0 0}
+#screenRelease:empty{display:none}
+#screenMeter{display:flex;align-items:center;gap:14px;margin-top:12px}
+#screenProgress{accent-color:var(--green);height:12px;min-width:0;width:100%;flex:1}
+#screenClock{font-variant-numeric:tabular-nums;font-weight:700}
+#screenToggle{min-height:48px;color:#09090e}
+#screenInfo{margin-top:12px}
+#screenInfo summary{padding:10px 0;color:var(--gold)}
+#screenDialog .dialog-actions{border-top:1px solid var(--line);padding-top:14px}
+#screenDialog .dialog-actions button{flex-basis:8rem}
+@media (max-height:460px){
+ #screenDialog{padding-block:10px}
+ #screenDialog .dialog-heading{top:-10px;padding-block:4px;margin-bottom:6px}
+ #screenDialog .screen-report{padding:10px 12px}
+ #screenDialog .dialog-actions,#screenInfo,#screenToggle{margin-top:7px}
+ #screenDialog .dialog-actions{padding-top:8px}
+ #screenMeter{margin-top:6px}
+}
 #signalDialog .signal-report{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:16px}
 #signalStatus{color:var(--gold);font-size:1.125rem;line-height:1.3}
 #signalStatus[data-phase=stable]{color:var(--green)}
