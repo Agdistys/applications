@@ -1152,7 +1152,7 @@ const log=[];
 let map=null, routeLayer=null, markerLayer=null, currentPos=null, activeAbort=null, deferredInstall=null;
 let trip=null, compared=[], busy=false,stationSearch=null,stationJob=null;
 let comparison=null,transitComparedCycle=null,transitComparisonData=null,multiModes=null;
-let mapView=null,currentStation=null,detailSequence=0;
+let mapView=null,currentStation=null;
 let orsLastRequest=-Infinity;
 let ignLastRequest=-Infinity;
 const ignCache=new Map();
@@ -1933,7 +1933,7 @@ function renderVehicles(){
 }
 function renderSaved(){
   renderVehicles();renderAddressFolders();
-  $("savedAddresses").innerHTML=profile.addresses.length?profile.addresses.filter(a=>addressInFolder(a)).map(a=>`<div class="saved-row"><strong>${escapeHtml(a.name)}</strong><small>${escapeHtml(profile.folders.find(f=>f.id===a.folderId)?.name||"Sans dossier")}</small><p>${escapeHtml(a.value)}</p><p>${a.place?`Lieu mémorisé : ${escapeHtml(placeDescription(a.place))}`:temporaryAddress(a.value)?"Adresse GPS temporaire à remplacer.":"Lieu à rechercher lors du trajet."}</p><div class="dialog-actions"><button class="ghost" data-address-start="${escapeHtml(a.id)}">Départ</button><button class="ghost" data-address-end="${escapeHtml(a.id)}">Arrivée</button>${a.stationId?`<button class="ghost" data-address-station="${escapeHtml(a.stationId)}">Fiche station</button>`:""}<button class="ghost" data-address-edit="${escapeHtml(a.id)}">Modifier</button><button class="ghost" data-address-remove="${escapeHtml(a.id)}">Supprimer</button></div></div>`).join(""):"<p class=note>Aucune adresse enregistrée.</p>";
+  $("savedAddresses").innerHTML=profile.addresses.length?profile.addresses.filter(a=>addressInFolder(a)).map(a=>`<div class="saved-row"><strong>${escapeHtml(a.name)}</strong><small>${escapeHtml(profile.folders.find(f=>f.id===a.folderId)?.name||"Sans dossier")}</small><p>${escapeHtml(a.value)}</p><p>${a.place?`Lieu mémorisé : ${escapeHtml(placeDescription(a.place))}`:temporaryAddress(a.value)?"Adresse GPS temporaire à remplacer.":"Lieu à rechercher lors du trajet."}</p><div class="dialog-actions"><button class="ghost" data-address-start="${escapeHtml(a.id)}">Départ</button><button class="ghost" data-address-end="${escapeHtml(a.id)}">Arrivée</button>${a.stationId?`<button class="ghost" data-address-station="${escapeHtml(a.stationId)}" data-address-entry="${escapeHtml(a.id)}">Fiche station</button>`:""}<button class="ghost" data-address-edit="${escapeHtml(a.id)}">Modifier</button><button class="ghost" data-address-remove="${escapeHtml(a.id)}">Supprimer</button></div></div>`).join(""):"<p class=note>Aucune adresse enregistrée.</p>";
   $("savedStations").innerHTML=profile.stations.length?profile.stations.map(s=>`<div class="saved-row"><strong>${escapeHtml(s.city||"Station")}</strong><p>${escapeHtml(s.address)}</p><div class="dialog-actions"><button class="ghost" data-favorite-open="${escapeHtml(s.id)}">Voir la station</button><button class="ghost" data-favorite-remove="${escapeHtml(s.id)}">Retirer</button></div></div>`).join(""):"<p class=note>Aucune station enregistrée.</p>";
 }
 
@@ -3427,32 +3427,171 @@ function renderStationDetails(s){
   $("stationDetails").innerHTML=`<p class="detail-address">${escapeHtml(s.address)}</p><p>${Number.isFinite(s.price)?`${escapeHtml(s.fuel)} : ${fmt(s.price,3)} €/L · ${escapeHtml(stationPriceText(s))}`:"Prix actuel non renseigné pour le carburant choisi."}</p>${Number.isFinite(s.distanceFromStart)?`<p>${fmt(s.distanceFromStart,1)} km depuis le départ · ${escapeHtml(stationRangeText(s.distanceFromStart))}</p>`:""}
     <section class="detail-section"><h3>Horaires habituels à l’arrivée</h3><p class="station-opening" data-opening="${stationOpening(s).state}">${escapeHtml(openingText(s))}</p><p class="note">Départ + durée routière jusqu’à cette station, sans pauses ni trafic en direct.</p>${stationCounterInfo(s)}</section>
     ${stationFuelList(s)}
-    <section class="detail-section"><h3>Services déclarés</h3>${s.services?.length?`<ul>${s.services.map(service=>`<li>${escapeHtml(service)}</li>`).join("")}</ul>`:"<p>Services non renseignés.</p>"}</section>
-    <p class="note">Source DGCCRF : horaires déclaratifs, sans date de mise à jour des horaires. La date du prix ne date pas les horaires. Ouverture à confirmer sur place.</p><a class="detail-source" href="https://data.economie.gouv.fr/explore/dataset/prix-des-carburants-en-france-flux-instantane-v2/" target="_blank" rel="noopener noreferrer">Source : données officielles des carburants ↗</a>`;
+    ${stationServices(s)}
+    <p class="note">Source DGCCRF : horaires déclaratifs, sans date de mise à jour des horaires. La date du prix ne date pas les horaires. Ouverture à confirmer sur place.</p>${stationDetailsLink()}`;
 }
-async function openStation(id){
-  if(busy)return;
-  refreshStationClock();
-  const sequence=++detailSequence,fuel=$("fuel").value;
-  const address=profile.addresses.find(a=>a.stationId===id&&a.place),live=stationChecks().find(s=>s.id===id),saved=profile.stations.find(s=>s.id===id)||(address?{id,address:address.value,city:address.name,lat:address.place.lat,lon:address.place.lon}:null);
-  if(!live&&!saved)return;
-  if(live)revealStationList(id);
-  currentStation=live||saved;updateStationListLink();
-  $("stationMessage").textContent="";$("favoriteBtn").disabled=false;
-  $("detailChooseBtn").hidden=!live;updateFavorite();renderStationDetails(currentStation);stationClockControls();
-  if(!$("stationDialog").open)$("stationDialog").showModal();
-  if(live)return;
-  $("stationMessage").textContent="Actualisation de la fiche enregistrée…";
-  try{
-    const literal=/^\d+$/.test(id)?id:"'"+id.replaceAll("'","''")+"'";
-    const q=new URLSearchParams({limit:"1",where:`id=${literal}`});
-    const data=await getJSON(`${C.fuelApi}?${q}`,"Fiche station",16000,undefined,null,"fuel");
-    if(sequence!==detailSequence||fuel!==$("fuel").value)return;
-    const record=data.results?.find(r=>String(r.id)===id);
-    if(!record)throw new Error("Station absente de la réponse officielle.");
-    currentStation=stationFrom(record,fuel)||{...saved,...stationInfo(record),price:null,updated:null,fuel};
-    renderStationDetails(currentStation);$("stationMessage").textContent="Fiche actualisée. Recalcule les stations du trajet pour comparer cet arrêt.";
-  }catch(e){if(sequence===detailSequence)$("stationMessage").textContent=`Informations actuelles indisponibles : ${e.message}`}
+// BEGIN SAVED STATION MODEL
+// The profile keeps the selected place. Refresh only volatile data, never
+// substitute a nearby station or a row from a different address book entry.
+function savedStationAnchor(profile,id,addressId){
+ if(addressId===undefined){
+  const s=profile.stations.find(s=>s.id===id);
+  return s?{id,address:s.address,city:s.city,lat:s.lat,lon:s.lon}:null;
+ }
+ const a=profile.addresses.find(a=>a.id===addressId&&a.stationId===id);
+ if(!a)return null;
+ const place=a.place?.source==='dgccrf'?a.place:null;
+ return {id,address:a.value,city:'',label:a.name,lat:place?.lat,lon:place?.lon};
+}
+function savedStationPoint(geom){
+ const pair=Array.isArray(geom)?geom:Array.isArray(geom?.coordinates)?
+  [geom.coordinates[1],geom.coordinates[0]]:[geom?.lat,geom?.lon];
+ if(pair.length!==2)return null;
+ const values=pair.map(v=>typeof v==='string'&&/^-?\d+(?:\.\d+)?$/.test(v)?Number(v):v);
+ if(!values.every(Number.isFinite)||Math.abs(values[0])>90||Math.abs(values[1])>180)return null;
+ return values;
+}
+function savedStationKey(anchor){
+ if(!savedStationPoint([anchor.lat,anchor.lon]))return null;
+ return stopSheetIdentifier({kind:'station',stationId:anchor.id});
+}
+function savedStationLookup(data,anchor){
+ const id=savedStationKey(anchor);
+ if(!id)return {state:'local'};
+ if(Array.isArray(data?.results)&&data.results.length===0&&
+    (data.total_count==null||[0,'0'].includes(data.total_count)))return {state:'absent'};
+ let row;
+ try{row=stopSheetRecord(data,id)}catch{return {state:'ambiguous'}}
+ const point=savedStationPoint(row.geom);
+ if(!point)return {state:'unlocated'};
+ // Same one-metre tolerance as the paused stop sheet.
+ if(multiNear(point,[anchor.lat,anchor.lon])>1)return {state:'moved'};
+ return {state:'verified',row};
+}
+// END SAVED STATION MODEL
+let savedDetail=null;
+function endSavedDetail(){
+ const job=savedDetail;
+ savedDetail=null;
+ job?.controller?.abort();
+ $('savedStationTools').hidden=true;
+ $('stationDetails').removeAttribute('aria-busy');
+}
+function renderSavedDetail(job){
+ const {anchor,fuel,snapshot:s}=job;
+ const message={
+  local:'Référence ou position enregistrée à vérifier. Aucune demande envoyée.',
+  loading:'Actualisation de la fiche enregistrée…',
+  absent:'Station absente de la réponse officielle. Adresse conservée.',
+  ambiguous:'Réponse incohérente. La station ne peut pas être identifiée avec certitude.',
+  unlocated:'Position officielle non vérifiable. Adresse conservée.',
+  moved:'La position officielle diffère du point enregistré. Adresse conservée.',
+  failed:job.wait||'Informations actuelles indisponibles. Adresse conservée.',
+  verified:'Fiche actualisée.'
+ }[job.state];
+ const retry=$('savedStationRefresh');
+ retry.hidden=job.state==='local';
+ retry.setAttribute('aria-disabled',String(job.state==='loading'));
+ retry.textContent=job.state==='loading'?'Actualisation…':job.state==='verified'?'↻ Actualiser la fiche':'↻ Réessayer';
+ $('stationDetails').setAttribute('aria-busy',String(job.state==='loading'));
+ if(job.message!==message){
+  $('stationMessage').textContent=message;job.message=message;
+ }
+ $('stationTitle').textContent=job.addressId!==undefined?anchor.label||'Station du carnet':anchor.city?'Station à '+anchor.city:'Station favorite';
+ const local='<p class="detail-address">'+escapeHtml(anchor.address||'Adresse non renseignée')+'</p>';
+ const source=savedStationKey(anchor);
+ const note=source?'<p class="note">DGCCRF · Fiche '+source+' · '+escapeHtml(fuel)+'</p>':'';
+ let content=local+note;
+ if(s){
+  const declared=job.declared&&job.declared!==anchor.address?'<p class="note">Adresse déclarée · '+escapeHtml(job.declared)+'</p>':'';
+  const lines=stationFuelList(s);
+  const choice=s.quotes.find(q=>q.fuel===fuel);
+  const unknown=choice?.price===null&&!choice.outage&&!choice.invalid?'<p>'+escapeHtml(fuel)+' · Prix non renseigné.</p>':'';
+  content+=declared+unknown+lines+
+   '<h3>Horaires habituels</h3>'+stationCounterInfo(s)+
+   stationServices(s)+'<p class="note">La consultation ne modifie ni le trajet ni les prix de la comparaison.</p>'+stationDetailsLink();
+ }
+ if(job.content!==content){
+  $('stationDetails').innerHTML=content;job.content=content;
+ }
+}
+async function refreshSavedDetail(){
+ const job=savedDetail;
+ if(!job||job.controller||!$('stationDialog').open)return;
+ const id=savedStationKey(job.anchor);
+ if(!id){job.state='local';renderSavedDetail(job);return}
+ const controller=job.controller=new AbortController();
+ const current=()=>savedDetail===job&&job.controller===controller&&!controller.signal.aborted&&
+  $('stationDialog').open&&job.fuel===$('fuel').value;
+ job.state='loading';job.snapshot=null;job.wait=null;renderSavedDetail(job);
+ try{
+  const params=new URLSearchParams({where:'id='+id,limit:'1',select:stationFields});
+  const data=await getJSON(C.fuelApi+'?'+params,'Fiche station',16000,controller.signal,null,'fuel');
+  if(!current())return;
+  const {state,row}=savedStationLookup(data,job.anchor);
+  job.state=state;
+  if(row){
+   job.declared=[row.adresse,row.cp,row.ville].filter(v=>typeof v==='string'&&v.trim()).join(', ');
+   job.snapshot={...stationInfo(row),fuel:job.fuel};
+  }
+ }catch(error){
+  if(current()){job.state='failed';job.wait=error.serviceWait?error.brief:null}
+ }finally{
+  if(current()){job.controller=null;renderSavedDetail(job)}
+  else if(savedDetail===job&&$('stationDialog').open)$('stationDialog').close();
+ }
+}
+function openSavedStation(id,addressId){
+ if(busy)return;
+ const anchor=savedStationAnchor(profile,id,addressId);
+ if(!anchor)return;
+ const scroll=$('profileDialog').scrollTop;
+ $('profileDialog').close();
+ endSavedDetail();
+ stationDetailReturn=null;
+ currentStation=anchor;
+ savedDetail={anchor,addressId,scroll,fuel:$('fuel').value};
+ $('savedStationTools').hidden=false;
+ $('detailChooseBtn').hidden=$('detailDepartureNow').hidden=true;
+ $('stationAddressBtn').hidden=addressId!==undefined;
+ $('favoriteBtn').disabled=!savedStationPoint([anchor.lat,anchor.lon])&&!profile.stations.some(s=>s.id===id);
+ updateStationListLink();updateFavorite();
+ const dialog=$('stationDialog');
+ $('stationTitle').textContent='Station enregistrée';
+ if(!dialog.open)dialog.showModal();
+ dialog.scrollTop=0;
+ refreshSavedDetail();
+}
+function returnToSavedStations(){
+ const job=savedDetail;
+ if(!job||busy)return;
+ endSavedDetail();
+ $('stationDialog').close();
+ // Keep unsaved profile form fields and the selected address folder.
+ if(!$('profileDialog').open)$('profileDialog').showModal();
+ $('profileDialog').scrollTop=job.scroll;
+ const buttons=$('profileDialog').querySelectorAll('[data-favorite-open],[data-address-entry]');
+ const back=[...buttons].find(b=>job.addressId!==undefined?b.dataset.addressEntry===job.addressId:b.dataset.favoriteOpen===job.anchor.id);
+ (back||$('profileDialog').querySelector('.close-dialog')).focus();
+}
+function stationServices(s){
+ return '<section class="detail-section"><h3>Services déclarés</h3>'+(s.services?.length?'<ul>'+s.services.map(service=>'<li>'+escapeHtml(service)+'</li>').join('')+'</ul>':'<p>Services non renseignés.</p>')+'</section>';
+}
+function stationDetailsLink(){
+ return '<a class="detail-source" href="https://data.economie.gouv.fr/explore/dataset/prix-des-carburants-en-france-flux-instantane-v2/" target="_blank" rel="noopener noreferrer">Source · Données officielles des carburants ↗</a>';
+}
+function openStation(id){
+ if(busy)return;
+ refreshStationClock();
+ const live=stationChecks().find(s=>s.id===id);
+ if(!live)return;
+ endSavedDetail();
+ currentStation=live;updateStationListLink();
+ $('stationMessage').textContent='';
+ $('favoriteBtn').disabled=false;
+ $('detailChooseBtn').hidden=$('stationAddressBtn').hidden=false;
+ updateFavorite();renderStationDetails(live);stationClockControls();
+ if(!$('stationDialog').open)$('stationDialog').showModal();
 }
 function dbg(...a){
   const s=a.map(v=>typeof v==="string"?v:JSON.stringify(v)).join(" ");
@@ -4499,7 +4638,10 @@ function refreshPriceFreshness(){
   expireStationBudget();updateBudget();
   const signature=JSON.stringify(stationChecks().map(s=>[s.id,stationFreshness(s).state,stationFreshness(s).reason]));
   if(signature!==priceViewSignature){priceViewSignature=signature;if(stationSearch)renderStations(compared,stopWindow().mode)}
-  if($('stationDialog').open&&currentStation){renderStationDetails(currentStation);updateStationListLink()}
+  if($('stationDialog').open&&currentStation){
+   if(savedDetail)renderSavedDetail(savedDetail);
+   else{renderStationDetails(currentStation);updateStationListLink()}
+  }
 }
 
 function serviceSelection(){return [...document.querySelectorAll('[data-service]:checked')].map(el=>el.value)}
@@ -4743,7 +4885,7 @@ function revealStationList(id){
  return true;
 }
 function updateStationListLink(){
- const live=currentStation&&compared.find(s=>s.id===currentStation.id),button=$('stationListReveal');
+ const live=!savedDetail&&currentStation&&compared.find(s=>s.id===currentStation.id),button=$('stationListReveal');
  button.hidden=!live;$('stationListRevealNote').hidden=!live;
  if(!live)return;
  const allowed=filterStations(compared).visible.some(s=>s.id===live.id);button.disabled=busy||!allowed;
@@ -8616,7 +8758,15 @@ function bindProfile(){
   });
   $("profileBtn").addEventListener("click",openProfile);
   document.querySelectorAll('.close-dialog').forEach(button=>button.addEventListener("click",()=>button.closest('dialog').close()));
-  $("stationDialog").addEventListener("close",()=>{detailSequence++;const back=stationDetailReturn;stationDetailReturn=null;
+  $('savedStationRefresh').addEventListener('click',refreshSavedDetail);
+  $('savedStationReturn').addEventListener('click',returnToSavedStations);
+  for(const type of ['input','change'])$('fuel').addEventListener(type,()=>{
+   if(savedDetail&&savedDetail.fuel!==$('fuel').value)$('stationDialog').close();
+  });
+  $("stationDialog").addEventListener("close",()=>{
+   if($('stationDialog').open)return;
+   endSavedDetail();currentStation=null;
+   const back=stationDetailReturn;stationDetailReturn=null;
    if(back?.pickerId&&$('stationPickerDialog').open){const row=[...$('stationPickerList').querySelectorAll('button')].find(e=>e.dataset.pickerStation===back.pickerId);(row||$('stationPickerSearch')).focus()}
    else if(back?.listId)stationListFocus(back.listId);
    else if(back?.focus)returnStationFocus(back.focus,back.id);
@@ -8631,7 +8781,7 @@ function bindProfile(){
     next.stations=found?next.stations.filter(station=>station.id!==s.id):[...next.stations,{id:s.id,address:s.address,city:s.city,lat:s.lat,lon:s.lon}];
     if(saveProfile(next))$("stationMessage").textContent=found?"Station retirée des favoris.":"Station enregistrée dans ce navigateur.";
   });
-  $("detailChooseBtn").addEventListener("click",()=>{const id=currentStation?.id;stationDetailReturn=null;closeStationPicker(false);$("stationDialog").close();if(id)selectStation(id)});
+  $("detailChooseBtn").addEventListener("click",()=>{if(savedDetail)return;const id=currentStation?.id;stationDetailReturn=null;closeStationPicker(false);$("stationDialog").close();if(id)selectStation(id)});
   $("vehicleForm").addEventListener("submit",e=>{
     e.preventDefault();if(busy)return;
     try{
@@ -8691,13 +8841,13 @@ function bindProfile(){
       if(temporaryAddress(a.value)){$('profileMessage').textContent='Cette adresse GPS temporaire doit être remplacée par une adresse fixe.';return}
       applyBookAddress(a,input);$('profileDialog').close();$(input).focus();return;
     }
-    if(button.dataset.addressStation){$('profileDialog').close();openStation(button.dataset.addressStation);return}
+    if(button.dataset.addressStation){openSavedStation(button.dataset.addressStation,button.dataset.addressEntry);return}
     if(button.dataset.addressEdit){const a=profile.addresses.find(a=>a.id===button.dataset.addressEdit);if(a){invalidateAddressDraft();$('addressId').value=a.id;$('addressName').value=a.name;$('addressValue').value=a.value;$('addressFolder').value=a.folderId||'';addressStationId=a.stationId||null;addressDraft=a.place?{value:a.value,place:structuredClone(a.place)}:null;updateAddressDraft();$('cancelAddressEdit').hidden=false;$('addressName').focus()}}
     if(button.dataset.addressRemove){const next=structuredClone(profile);next.addresses=next.addresses.filter(a=>a.id!==button.dataset.addressRemove);if(saveProfile(next)){$('profileMessage').textContent='Adresse supprimée.';if($('addressId').value===button.dataset.addressRemove)resetAddressForm()}}
   });
   $("savedStations").addEventListener("click",e=>{
     const button=e.target.closest('button');if(!button)return;
-    if(button.dataset.favoriteOpen){$("profileDialog").close();openStation(button.dataset.favoriteOpen)}
+    if(button.dataset.favoriteOpen)openSavedStation(button.dataset.favoriteOpen);
     if(button.dataset.favoriteRemove){const next=structuredClone(profile);next.stations=next.stations.filter(s=>s.id!==button.dataset.favoriteRemove);if(saveProfile(next))$("profileMessage").textContent="Station retirée des favoris."}
   });
   $('exportProfileBtn').addEventListener('click',()=>{if(!profileWriteBlocked)downloadProfile(profile)});

@@ -1025,8 +1025,12 @@
 <dialog id="stationDialog" aria-labelledby="stationTitle">
   <div class="dialog-heading"><h2 id="stationTitle">Station</h2><button class="icon-btn close-dialog" aria-label="Fermer la fiche station" title="Fermer">×</button></div>
   <button type="button" class="ghost" id="detailDepartureNow" hidden>Actualiser le départ · Partir maintenant</button>
-  <div id="stationDetails"></div>
+  <div id="savedStationTools" hidden>
+    <button id="savedStationReturn" class="ghost" type="button">‹ Mon profil</button>
+    <button id="savedStationRefresh" class="ghost" type="button" aria-controls="stationDetails">↻ Actualiser la fiche</button>
+  </div>
   <p id="stationMessage" class="note" role="status"></p>
+  <div id="stationDetails"></div>
   <button id="stationListReveal" class="ghost navigation-button" type="button" aria-describedby="stationListRevealNote" hidden>Voir dans la liste</button><p id="stationListRevealNote" class="note" hidden></p>
   <div class="dialog-actions"><button id="stationAddressBtn" class="ghost" type="button">📁 Enregistrer dans mes adresses</button><button id="favoriteBtn" class="ghost" aria-pressed="false">Enregistrer la station</button><button id="detailChooseBtn" class="primary">Choisir cet arrêt</button></div>
 </dialog>

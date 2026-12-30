@@ -402,6 +402,12 @@ html[data-map-theme=night] .leaflet-control-attribution{background:#18181de8!imp
 .guidance-fuel-previous-card{border-top:1px solid var(--line);padding-block:12px;overflow-wrap:anywhere}#guidanceFuelPrevious{margin-block:16px}#guidanceFuelPrevious summary{color:var(--gold)}#fuelStatus:focus,#guidanceFuelStatus:focus{outline:2px solid var(--gold);outline-offset:4px}
 
 /* Guided station comparisons: essential figures first, source details on demand. */
+#savedStationTools:not([hidden]){display:flex;flex-wrap:wrap;gap:8px}
+#savedStationTools button{min-height:44px;min-width:0;flex:1 1 9rem;padding:8px;white-space:normal;overflow-wrap:anywhere}
+#savedStationRefresh{color:var(--gold);border-color:currentColor}
+#savedStationRefresh[aria-disabled=true]{color:var(--muted);cursor:progress}
+#stationMessage:empty{margin:0}
+#savedStationTools:not([hidden])~#stationDetails .detail-address{font-weight:700}
 .station-quotes{border-top:1px solid var(--line);margin-block:14px;padding-block-start:12px;font-size:.88rem;overflow-wrap:anywhere}
 .station-quotes dl{margin:8px 0;font-variant-numeric:tabular-nums}
 .station-quotes dl>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
