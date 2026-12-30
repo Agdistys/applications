@@ -84,7 +84,12 @@ test('nouveau GPS • la projection quitte la zone avant la confirmation',async(
  expect(await p.evaluate(()=>gpsTest.gets)).toBe(2);
 });
 test('remplacement • la borne supérieure est la prochaine étape conservée',async({page:p},info)=>{
- const r=await setup(p,{multi:true});await search(p,'0.4');
+ const r=await setup(p,{multi:true});
+ // A route without its own fuel plan must still allow a station search.
+ await expect(field(p,'Cons')).toHaveValue('6.2');
+ await expect(field(p,'Reserve')).toHaveValue('30');
+ await expect(field(p,'Range')).toHaveValue('');
+ await search(p,'0.4');
  expect(r.points).toHaveLength(2);
  expect(r.points.some(a=>a.every((n,i)=>Math.abs(n-next[i])<1e-8))).toBeTruthy();
  await expect(field(p,'Origin')).toContainText('avant la prochaine étape');
