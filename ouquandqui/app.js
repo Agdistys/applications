@@ -15811,6 +15811,7 @@ function guidanceOpen(){
  g.departureSettings=binding.prepared.plan?.inputs?null:guidanceDepartureSettings(departureFields(),$('rangeOnly').checked);
  g.preparedAt=binding.prepared.plan?binding.prepared.plan.calculatedAt:trip?.calculatedAt;
  seedGuidanceStations(g);
+ $('guideProfile').checked=true;applyGuidanceTheme();
  guidanceMore(false);$('guidanceSettings').open=false;$('guidanceInfo').open=false;$('guidanceVoice').checked=false;$('guidanceAwake').checked=true;guidanceScreen(g,'ready');$('guidanceSummary').textContent=owner.label+' · '+routingLabel(owner.routing);
  prepareGuidancePreview(owner);gpsPreview(g);guidanceVoiceControls();$('guidanceDialog').showModal();guidanceRender(g);
  const holdRange=!$('guidanceMultiRange').hidden&&$('guidanceMultiRange').dataset.kind==='blocked';
@@ -16235,6 +16236,7 @@ function bindGuidance(){
   const target=$('guidanceScreenRetry').hidden?$('guidanceAwake'):$('guidanceScreenRetry');
   target.focus({preventScroll:true});$('guidanceScreenNote').scrollIntoView({block:'center'});
  });
+ $('guidanceTheme').addEventListener('change',applyGuidanceTheme);
  $('guidanceScreenBack').addEventListener('click',guidanceBackToMap);
  // A summary may be the last visible row. Reveal the start of the opened
  // panel, keeping its heading reachable. Leave programmatic focus (audio,
@@ -18722,8 +18724,22 @@ function renderAddressFolders(){
  const selected=profile.folders.some(f=>f.id===$('addressFolderFilter').value);$('folderEdit').disabled=!selected;$('folderRemove').disabled=!selected;
 }
 function addressInFolder(a){const f=$('addressFolderFilter').value;return f==='*'||(a.folderId||'')===f}
+function nightMap(theme){
+ return theme==='night'||theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches;
+}
+// Only the open guide owns this override. Switching the palette must not
+// recreate a tile layer, refit the route or restart any guidance service.
+function applyGuidanceTheme(){
+ const choice=$('guidanceTheme').querySelector('input:checked').value;
+ const theme=choice==='profile'?profile.preferences.theme:choice;
+ const night=nightMap(theme);
+ $('guidanceDialog').dataset.mapTheme=night?'night':'day';
+ const label=(theme==='system'?'Auto · ':'')+(night?'Nuit':'Jour');
+ if($('guidanceThemeNow').textContent!==label)$('guidanceThemeNow').textContent=label;
+}
 function applyCompactTheme(){
- const theme=profile.preferences.theme,night=theme==='night'||theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches;
+ const night=nightMap(profile.preferences.theme);
+ if(guidance)applyGuidanceTheme();
  document.documentElement.dataset.mapTheme=night?'night':'day';$('mapNightToggle').setAttribute('aria-pressed',String(night));$('mapNightToggle').setAttribute('aria-label',night?'Activer le mode jour':'Activer le mode nuit');$('mapNightToggle').textContent=night?'☀️':'🌙';
 }
 function applyCompactPreferences(){

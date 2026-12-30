@@ -705,6 +705,14 @@
   <button type="button" class="ghost" id="guidanceAudioHelp" aria-controls="guidanceSettings" hidden>Régler à l’arrêt</button>
  </div>
  <div id="guidanceMore" hidden>
+ <fieldset id="guidanceTheme">
+  <legend>Carte pour ce guidage <span id="guidanceThemeNow" role="status" aria-atomic="true"></span></legend>
+  <div>
+   <label><input id="guideProfile" type="radio" name="guideTheme" value="profile" checked><span><b aria-hidden="true">👤</b> Profil</span></label>
+   <label><input type="radio" name="guideTheme" value="day"><span><b aria-hidden="true">☀️</b> Jour</span></label>
+   <label><input type="radio" name="guideTheme" value="night"><span><b aria-hidden="true">🌙</b> Nuit</span></label>
+  </div>
+ </fieldset>
  <div class="guidance-tools">
   <button id="guidanceRangeOpen" class="ghost" type="button" hidden>⛽ Autonomie</button>
   <button id="guidanceDestination" aria-haspopup="dialog" aria-controls="routeBookDialog" class="ghost" type="button">🔎 Destination</button>

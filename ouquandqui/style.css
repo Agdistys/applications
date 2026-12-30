@@ -416,7 +416,6 @@ html{scroll-padding-bottom:calc(var(--bottom-nav-height) + 12px)}
 .explanation{margin:6px 0}.explanation>summary{min-height:44px;display:flex;align-items:center;cursor:pointer;color:var(--muted);width:max-content;max-width:100%}
 .map-time-band{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px;min-height:56px;border-top:1px solid var(--line);background:var(--panel);flex:none;font-weight:700;flex-wrap:wrap}
 .map-time-band button{min-width:44px;min-height:44px}.map-time-info{padding:0 12px;margin:0}.map-time-info>summary{min-height:32px}
-html[data-map-theme=night] .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) saturate(.7)}
 html[data-map-theme=night] .fallback-map{background:#101722}
 #savedAddresses .saved-row small{display:block;color:var(--muted)}
 #folderForm{margin:12px 0}#folderActions{margin-bottom:12px}
@@ -424,11 +423,18 @@ html[data-preparation-mode=cycle] #routingOptions,html[data-preparation-mode=tra
 @media(max-width:800px){.map-time-band{font-size:.85rem}.mode-menu .mode-choice small{max-width:38%}}
 
 .explanation{border:0;padding:0}.explanation>summary{min-width:44px;justify-content:center}.map-time-info{padding:0 12px}.map-time-info>summary{min-height:44px}
-html[data-map-theme=night] .leaflet-container{background:#131a24}
 
 .mode-menu .mode-choice{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;padding:8px;justify-content:start}.mode-menu .mode-icon{font-size:1.4rem;grid-column:1;grid-row:1 / span 2;align-self:center}.mode-menu .mode-choice strong{font-size:.9rem;grid-column:2;min-width:0}.mode-menu .mode-choice small{grid-column:2;max-width:none;margin-left:0;text-align:left}
-html[data-map-theme=night] .leaflet-bar a,html[data-map-theme=night] .leaflet-popup-content-wrapper,html[data-map-theme=night] .leaflet-popup-tip{background:var(--panel);color:var(--text)}
-html[data-map-theme=night] .leaflet-control-attribution{background:#18181de8!important;color:var(--muted)!important}html[data-map-theme=night] .leaflet-control-attribution a{color:#82baff!important}
+/* Keep the preparation palette on all other maps. Only the tile pane
+   changes colour, leaving the route, GPS and step icons intact. */
+html[data-map-theme=night] .leaflet-container:not(:where(#guidanceMap)),
+#guidanceDialog[data-map-theme=night] #guidanceMap{
+ background:#131a24;
+ & .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) saturate(.7)}
+ & .leaflet-bar a,& .leaflet-popup-content-wrapper,& .leaflet-popup-tip{background:var(--panel);color:var(--text)}
+ & .leaflet-control-attribution{background:#18181de8!important;color:var(--muted)!important}
+ & .leaflet-control-attribution a{color:#82baff!important}
+}
 
 .sr-only{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
 
@@ -1326,3 +1332,19 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #rangeTank,#rangeReconfirm{margin-top:10px}
 #rangeReconfirm{width:100%;min-height:44px}
 #rangeStatus[data-warning="true"]{font-weight:650;color:var(--gold)}
+
+
+/* NAV-UX-96 · Jour ou nuit pour la carte du guidage courant. */
+#guidanceTheme{border:0;min-width:0;margin:0 0 12px;padding:0}
+#guidanceTheme legend{padding:0 0 7px;font-size:.88rem;color:var(--text);font-weight:650;overflow-wrap:anywhere}
+#guidanceThemeNow{display:inline-block;margin-inline-start:.4em;color:var(--blue);font-weight:500;max-width:100%}
+#guidanceTheme>div{display:flex;flex-wrap:wrap;gap:6px}
+#guidanceTheme label{flex:1 1 5.2rem;position:relative;min-width:0;margin:0;color:var(--text);font-size:.92rem;font-weight:650}
+#guidanceTheme input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+#guidanceTheme label span{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.32em;min-height:46px;height:100%;border:1px solid #747e8d;border-radius:10px;padding:6px 4px;overflow-wrap:anywhere}
+#guidanceTheme input:checked+span{background:#102942;color:#c5e4ff;border:2px solid #94caff;padding:5px 3px}
+#guidanceTheme input:checked+span b{font-size:0}
+#guidanceTheme input:checked+span b::after{content:'✓';font-size:1rem}
+#guidanceTheme input:focus-visible+span{outline:3px solid var(--gold);outline-offset:2px}
+#guidanceDialog[data-map-theme=day] #guidanceFallback{background:#344f68}
+#guidanceDialog[data-map-theme=night] #guidanceFallback{background:#070e19}
