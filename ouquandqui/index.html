@@ -614,7 +614,7 @@
    <polyline fill="none" stroke="#88c6ff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
    <circle r="23" stroke="#fff" stroke-width="8" fill="#115bbb"/><circle r="23" stroke="#fff" stroke-width="8" fill="#e79317"/>
   </svg></div>
-  <div class="preview-plan"><strong id="previewMetrics"></strong><ol id="previewPlaces" aria-label="Lieux du parcours"></ol><span id="previewClock"></span><small id="previewDetails"></small></div>
+  <div class="preview-plan"><strong id="previewMetrics"></strong><ol id="previewPlaces" aria-label="Lieux du parcours"></ol><span id="previewClock"></span><small id="previewDetails"></small><button type="button" class="ghost" id="guidanceMultiRange" hidden></button></div>
  </section>
  <p id="guidanceAccess" class="opening-readout" role="status" tabindex="-1" hidden></p>
  <p id="guidanceStationOpening" class="opening-readout" role="status" hidden></p>
@@ -1385,6 +1385,24 @@
   <div class="dialog-actions"><button id="sourcesRefresh" class="ghost" type="button">Relire l’inventaire local</button></div><p id="sourcesMessage" role="status" class="note"></p>
 </dialog>
 
+<dialog id="multiRangeDialog" aria-labelledby="multiRangeTitle">
+ <div class="dialog-heading"><h2 id="multiRangeTitle" tabindex="-1">⛽ Autonomie et achats</h2><button class="icon-btn" type="button" id="multiRangeCancel" aria-label="Annuler les ajustements">×</button></div>
+ <p class="note" id="multiRangeContext"></p>
+ <div class="fill-grid">
+  <label>Départ (L)<input id="multiRangeInitial" type="number" inputmode="decimal" min="0" max="1000" step="any" placeholder="Inconnu"></label>
+  <label>Capacité (L)<input id="multiRangeCapacity" type="number" inputmode="decimal" min="1" max="1000" step="any" placeholder="Inconnue"></label>
+  <label>Réserve (km)<input id="multiRangeReserve" type="number" inputmode="decimal" min="0" max="500" step="any" required></label>
+ </div>
+ <p id="multiRangeStatus" role="status" aria-atomic="true"></p>
+ <p id="multiRangeReach"></p>
+ <button type="button" class="ghost" id="multiRangeReplace" hidden>Changer la première station</button>
+ <div id="multiRangeRows"></div>
+ <details><summary>Comment lire ces estimations ?</summary><p>Le calcul suit les kilomètres routiers jusqu’à la station suivante ou à l’arrivée, rencontres comprises. La quantité proposée, arrondie au dixième supérieur, vise à y conserver la réserve. Les achats prévus s’ajoutent après l’arrivée à chaque pompe. Un champ vide signifie « inconnu ». Saisir zéro si aucun achat n’est prévu.</p><p>La consommation et le carburant disponibles peuvent varier. Ce calcul ne mesure ni le niveau réel ni les stocks sur place. Les pauses restent inchangées.</p></details>
+ <p id="multiRangeChanges" class="note"></p>
+ <label class="check-label"><input id="multiRangeAccept" type="checkbox" disabled> J’ai relu les quantités et la réserve.</label>
+ <button type="button" class="primary" id="multiRangeApply" disabled>Conserver dans la préparation</button>
+ <button type="button" class="ghost" id="multiRangeBack">Garder les valeurs initiales</button>
+</dialog>
 <dialog id="multiSwapDialog" aria-labelledby="multiSwapTitle">
  <div class="dialog-heading"><h2 id="multiSwapTitle" tabindex="-1">⛽ Remplacer une station</h2><button id="multiSwapCancel" type="button" class="icon-btn" aria-label="Annuler et revenir au parcours">×</button></div>
  <label for="multiSwapSlot">Station à remplacer</label>
@@ -1429,7 +1447,7 @@
   <button id="multiCalculate" type="button" class="primary">Calculer l’aperçu complet</button><button id="multiCancel" type="button" class="ghost" hidden>Annuler le calcul</button>
  </section>
  <section id="multiPreview" hidden aria-labelledby="multiPreviewTitle"><h3 id="multiPreviewTitle" tabindex="-1">Aperçu à confirmer</h3><div id="multiPreviewBody"></div><label class="check-label"><input id="multiAccept" type="checkbox"> Conserver cette préparation avec les limites affichées ; l’autonomie et les horaires ne sont pas garantis</label><button id="multiConfirm" type="button" class="primary" disabled>Confirmer ce parcours</button></section>
- <section id="multiConfirmed" hidden aria-labelledby="multiConfirmedTitle"><h3 id="multiConfirmedTitle" tabindex="-1">Parcours confirmé dans cette préparation</h3><button type="button" class="ghost" id="multiSwapOpen" aria-haspopup="dialog">⛽ Remplacer une station</button><div id="multiConfirmedBody"></div>
+ <section id="multiConfirmed" hidden aria-labelledby="multiConfirmedTitle"><h3 id="multiConfirmedTitle" tabindex="-1">Parcours confirmé dans cette préparation</h3><button type="button" class="ghost" id="multiRangeOpen" aria-haspopup="dialog">⛽ Autonomie et achats</button><button type="button" class="ghost" id="multiSwapOpen" aria-haspopup="dialog">⛽ Remplacer une station</button><div id="multiConfirmedBody"></div>
   <button id="multiTimingOpen" type="button" class="ghost" aria-expanded="false" aria-controls="multiTimingPanel">Préparer les horaires de ce parcours</button>
   <section id="multiTimingPanel" hidden aria-labelledby="multiTimingTitle"><h4 id="multiTimingTitle" tabindex="-1">Départ et pauses du parcours</h4>
    <p>Les portions déjà calculées sont réutilisées. Les horaires concernent la conduite et les pauses carburant renseignées, hors trafic en direct, autres pauses et embarquement.</p>

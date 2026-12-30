@@ -9676,7 +9676,7 @@ function multiReview(plan){
  const legs=r.legs.map((leg,i)=>{
   if(nodes[i].kind==='pickup')aboard=true;if(nodes[i].kind==='dropoff')aboard=false;if(aboard)sharedDistance+=leg.distance;
   const to=nodes[i+1],used=leg.distance/1000*v.cons/100;totalKm+=leg.distance/1000;elapsed+=leg.duration;
-  const arrival=remaining===null?null:remaining-used,status=arrival===null?'unknown':arrival<0?'unreachable':arrival+1e-9<reserve?'reserve':'within';
+  const arrival=remaining===null?null:Math.abs(remaining-used)<1e-10?0:remaining-used,status=arrival===null?'unknown':arrival<0?'unreachable':arrival+1e-9<reserve?'reserve':'within';
   const row={from:nodes[i].name,to:to.name,km:leg.distance/1000,minutes:leg.duration/60,totalKm,arrival,status,refill:'none',elapsed:allPauses?elapsed+pauses*60:null};
   remaining=arrival!==null&&arrival>=0?arrival:null;
   if(to.kind==='station'){
@@ -10027,6 +10027,60 @@ function multiSwapSummary(original,proposal,index){
   uncertain:after.legs.some(l=>l.status==='unknown')};
 }
 // END MULTI REPLACEMENT MODEL
+// BEGIN MULTI RANGE MODEL
+// Indexes follow the route, including pickup and dropoff. Only a station
+// can change the volume, and only after driving the leg to its pump.
+function multiRangeReview(p){
+ const {cons,capacity,initial,reserve}=p.inputs;
+ const legs=multiReview(p).legs;
+ const issues=[],stops=[];
+ const firstStation=p.nodes.findIndex(n=>n.kind==='station');
+ const rangeKm=initial===null||capacity===null?null:100*initial/cons;
+ let previous=0;
+ for(const [i,leg] of legs.entries()){
+  const index=i+1,n=p.nodes[index];
+  const issue=kind=>issues.push({kind,index,previous,name:n.name});
+  if(leg.status!=='within')issue(leg.status);
+  else if(Math.abs(leg.arrival-reserve*cons/100)<1e-9)issue('limit');
+  if(n.kind!=='station')continue;
+  const overflow=leg.refill==='overflow'||(capacity!==null&&n.liters!==null&&n.liters>capacity);
+  if(overflow)issue('overflow');
+  else if(n.liters===null)issue('purchase');
+  // Continue over any meetings, stopping at the next pump or the finish.
+  let end=index+1;
+  while(end<p.nodes.length-1&&p.nodes[end].kind!=='station')end++;
+  const km=p.route.legs.slice(index,end).reduce((s,l)=>s+l.distance,0)/1000;
+  const arrival=leg.arrival!==null&&leg.arrival>=0?leg.arrival:null;
+  const required=(km+reserve)*cons/100,space=arrival===null?null:Math.max(0,capacity-arrival);
+  const minimum=arrival===null?null:Math.max(0,required-arrival);
+  const rounded=minimum===null?null:Math.ceil((minimum-1e-10)*10)/10;
+  const tooFar=capacity!==null&&required>capacity+1e-9;
+  const suggestion=rounded===null||tooFar||rounded>space+1e-9?null:Math.max(0,rounded);
+  stops.push({index,end,km,arrival,space,minimum,tooFar,suggestion,overflow});
+  previous=index;
+ }
+ const hard=issues.find(x=>x.kind==='unreachable'||x.kind==='overflow');
+ const attention=hard||issues.find(x=>x.kind==='reserve'||x.kind==='limit')||issues[0]||null;
+ return {issues,attention,firstStation,stops,rangeKm,usable:rangeKm===null?null:Math.max(0,rangeKm-reserve),blocked:!!hard};
+}
+function multiRangeChange(base,inputs,liters,id){
+ if(base.savedAt!==null)throw Error('Copie historique à recalculer.');
+ multiBudgetKeys(inputs,['initial','capacity','reserve']);
+ const nodes=multiNodes(base.nodes),stations=nodes.filter(n=>n.kind==='station');
+ if(!Array.isArray(liters)||liters.length!==stations.length)throw Error('Un achat à relire par station.');
+ for(const [i,n] of stations.entries())n.liters=multiNumber(liters[i],0,1000,true);
+ // Do not re-date a route, price, opening receipt or declaration. The
+ // budget and the split are bound to the exact original input values.
+ return multiValidatePlan({...base,version:5,id,nodes,inputs:multiInputs({...base.inputs,...inputs}),
+  budget:null,sharing:null,timing:base.timing??null,stationChecks:base.stationChecks??null});
+}
+function multiRangeConsistent(plan,route){
+ if(!Array.isArray(route?.legs)||route.legs.length!==plan.route.legs.length||
+    !route.legs.every((leg,i)=>Number.isFinite(leg.distance)&&leg.distance>=0&&Math.abs(leg.distance-plan.route.legs[i].distance)<=2))return false;
+ const signature=p=>multiRangeReview(p).issues.map(x=>x.index+':'+x.kind).join('|');
+ return signature(plan)===signature({...plan,route});
+}
+// END MULTI RANGE MODEL
 // END MULTI STOP MODEL
 
 // BEGIN MULTI MAP MODEL
@@ -10386,12 +10440,12 @@ const multiClone=x=>JSON.parse(JSON.stringify(x));
 function multiMainKey(){return trip?JSON.stringify([trip.a,trip.b,trip.base.distance,trip.base.duration,trip.base.geometry,trip.meetings,trip.routing,$('fuel').value]):null}
 function multiMessage(text){$('multiMessage').textContent=text}
 function multiAbort(){multiState.sequence++;multiState.controller?.abort();multiState.controller=null;$('multiCancel').hidden=true;$('multiCalculate').disabled=false}
-function multiInvalidate(){multiSwapClose();multiResetOpening();multiResetSharing();multiResetTiming();multiDisposeMap('Preview');multiAbort();multiState.proposal=null;$('multiPreview').hidden=true;$('multiAccept').checked=false;$('multiConfirm').disabled=true}
+function multiInvalidate(){multiRangeClose();multiSwapClose();multiResetOpening();multiResetSharing();multiResetTiming();multiDisposeMap('Preview');multiAbort();multiState.proposal=null;$('multiPreview').hidden=true;$('multiAccept').checked=false;$('multiConfirm').disabled=true}
 function multiReadInputs(){return multiInputs({cons:$('multiCons').value,initial:$('multiInitial').value,capacity:$('multiCapacity').value,reserve:$('multiReserve').value,referencePrice:$('multiPrice').value})}
 function multiFillInputs(v){for(const [id,key] of [['multiCons','cons'],['multiInitial','initial'],['multiCapacity','capacity'],['multiReserve','reserve'],['multiPrice','referencePrice']])$(id).value=v[key]===null?'':v[key]}
 function multiStation(s){return {kind:'station',id:'station:'+s.id,name:s.address||s.name||s.city||'Station',point:[s.lat,s.lon],liters:null,pause:null,price:Number.isFinite(s.price)?s.price:null,updated:s.updated==null?null:String(s.updated),receivedAt:s.receivedAt==null?null:String(s.receivedAt)}}
 function multiNew(){
- multiState.swapReturn=null;
+ multiState.preparedReturn=null;
  if(!busy&&multiActive)return multiDraftFromActive();
  if(busy||!trip){multiMessage('Calculer un trajet routier avant de préparer ses étapes.');return}
  try{const routing=multiRouting(trip.routing),nodes=routePlanNodes().map(n=>({kind:n.kind,id:n.kind,name:n.kind==='start'?trip.places.start:n.kind==='end'?trip.places.end:n.kind==='pickup'?trip.meetings.pickup.label:trip.meetings.dropoff.label,point:n.point}));
@@ -10428,7 +10482,7 @@ async function multiCalculate(){
   const proposal=multiValidatePlan({...d,nodes,inputs,route:via,calculatedAt:new Date().toISOString(),savedAt:null});multiState.proposal=proposal;$('multiPreviewBody').innerHTML=multiDescription(proposal);$('multiPreview').hidden=false;multiMountMap('Preview',proposal);$('multiPreviewTitle').focus();multiMessage('Aperçu prêt. Relire les étapes et les limites avant de confirmer.');
  }catch(e){if(sequence===multiState.sequence)multiMessage(e.message)}finally{if(sequence===multiState.sequence){multiState.controller=null;$('multiCalculate').disabled=false;$('multiCancel').hidden=true}}
 }
-function multiShowConfirmed(p,historical=false){const openingInvalid=multiState.openingInvalid&&JSON.stringify(multiState.confirmed?.stationChecks)===JSON.stringify(p.stationChecks);multiResetOpening();multiState.openingInvalid=!!openingInvalid;multiResetSharing();multiResetTiming();multiResetBudget();multiState.budgetInvalid=false;multiState.sharingInvalid=false;multiResetNavigation();multiDisposeMap('Confirmed');multiState.confirmed=multiClone(p);multiState.confirmedHistorical=historical;$('multiSwapOpen').hidden=historical;$('multiConfirmedBody').innerHTML=multiDescription(p,historical,'Confirmed');$('multiConfirmed').hidden=false;multiMountMap('Confirmed',p,historical);$('multiName').value=p.name;$('multiSaveConsent').checked=false;multiRefreshBudget();$('multiConfirmedTitle').focus()}
+function multiShowConfirmed(p,historical=false){const openingInvalid=multiState.openingInvalid&&JSON.stringify(multiState.confirmed?.stationChecks)===JSON.stringify(p.stationChecks);multiResetOpening();multiState.openingInvalid=!!openingInvalid;multiResetSharing();multiResetTiming();multiResetBudget();multiState.budgetInvalid=false;multiState.sharingInvalid=false;multiResetNavigation();multiDisposeMap('Confirmed');multiState.confirmed=multiClone(p);multiState.confirmedHistorical=historical;$('multiSwapOpen').hidden=historical;$('multiRangeOpen').hidden=historical;$('multiConfirmedBody').innerHTML=multiDescription(p,historical,'Confirmed');$('multiConfirmed').hidden=false;multiMountMap('Confirmed',p,historical);$('multiName').value=p.name;$('multiSaveConsent').checked=false;multiRefreshBudget();$('multiConfirmedTitle').focus()}
 function multiLoad(){
  multiState.raw=null;multiState.imported=null;$('multiImportPreview').hidden=true;$('multiEraseConsent').checked=false;try{multiState.raw=localStorage.getItem(multiKey);multiState.store=multiState.raw===null?{version:1,entries:[]}:multiValidateStore(JSON.parse(multiState.raw));multiState.blocked=false;$('multiStorageMessage').textContent='Copie locale relue.'}catch(e){multiState.blocked=true;multiState.store={version:1,entries:[]};$('multiStorageMessage').textContent='Copie non chargée : '+e.message+' Aucun écrasement permis ; exporter l’original disponible.'}multiRenderLibrary();
 }
@@ -10439,12 +10493,165 @@ function multiWrite(value){
  if(multiState.blocked)throw Error('Copie locale non chargée : aucune écriture.');const version=Math.max(multiState.store.version,value.version,...value.entries.map(e=>e.version)),clean=multiValidateStore({...value,version}),raw=JSON.stringify(clean);if(new TextEncoder().encode(raw).byteLength>3000000)throw Error('Copie trop volumineuse (3 Mo maximum).');if(localStorage.getItem(multiKey)!==multiState.raw)throw Error('La copie a changé dans une autre fenêtre. Relire les parcours avant de recommencer.');localStorage.setItem(multiKey,raw);multiState.raw=raw;multiState.store=clean;multiRenderLibrary();return clean;
 }
 function multiLibrary(){multiResetBudget();multiDisposeMaps();multiResetNavigation();multiInvalidate();$('multiEditor').hidden=true;$('multiConfirmed').hidden=true;$('multiSaved').hidden=false;multiLoad();$('multiSavedTitle').focus()}
-function multiOpen(library=false){if(!$('multiDialog').open)$('multiDialog').showModal();if(library)multiLibrary();else if(multiState.swapReturn&&multiState.confirmed?.id===multiState.swapReturn&&$('multiEditor').hidden){
+function multiOpen(library=false){if(!$('multiDialog').open)$('multiDialog').showModal();if(library)multiLibrary();else if(multiState.preparedReturn&&multiState.confirmed?.id===multiState.preparedReturn&&$('multiEditor').hidden){
  $('multiSaved').hidden=true;$('multiConfirmed').hidden=false;
  multiDisposeMap('Confirmed');multiMountMap('Confirmed',multiState.confirmed);multiRefreshBudget();
- $('multiConfirmedTitle').focus();multiMessage('Préparation avec remplacement conservée.');
+ $('multiConfirmedTitle').focus();multiMessage('Préparation modifiée conservée.');
  }else if(!multiState.draft)multiNew();else{multiRenderEditor();multiMessage(multiState.draft.sourceKey&&multiState.draft.sourceKey!==multiMainKey()?'Le trajet affiché a changé. Ce brouillon conserve son trajet précédent ; « Partir du trajet affiché » crée un nouveau brouillon.':'Brouillon conservé. Les stations de la nouvelle zone sont disponibles si le trajet et le carburant sont inchangés.')} if(!$('multiConfirmed').hidden&&multiState.confirmed&&!multiMaps.has('Confirmed'))multiMountMap('Confirmed',multiState.confirmed,multiState.confirmedHistorical);$('multiTitle').focus()}
 function multiGpx(p){const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));return '<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="DragonRoute" xmlns="http://www.topografix.com/GPX/1/1"><metadata><name>'+esc(p.name)+'</name><desc>Préparation datée, sans guidage ni restriction encodée. Vérifier accès et conditions réelles. Source '+esc(routingLabel(p.routing))+'</desc><time>'+esc(p.calculatedAt)+'</time></metadata>'+p.nodes.map((n,i)=>'<wpt lat="'+n.point[0]+'" lon="'+n.point[1]+'"><name>'+esc((i+1)+'. '+n.name)+'</name></wpt>').join('')+'<trk><name>'+esc(p.name)+'</name><trkseg>'+p.route.geometry.coordinates.map(c=>'<trkpt lat="'+c[1]+'" lon="'+c[0]+'"/>').join('')+'</trkseg></trk></gpx>'}
+let rangeEditor=null;
+function multiRangeHeadline(view){
+ const x=view.attention;
+ if(!x)return 'Réserve théorique préservée';
+ const messages={unreachable:'Carburant insuffisant pour atteindre ',overflow:'Achat supérieur à la place disponible à ',reserve:'Réserve entamée avant ',limit:'Seuil de réserve atteint à ',unknown:'Autonomie inconnue vers ',purchase:'Achat à préciser à '};
+ return messages[x.kind]+x.name;
+}
+function multiRangePreview(g){
+ const button=$('guidanceMultiRange'),plan=g.binding.prepared.plan;
+ button.hidden=!plan?.inputs||!!g.model||g.invalid;
+ if(button.hidden)return false;
+ const view=multiRangeReview(plan),changed=!!g.multiRangeChanged;
+ const text=changed?'Distances par étape modifiées. Recalculer le trajet.':multiRangeHeadline(view);
+ const title='⛽ '+text+' · '+(changed?'Revoir le parcours':'Ajuster les achats');
+ if(button.textContent!==title)button.textContent=title;
+ button.dataset.kind=changed||view.blocked?'blocked':view.attention?'warning':'ok';
+ button.disabled=g.loading;
+ return changed||view.blocked;
+}
+function multiRangeClose(){
+ rangeEditor=null;
+ if($('multiRangeDialog').open)$('multiRangeDialog').close();
+}
+function multiRangeStart(){
+ const p=multiState.confirmed;
+ if(!p||multiState.confirmedHistorical||busy||multiState.controller||multiOpeningJob||!$('multiDialog').open||rangeEditor)return;
+ if(!$('multiEditor').hidden||multiOpeningPending||multiTimingPending||multiSharingPending||multiBudgetProposal){
+  multiMessage('Terminer ou annuler la modification en cours avant de revoir les quantités.');return;
+ }
+ multiDismissAdoption();
+ rangeEditor={base:p,binding:JSON.stringify(p),id:crypto.randomUUID()};
+ $('multiRangeContext').textContent=p.fuel+' · '+fmt(p.inputs.cons,2)+' L/100 km · Trajet calculé le '+new Date(p.calculatedAt).toLocaleString('fr-FR')+'. Estimations au départ, sans suivi GPS.';
+ $('multiRangeInitial').value=p.inputs.initial??'';
+ $('multiRangeCapacity').value=p.inputs.capacity??'';
+ $('multiRangeReserve').value=p.inputs.reserve;
+ const rows=$('multiRangeRows');rows.replaceChildren();
+ for(const [i,n] of p.nodes.entries()){
+  if(n.kind!=='station')continue;
+  const section=document.createElement('section');
+  section.dataset.fill=String(i);
+  section.innerHTML='<h3></h3><p class="note"></p><p></p><div class="fill-row"><label>Prévoir (L)<input id="multiRangeLiters'+i+'" type="number" inputmode="decimal" min="0" max="1000" step="any" placeholder="Inconnu"></label><button type="button" class="ghost" data-dose="'+i+'" hidden></button></div>';
+  const title='Étape '+(i+1)+' · '+n.name;
+  section.querySelector('h3').textContent=title;
+  const field=section.querySelector('input');field.value=n.liters??'';field.setAttribute('aria-label','Prévoir (L) · '+title);
+  rows.append(section);
+ }
+ multiRangeRender();$('multiRangeDialog').showModal();$('multiRangeTitle').focus();
+}
+function multiRangeRead(){
+ const {base,binding,id}=rangeEditor;
+ if(!multiState.confirmed||multiState.confirmedHistorical||!$('multiDialog').open||
+    base!==multiState.confirmed||JSON.stringify(base)!==binding)throw Error('Parcours modifié. Rouvrir les quantités.');
+ const value=field=>{
+  if(!field.validity.valid)throw Error('Vérifier le nombre et les limites du champ.');
+  return field.value;
+ };
+ const inputs={initial:value($('multiRangeInitial')),capacity:value($('multiRangeCapacity')),reserve:value($('multiRangeReserve'))};
+ const liters=[...$('multiRangeRows').querySelectorAll('input')].map(value);
+ return multiRangeChange(base,inputs,liters,id);
+}
+function multiRangeRender(){
+ const flow=rangeEditor;
+ if(!flow)return;
+ flow.preview=null;
+ const status=$('multiRangeStatus'),check=$('multiRangeAccept');
+ check.checked=false;check.disabled=true;$('multiRangeApply').disabled=true;
+ $('multiRangeReach').textContent='';$('multiRangeChanges').textContent='';$('multiRangeReplace').hidden=true;
+ for(const row of $('multiRangeRows').children){
+  row.dataset.kind='';row.querySelector('button').hidden=true;
+  for(const line of row.querySelectorAll('p'))line.textContent='';
+ }
+ try{
+  const p=multiRangeRead(),v=multiRangeReview(p),first=v.attention;
+  const pump=multiPumpSummary(p,Date.now(),false,multiState.openingInvalid);
+  const changed=JSON.stringify(p.inputs)!==JSON.stringify(flow.base.inputs)||p.nodes.some((n,i)=>n.liters!==flow.base.nodes[i].liters);
+  status.dataset.kind=v.blocked?'blocked':first?'warning':'ok';
+  status.textContent=multiRangeHeadline(v)+(v.blocked?' · Départ à revoir.':'.');
+  if(first&&['unreachable','reserve','limit'].includes(first.kind)&&!first.previous&&!changed)$('multiRangeReplace').hidden=false;
+  const reserve=fmt(p.inputs.reserve,1)+' km';
+  $('multiRangeReach').textContent=(v.usable===null?'Renseigner le niveau de départ et la capacité pour estimer la portée.':
+   'Au départ · '+fmt(v.rangeKm,1)+' km théoriques · '+fmt(v.usable,1)+' km avant réserve ('+reserve+').')+
+   ' Première station à '+fmt(p.route.legs.slice(0,v.firstStation).reduce((s,l)=>s+l.distance,0)/1000,1)+' km.';
+  for(const stop of v.stops){
+   const {index,end,km,arrival,space,minimum,tooFar,suggestion,overflow}=stop;
+   const section=$('multiRangeRows').querySelector('[data-fill="'+index+'"]');
+   const [route,estimate]=section.querySelectorAll('p'),btn=section.querySelector('button');
+   const alert=pump?.blocked.find(item=>item.node.id===p.nodes[index].id);
+   route.textContent='Puis '+fmt(km,1)+' km jusqu’à '+p.nodes[end].name+'.';
+   const place=arrival===null?'Niveau à l’arrivée inconnu.':'À la pompe · '+fmt(arrival,2)+' L restants · '+fmt(space,2)+' L de place.';
+   let hint=tooFar?'Trajet suivant trop long pour conserver la réserve, même réservoir plein.':
+    minimum===null?'Revoir les étapes précédentes.':suggestion===null?'Arrondi supérieur à la capacité. Vérifier la marge disponible.':
+    suggestion===0?'Aucun achat nécessaire pour cette portion selon ces hypothèses.':
+    'Pour conserver la réserve · '+fmt(suggestion,1)+' L à acheter ici.';
+   if(alert)hint=alert.issue||'Station à vérifier avant le départ.';
+   estimate.textContent=place+' '+(overflow?'Achat trop important. ':'')+hint;
+   section.dataset.kind=overflow||alert?'blocked':'';
+   if(!alert&&suggestion!==null&&p.nodes[index].liters!==suggestion){
+    btn.textContent='Prévoir '+fmt(suggestion,1)+' L';
+    btn.setAttribute('aria-label',btn.textContent+' · '+p.nodes[index].name);
+    btn.hidden=false;
+   }
+  }
+  $('multiRangeChanges').textContent=!changed?'Ajuster une valeur pour proposer une modification.':
+   'Le tracé, les pauses et la date des relevés restent inchangés.'+
+   (flow.base.budget||flow.base.sharing?' Le budget et le partage devront être confirmés de nouveau.':'')+
+   (pump?.blocked.length?' Station à revoir avant le départ.':'');
+  if(changed&&!v.blocked){
+   flow.preview=JSON.stringify(p);check.disabled=false;
+  }
+ }catch(e){status.dataset.kind='blocked';status.textContent=e.message}
+}
+function bindMultiRange(){
+ $('multiRangeOpen').addEventListener('click',multiRangeStart);
+ $('multiRangeCancel').addEventListener('click',multiRangeClose);
+ $('multiRangeBack').addEventListener('click',multiRangeClose);
+ $('multiRangeDialog').addEventListener('cancel',e=>{e.preventDefault();multiRangeClose()});
+ $('multiRangeDialog').addEventListener('close',()=>{if(!$('multiRangeDialog').open)rangeEditor=null});
+ $('multiRangeDialog').addEventListener('input',e=>{if(e.target.type==='number')multiRangeRender()});
+ $('multiRangeRows').addEventListener('click',e=>{
+  const btn=e.target.closest('button[data-dose]');
+  if(!btn||btn.hidden||!rangeEditor)return;
+  try{
+   const i=Number(btn.dataset.dose),plan=multiRangeRead();
+   const suggestion=multiRangeReview(plan).stops.find(s=>s.index===i)?.suggestion;
+   const pump=multiPumpSummary(plan,Date.now(),false,multiState.openingInvalid);
+   if(suggestion==null||pump?.blocked.some(item=>item.node.id===plan.nodes[i].id)){multiRangeRender();return}
+   const field=$('multiRangeLiters'+i);field.value=suggestion;multiRangeRender();field.focus();
+  }catch{multiRangeRender()}
+ });
+ $('multiRangeReplace').addEventListener('click',()=>{
+  if(!rangeEditor||$('multiRangeReplace').hidden)return;
+  const index=multiRangeReview(rangeEditor.base).firstStation;
+  multiRangeClose();multiSwapStart();
+  if(multiSwap){$('multiSwapSlot').value=String(index);multiSwapStatus('Vérifier la distance routière jusqu’à la nouvelle première station et la réserve à l’arrivée.')}
+ });
+ $('multiRangeAccept').addEventListener('change',()=>{$('multiRangeApply').disabled=!rangeEditor?.preview||!$('multiRangeAccept').checked});
+ $('multiRangeApply').addEventListener('click',()=>{
+  if(!rangeEditor?.preview||!$('multiRangeAccept').checked)return;
+  let p;
+  try{p=multiRangeRead()}catch{multiRangeRender();return}
+  if(JSON.stringify(p)!==rangeEditor.preview||multiRangeReview(p).blocked){multiRangeRender();return}
+  multiRangeClose();multiInvalidate();multiState.preparedReturn=p.id;multiState.draft=null;
+  multiShowConfirmed(p);multiLoad();
+  multiMessage('Quantités ajustées dans la préparation. Adopter ce parcours pour changer le trajet principal.');
+ });
+ $('guidanceMultiRange').addEventListener('click',()=>{
+  const g=guidance;
+  if(!g||g.model||g.loading||!g.binding.prepared.plan?.inputs||!guidanceCurrent(g))return;
+  guidanceClose();multiOpenActive();
+  if(g.multiRangeChanged){multiMessage('Distances par étape modifiées. Modifier une copie et recalculer avant de démarrer.');$('multiEdit').focus()}
+  else multiRangeStart();
+ });
+}
 let multiSwap=null;
 function multiSwapStatus(text){$('multiSwapStatus').textContent=text}
 function multiSwapIdle(){
@@ -10581,7 +10788,7 @@ function multiSwapApply(){
   multiSwapClear(false);multiSwapStatus('Aperçu à recalculer avant confirmation.');return;
  }
  const validated=multiValidatePlan(plan);
- multiSwapClose();multiInvalidate();multiState.swapReturn=validated.id;
+ multiSwapClose();multiInvalidate();multiState.preparedReturn=validated.id;
  multiShowConfirmed(validated);multiLoad();
  multiMessage('Station remplacée dans la préparation. Adopter ce parcours pour changer le trajet principal.');
 }
@@ -10600,7 +10807,7 @@ function bindMultiSwap(){
  $('multiSwapApply').addEventListener('click',multiSwapApply);
 }
 function bindMultiStops(){
- bindMultiSwap();
+ bindMultiSwap();bindMultiRange();
  $('multiOpen').addEventListener('click',()=>multiOpen());$('multiLibraryOpen').addEventListener('click',()=>multiOpen(true));$('multiNew').addEventListener('click',multiNew);$('multiLibrary').addEventListener('click',multiLibrary);
  $('multiDialog').addEventListener('close',()=>{multiResetBudget();multiDisposeMaps();multiResetNavigation();multiInvalidate();multiState.imported=null;$('multiImportPreview').hidden=true;if(!$('preparedDialog').open&&$('multiOpen').getClientRects().length)$('multiOpen').focus()});
  $('multiAdd').addEventListener('click',()=>{const d=multiState.draft,s=multiCandidates().find(s=>String(s.id)===$('multiCandidate').value);if(!d||!s||d.nodes.filter(n=>n.kind==='station').length>=3)return;multiInvalidate();d.nodes.splice(-1,0,multiStation(s));multiRenderEditor();multiMessage('Station ajoutée au brouillon. Vérifier son ordre et recalculer le parcours.');$('multiCalculate').focus()});
@@ -10633,7 +10840,7 @@ function multiOfferAdoption(){
 }
 function multiActiveMarkup(p){
  const description=multiDescription(p,false,'Active',false).replaceAll('<h4>','<h2>').replaceAll('</h4>','</h2>');const v=multiReview(p),summary='<div class="summary" aria-label="Résumé du parcours"><div class="metric"><b>'+fmt(p.route.distance/1000,1)+' km</b><small>'+p.nodes.filter(n=>n.kind==="station").length+' stations</small></div><div class="metric"><b>'+(v.totalSeconds===null?'Inconnue':fmt(v.totalSeconds/60,1)+' min')+'</b><small>conduite et pauses carburant</small></div></div>';
- return '<section id="multiActiveSheet" class="sheet" aria-labelledby="multiActiveTitle"><h1 id="multiActiveTitle" tabindex="-1">Mon trajet à plusieurs arrêts</h1>'+summary+(p.timing?'<p data-multi-timing-headline>'+escapeHtml(multiTimingHeadline(p))+'</p>':'')+'<p class="note">Réglages et budget propres à ce parcours. Enregistrer une copie pour le conserver.</p><div class="dialog-actions"><button type="button" class="ghost" data-multi-active="map">Voir la carte des étapes</button><button type="button" class="ghost" data-multi-active="return">Revenir à la préparation de référence</button></div><p id="multiActiveStatus" role="status"></p><div class="dialog-actions"><button type="button" class="ghost" data-multi-active="prepare">Préparation et budget</button><button type="button" class="ghost" data-multi-active="timing">Départ et pauses</button><button type="button" class="ghost" data-multi-active="sharing">Partager les frais</button><button type="button" class="ghost" data-multi-active="opening">⛽ Vérifier les stations</button><button type="button" class="ghost" data-multi-active="swap">Remplacer une station</button><button type="button" class="ghost" data-multi-active="modes">Comparer les autres modes</button><button type="button" class="primary" data-multi-active="guidance">Guidage GPS dans OùQuandQui</button><button type="button" class="ghost" data-multi-active="navigation">Préparer la navigation</button><button type="button" class="ghost" data-multi-active="gpx">Exporter ce tracé · GPX</button><button type="button" class="ghost" data-multi-active="json">Exporter ce parcours · JSON</button><button type="button" class="ghost" data-multi-active="journal">Déclarer un déplacement effectué</button></div>'+description+'</section><section id="multiActiveMapArea" class="map-area" aria-labelledby="multiActiveMapTitle"><div class="map-navigation"><h2 id="multiActiveMapTitle" tabindex="-1">Carte du parcours à plusieurs arrêts</h2><button type="button" class="ghost" data-multi-active="list">Revenir aux étapes et au budget</button></div></section>';
+ return '<section id="multiActiveSheet" class="sheet" aria-labelledby="multiActiveTitle"><h1 id="multiActiveTitle" tabindex="-1">Mon trajet à plusieurs arrêts</h1>'+summary+(p.timing?'<p data-multi-timing-headline>'+escapeHtml(multiTimingHeadline(p))+'</p>':'')+'<p class="note">Réglages et budget propres à ce parcours. Enregistrer une copie pour le conserver.</p><div class="dialog-actions"><button type="button" class="ghost" data-multi-active="map">Voir la carte des étapes</button><button type="button" class="ghost" data-multi-active="return">Revenir à la préparation de référence</button></div><p id="multiActiveStatus" role="status"></p><div class="dialog-actions"><button type="button" class="ghost" data-multi-active="prepare">Préparation et budget</button><button type="button" class="ghost" data-multi-active="timing">Départ et pauses</button><button type="button" class="ghost" data-multi-active="sharing">Partager les frais</button><button type="button" class="ghost" data-multi-active="opening">⛽ Vérifier les stations</button><button type="button" class="ghost" data-multi-active="range">⛽ Autonomie et achats</button><button type="button" class="ghost" data-multi-active="swap">Remplacer une station</button><button type="button" class="ghost" data-multi-active="modes">Comparer les autres modes</button><button type="button" class="primary" data-multi-active="guidance">Guidage GPS dans OùQuandQui</button><button type="button" class="ghost" data-multi-active="navigation">Préparer la navigation</button><button type="button" class="ghost" data-multi-active="gpx">Exporter ce tracé · GPX</button><button type="button" class="ghost" data-multi-active="json">Exporter ce parcours · JSON</button><button type="button" class="ghost" data-multi-active="journal">Déclarer un déplacement effectué</button></div>'+description+'</section><section id="multiActiveMapArea" class="map-area" aria-labelledby="multiActiveMapTitle"><div class="map-navigation"><h2 id="multiActiveMapTitle" tabindex="-1">Carte du parcours à plusieurs arrêts</h2><button type="button" class="ghost" data-multi-active="list">Revenir aux étapes et au budget</button></div></section>';
 }
 function multiRenderActive(markup){
  const host=$('multiActiveBody');multiDisposeMap('Active');host.innerHTML=markup;host.querySelector('#multiActiveMapArea').append(host.querySelector('.multi-cartography'));
@@ -10665,7 +10872,7 @@ function multiDraftFromActive(){
 function bindMultiAdoption(){
  $('multiAdoptOpen').addEventListener('click',multiOfferAdoption);$('multiAdoptAccept').addEventListener('change',()=>{$('multiAdoptConfirm').disabled=!multiAdoptProposal||!$('multiAdoptAccept').checked});$('multiAdoptConfirm').addEventListener('click',multiAdoptConfirmed);$('multiAdoptCancel').addEventListener('click',()=>{multiDismissAdoption();$('multiAdoptOpen').focus()});
  $('multiActiveBody').addEventListener('click',e=>{const b=e.target.closest('[data-multi-active]');if(!b||!multiActive)return;const action=b.dataset.multiActive,p=multiActive.plan;
-  if(action==='return')multiLeaveActive();else if(action==='prepare')multiOpenActive();else if(action==='timing'){multiOpenActive();multiTimingStart();}else if(action==='sharing'){multiOpenActive();multiSharingStart();}else if(action==='opening'){multiOpenActive();multiOpeningStart();}else if(action==='swap'){multiOpenActive();multiSwapStart();}else if(action==='modes')openMultiModes();else if(action==='guidance')guidanceOpen();else if(action==='navigation')multiOpenActive(true);else if(action==='gpx')downloadCycleText(multiGpx(p),'DragonRoute-parcours.gpx','application/gpx+xml');else if(action==='json')downloadProfile({version:p.version,entries:[p]},'DragonRoute-parcours-multiples.json');else if(action==='journal'){openJournal();if(journal.enabled)journalForm(null,true);else $('journalMessage').textContent='Activer volontairement le journal, puis reprendre le parcours affiché. Aucun trajet ajouté automatiquement.';}else{const target=action==='map'?$('multiActiveMapTitle'):$('multiActiveTitle');target.scrollIntoView({block:'start'});target.focus();}
+  if(action==='return')multiLeaveActive();else if(action==='prepare')multiOpenActive();else if(action==='timing'){multiOpenActive();multiTimingStart();}else if(action==='sharing'){multiOpenActive();multiSharingStart();}else if(action==='opening'){multiOpenActive();multiOpeningStart();}else if(action==='range'){multiOpenActive();multiRangeStart();}else if(action==='swap'){multiOpenActive();multiSwapStart();}else if(action==='modes')openMultiModes();else if(action==='guidance')guidanceOpen();else if(action==='navigation')multiOpenActive(true);else if(action==='gpx')downloadCycleText(multiGpx(p),'DragonRoute-parcours.gpx','application/gpx+xml');else if(action==='json')downloadProfile({version:p.version,entries:[p]},'DragonRoute-parcours-multiples.json');else if(action==='journal'){openJournal();if(journal.enabled)journalForm(null,true);else $('journalMessage').textContent='Activer volontairement le journal, puis reprendre le parcours affiché. Aucun trajet ajouté automatiquement.';}else{const target=action==='map'?$('multiActiveMapTitle'):$('multiActiveTitle');target.scrollIntoView({block:'start'});target.focus();}
  });
 }
 
@@ -13860,14 +14067,21 @@ function guidanceStationReadout(g,now=Date.now()){
  const stationIssue=opening&&checkedStop(now);
  const multiGate=!g.model&&multiActive&&multiPumpGate(now);
  const hold=stationIssue?.blocked||multiGate?.blocked;
- const blocked=hoursBlocked||access?.kind==='blocked'||!!hold;
+ const rangeBlocked=multiRangePreview(g);
+ const blocked=hoursBlocked||access?.kind==='blocked'||!!hold||rangeBlocked;
  node.hidden=(!opening&&!multiGate)||pending;
  review.hidden=(!warn&&!access&&!hold&&!multiGate)||pending;
+ if(!pending&&g.paused&&g.binding.prepared.plan?.inputs&&!multiGate){
+  const warning=$('guidanceMultiRange').dataset.kind==='warning';
+  const heading=g.multiRangeChanged?'Trajet à recalculer':rangeBlocked?'Autonomie à revoir':warning?'Vérifier l’autonomie':'Prêt à partir';
+  if($('guidanceInstruction').textContent!==heading)$('guidanceInstruction').textContent=heading;
+  $('guidanceArrow').textContent=warning||rangeBlocked?'⛽':'⌖';
+ }
  if(multiGate&&!pending){
   node.textContent=multiGate.text+(hold?' Revoir les étapes avant de démarrer.':'');
   node.dataset.state=hold?'blocked':'unknown';
   review.textContent='Revoir les stations';
-  if(g.paused)$('guidanceInstruction').textContent=hold?'Station à revoir':'Vérification conseillée';
+  if(g.paused)$('guidanceInstruction').textContent=hold?'Station à revoir':rangeBlocked?'Autonomie à revoir':'Vérification conseillée';
  }
  if(opening&&!pending){
   const at=opening.arrival===null?'Arrivée inconnue':departureTimeText(opening.arrival,now);
@@ -13885,7 +14099,7 @@ function guidanceStationReadout(g,now=Date.now()){
  button.disabled=pending||blocked||g.offline;
  const title=access?.kind==='review'?'Démarrer avec cet accès':access?.kind==='expired'?'Revérifier':'▶ Démarrer';
  if(button.textContent!==title)button.textContent=title;
- return {blocked,opening};
+ return {blocked,opening,rangeBlocked};
 }
 function guidanceNetworkNotice(g){
  const link=$('guidanceNetwork'),view=guidanceNetworkState(g);
@@ -14041,7 +14255,7 @@ function guidanceRender(g){
  // Show a directional symbol only for a currently qualified instruction.
  $('guidanceArrow').textContent=stationApproach?'⛽':step?guidanceSymbol(step):g.loading?'…':s?.status==='arrived'?'⚑':s?.status==='stop'?'⏸':g.paused&&g.model?'⏸':'⌖';
  $('guidanceSkip').hidden=!skipAvailable(g);
- if(g.model){$('guidanceAccess').hidden=true;liveStationReadout(g)}else guidanceStationReadout(g);
+ if(g.model){$('guidanceMultiRange').hidden=true;$('guidanceAccess').hidden=true;liveStationReadout(g)}else guidanceStationReadout(g);
  guidanceLandmarks(g,next);guidanceArrivalRender(g,next);
  stopSheetControls(g);
  // The countdown already identifies the initial search. Keep the live
@@ -14161,7 +14375,7 @@ async function guidanceStart(){
  const before=guidanceStationReadout(g);
  // A click intended to accept an expired offer must never start another one.
  if(pending&&!g.accessCandidate){$('guidanceAccess').focus();return}
- if(before.blocked){$('guidanceStationReview').focus();return}
+ if(before.blocked){$(before.rangeBlocked?'guidanceMultiRange':'guidanceStationReview').focus();return}
  const controller=new AbortController(),epoch=++g.epoch;
  g.controller=controller;g.loading=true;g.auto=true;guidanceRender(g);
  try{
@@ -14182,6 +14396,9 @@ async function guidanceStart(){
     return;
    }
   }
+  if(g.binding.prepared.plan?.inputs&&!multiRangeConsistent(g.binding.prepared.plan,data.route)){
+   g.multiRangeChanged=true;g.state={status:'error',message:'Distances par étape modifiées. GPS inactif.'};return;
+  }
   if(multiActive&&multiPumpGate(Date.now())?.blocked){g.state={status:'error',message:'Stations à vérifier. GPS inactif.'};return}
   g.accessCandidate=null;g.accessCheck=null;
   Object.assign(g,data);g.spoken=null;guidanceMore(false);$('guidanceSettings').open=false;
@@ -14191,7 +14408,8 @@ async function guidanceStart(){
  finally{
   if(guidance===g&&g.epoch===epoch){
    g.loading=false;g.controller=null;guidanceRender(g);
-   if(g.accessCheck&&!g.invalid&&!g.model)$('guidanceAccess').focus();
+   if(g.multiRangeChanged&&!g.invalid&&!g.model)$('guidanceMultiRange').focus();
+   else if(g.accessCheck&&!g.invalid&&!g.model)$('guidanceAccess').focus();
   }
  }
 }
@@ -14286,7 +14504,8 @@ function guidanceOpen(){
  seedGuidanceStations(g);
  guidanceMore(false);$('guidanceSettings').open=false;$('guidanceInfo').open=false;$('guidanceVoice').checked=false;$('guidanceAwake').checked=true;guidanceScreen(g,'ready');$('guidanceSummary').textContent=owner.label+' · '+routingLabel(owner.routing);
  prepareGuidancePreview(owner);guidanceVoiceControls();$('guidanceDialog').showModal();guidanceRender(g);
- ($('guidanceStart').disabled?($('guidanceStationReview').hidden?$('guidanceClose'):$('guidanceStationReview')):$('guidanceStart')).focus();
+ const holdRange=!$('guidanceMultiRange').hidden&&$('guidanceMultiRange').dataset.kind==='blocked';
+ (holdRange?$('guidanceMultiRange'):$('guidanceStart').disabled?($('guidanceStationReview').hidden?$('guidanceClose'):$('guidanceStationReview')):$('guidanceStart')).focus();
  g.timer=setInterval(()=>{if(guidance!==g)return;
   skipTick(g);
   if(g.bookPanel&&!guidanceCurrent(g))routeBookClose(false);

@@ -1127,3 +1127,21 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #multiSwapDelta p{margin-block:.45rem}
 #multiSwapDelta p:first-child{font-weight:700}
 #multiSwapDialog #multiSwapApply,#multiSwapDialog #multiSwapBack{margin-block:.6rem;width:100%}
+
+#multiRangeDialog{width:min(680px,95vw);overflow-wrap:anywhere}
+#multiRangeDialog .fill-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(8rem,100%),1fr));gap:.75rem}
+#multiRangeDialog label{min-width:0}
+#multiRangeDialog input[type="number"]{display:block;width:100%;margin-top:.35rem;min-height:44px}
+#multiRangeDialog button,#multiRangeOpen,#guidanceMultiRange{min-height:44px;white-space:normal;overflow-wrap:anywhere}
+#multiRangeDialog details,#multiRangeDialog .check-label{margin-block:1rem}
+#multiRangeRows section{margin-block:.75rem;padding:1rem;border:1px solid var(--line);border-radius:12px}
+#multiRangeRows h3,#multiRangeRows p{margin:0 0 .6rem}
+#multiRangeRows .fill-row{display:flex;align-items:end;gap:.6rem;flex-wrap:wrap}
+#multiRangeRows label{flex:1 1 7rem}
+#multiRangeRows button{flex:1 1 10rem}
+#multiRangeStatus,#guidanceMultiRange{border-inline-start:4px solid currentColor;padding:.75rem}
+:is(#multiRangeStatus,#guidanceMultiRange)[data-kind="warning"]{border-inline-start-color:#eaab20}
+:is(#multiRangeStatus,#guidanceMultiRange)[data-kind="blocked"],#multiRangeRows [data-kind="blocked"]{border-inline-start:4px solid #e25342}
+#multiRangeApply,#multiRangeBack,#guidanceMultiRange{width:100%;margin-block:.35rem}
+#guidanceMultiRange{text-align:start}
+@media(max-width:540px){#guidancePreview:has(#guidanceMultiRange[data-kind="blocked"]) .preview-route{display:none}}
