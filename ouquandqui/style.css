@@ -1145,3 +1145,9 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #multiRangeApply,#multiRangeBack,#guidanceMultiRange{width:100%;margin-block:.35rem}
 #guidanceMultiRange{text-align:start}
 @media(max-width:540px){#guidancePreview:has(#guidanceMultiRange[data-kind="blocked"]) .preview-route{display:none}}
+
+#guidanceFill{border-inline-start:4px solid var(--gold);background:var(--panel);padding:.7rem 1rem;margin-block:1rem;border-radius:.35rem;overflow-wrap:anywhere}
+#guidanceFill[data-level="short"]{border-inline-start-color:#e65342}
+#guidanceFill[data-level="margin"]{border-inline-start-color:#2baf88}
+#guidanceFill :is(h3,p){margin:.3rem 0}
+#guidanceFillResult:not(:empty){font-weight:650}
