@@ -1804,14 +1804,15 @@
  <section id="guidanceFill" aria-labelledby="guidanceFillTitle" hidden>
   <h3 id="guidanceFillTitle"></h3>
   <p id="guidanceFillPlan" class="note"></p>
+  <button id="guidanceFillRecall" class="ghost" type="button" hidden></button>
   <p id="guidanceFillDistance"></p>
   <p id="guidanceFillResult" role="status" aria-atomic="true"></p>
  </section>
  <form id="guidanceRangeForm"><div class="guidance-range-fields">
  <label for="guidanceRangeMode">Estimation déclarée en</label><select id="guidanceRangeMode"><option value="km">Kilomètres</option><option value="liters">Litres restants</option></select>
  <label id="guidanceRangeAmountLabel" for="guidanceRangeAmount">Autonomie restante estimée maintenant (km)</label><input id="guidanceRangeAmount" type="number" min="0" max="5000" step="any" inputmode="decimal" required>
- <label for="guidanceRangeCons">Consommation retenue (L/100 km)</label><input id="guidanceRangeCons" type="number" min="1" max="100" step="any" required>
- <label for="guidanceRangeReserve">Réserve conservée (km)</label><input id="guidanceRangeReserve" type="number" min="0" max="500" step="any" required>
+ <label for="guidanceRangeCons">Consommation retenue (L/100 km)</label><input id="guidanceRangeCons" type="number" inputmode="decimal" min="1" max="100" step="any" required>
+ <label for="guidanceRangeReserve">Réserve conservée (km)</label><input id="guidanceRangeReserve" type="number" inputmode="decimal" min="0" max="500" step="any" required>
  </div><p id="guidanceRangeNote" class="note" role="status"></p><p id="guidanceRangeHelp" class="note"></p>
  <button id="guidanceRangeSave" class="primary" type="submit">Confirmer puis reprendre le guidage</button><button id="guidanceRangeClear" class="ghost" type="button">Effacer cette estimation</button></form>
 </dialog>

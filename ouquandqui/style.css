@@ -1153,4 +1153,5 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #guidanceFill[data-level="short"]{border-inline-start-color:#e65342}
 #guidanceFill[data-level="margin"]{border-inline-start-color:#2baf88}
 #guidanceFill :is(h3,p){margin:.3rem 0}
+#guidanceFillRecall{min-height:44px;width:100%;margin-block:.35rem;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
 #guidanceFillResult:not(:empty){font-weight:650}

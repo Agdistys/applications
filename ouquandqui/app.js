@@ -12142,12 +12142,36 @@ function guidanceFillStop(g){
  if(stop?.kind!=='station'||guidanceStationKey(stop)!==guidanceStationKey(g.nodes?.[leg+1]))return null;
  return stop;
 }
+// Only an accepted comparison at this exact stop can supply a reminder.
+// A service lookup, a nearby pump and a planned tank level are not purchases.
+function guidanceFillChoice(g,stop){
+ if(!stop||stop.kind!=='station'||!Array.isArray(stop.point)||stop.point.length!==2)return null;
+ const rule=g.stationRules?.get(guidanceStationKey(stop));
+ if(!rule||!['prepared','added'].includes(rule.source))return null;
+ const {station,options}=rule;
+ if(!station||!options||station.id==null||stop.stationId==null||
+    String(station.id)!==String(stop.stationId)||!String(station.id).trim()||
+    stop.id!=null&&stop.id!=='station:'+station.id||
+    !stop.point.every(Number.isFinite)||station.lat!==stop.point[0]||station.lon!==stop.point[1])return null;
+ const fuel=options.fuel;
+ if(!['Gazole','SP95','SP98','E10','E85','GPLc'].includes(fuel)||station.fuel!==fuel)return null;
+ const read=(raw,min,max)=>{
+  if(typeof raw!=='number'&&(typeof raw!=='string'||!raw.trim()))return null;
+  const n=Number(raw);
+  return Number.isFinite(n)&&n>=min&&n<=max?n:null;
+ };
+ const liters=read(options.liters,.1,2000);
+ if(liters===null)return null;
+ const cons=read(options.cons,1,100),reserve=read(options.reserve,0,500);
+ return {fuel,liters,settings:cons!==null&&reserve!==null?{cons,reserve}:null};
+}
 function guidanceFillPreview(g,input){
  const stop=guidanceFillStop(g);
  if(!stop)return null;
  const {model,state}=g,plan=g.binding?.prepared?.plan;
- const planned=guidanceFillPlan(plan,stop,g.rangeRevision||0);
- const base={stop,planned,pump:guidanceAtPump(state),target:null,access:null,forecast:null};
+ const choice=guidanceFillChoice(g,stop);
+ const planned=choice?null:guidanceFillPlan(plan,stop,g.rangeRevision||0);
+ const base={stop,planned,choice,pump:guidanceAtPump(state),target:null,access:null,forecast:null};
  // A gap to a pump or a meeting is not a road distance. In particular
  // never count the unobserved drive back to the road as zero.
  if(base.pump||!(guidanceTarget(model,state.leg).offset<=25))return base;
@@ -14077,7 +14101,7 @@ function rememberGuidanceStation(g,node,s,strict,source,previous=null,options=nu
  const snapshot=s.receivedAt||s.hours||s.automate||s.services?.length?{
   quotes:s.quotes,receivedAt:s.receivedAt,services:s.services,hours,automate,fuel
  }:null;
- g.stationRules.set(key,{place:stopSheetPlace(node,s),station:{postalCode,lat,lon,hours,automate,fuel},snapshot,strict,source,previous,options:criteria});
+ g.stationRules.set(key,{place:stopSheetPlace(node,s),station:{id:s.id,postalCode,lat,lon,hours,automate,fuel},snapshot,strict,source,previous,options:criteria});
 }
 function seedGuidanceStations(g){
  g.stationRules=new Map();
@@ -16862,10 +16886,13 @@ function guidanceRangeRender(g){
  const pump=guidanceAtPump(g.state),pending=r?.status==='pending';
  const ready=guidancePumpReady(r,g.state,g.rangeRevision||0);
  const disabled=g.loading||g.invalid||!!g.rangeJob||!!g.fuel;
- const plannedStop=!!g.binding?.prepared?.plan?.inputs&&!!guidanceFillStop(g);
+ const stop=guidanceFillStop(g),choice=guidanceFillChoice(g,stop);
+ const plannedStop=stop&&(g.binding?.prepared?.plan?.inputs||choice);
  shortcut.hidden=!g.model||(!pump&&!ready&&!plannedStop);
  shortcut.disabled=disabled||(ready&&!g.paused&&g.state.last.speed>2);
- const label=pending?'⛽ '+guidancePumpLabel(r)+' · '+(pump?'Modifier':'Vérifier à l’arrêt'):plannedStop&&!pump?'⛽ Vérifier mon autonomie':'⛽ Noter mon autonomie';
+ const label=pending?'⛽ '+guidancePumpLabel(r)+' · '+(pump?'Modifier':'Vérifier à l’arrêt'):
+  choice?'⛽ '+choice.fuel+' · '+guidanceFuelDecimal(choice.liters)+' L comparés · '+(pump?'Noter':'Vérifier')+' mon autonomie':
+  plannedStop&&!pump?'⛽ Vérifier mon autonomie':'⛽ Noter mon autonomie';
  if(shortcut.textContent!==label)shortcut.textContent=label;
  const stale=r?.status==='stale',reserve=r?.status==='current'&&r.remaining<=r.reserve;
  const waiting=pending&&shortcut.hidden;
@@ -16914,6 +16941,8 @@ function guidanceRangeRender(g){
 }
 function guidanceFillRender(g){
  const host=$('guidanceFill'),note=$('guidanceFillPlan'),distance=$('guidanceFillDistance'),result=$('guidanceFillResult');
+ const recall=$('guidanceFillRecall');
+ recall.hidden=true;recall.textContent='';
  host.hidden=true;note.textContent='';distance.textContent='';result.textContent='';host.dataset.level='';
  if(!guidanceFillStop(g))return;
  let input=null,error='';
@@ -16925,16 +16954,24 @@ function guidanceFillRender(g){
   }catch(e){error=e.message}
  }
  const view=guidanceFillPreview(g,input);
- if(!view||view.pump&&!view.planned)return;
- const {planned,target,forecast}=view;
+ if(!view||view.pump&&!view.planned&&!view.choice)return;
+ const {planned,choice,target,forecast}=view;
  host.hidden=false;
  $('guidanceFillTitle').textContent='⛽ '+(view.stop.name||'Station actuelle');
- if(planned){
+ if(choice){
+  note.textContent='Achat comparé · '+choice.fuel+' · '+guidanceFuelDecimal(choice.liters)+' L';
+  const settings=choice.settings;
+  if(settings&&[settings.cons,settings.reserve].some((v,i)=>v!==fields[i+1].valueAsNumber)){
+   recall.hidden=false;
+   recall.textContent='Reprendre '+guidanceFuelDecimal(settings.cons)+' L/100 km · réserve '+guidanceFuelDecimal(settings.reserve)+' km';
+  }
+ }else if(planned){
+  const fuel=g.binding.prepared.plan.fuel;
   const liters=n=>n>0&&n<.01?'< 0,01 L':n.toLocaleString('fr-FR',{maximumFractionDigits:2})+' L';
-  note.textContent='Achat prévu ici · '+(planned.bought===null?'non renseigné':liters(planned.bought))+
-   (planned.departure===null?'':' · Niveau prévu après l’arrêt · '+liters(planned.departure))+'.';
+  note.textContent='Achat prévu ici · '+(planned.bought===null?'non renseigné':guidanceFuelDecimal(planned.bought)+' L')+
+   (fuel?' · '+fuel:'')+(planned.departure===null?'':' · Niveau prévu après l’arrêt · '+liters(planned.departure))+'.';
  }
- note.hidden=!planned;
+ note.hidden=!planned&&!choice;
  distance.textContent=view.pump?'Retour à la route non mesuré. Portée à confirmer sur le trajet.':
   !target?'Accès routier incomplet. Marge inconnue.':
   (target.kind==='station'?'Prochaine station':'Arrivée')+' · '+target.name+' · '+fuelAccessText(view.access)+' par la route.';
@@ -16972,7 +17009,8 @@ function guidanceRangeOpen(){
  else guidanceRangeInvalidate(g,'Arrêt à une étape.');
  $('guidanceRangeMode').value=memo?.mode||'km';guidanceRangeFields($('guidanceRangeMode').value);
  $('guidanceRangeAmount').value=memo?String(memo.amount):'';
- const defaults=guidanceFillDefaults(g.range,g.binding.prepared.plan?.inputs,$('cons').value);
+ const choice=guidanceFillChoice(g,guidanceFillStop(g));
+ const defaults=guidanceFillDefaults(g.range,choice?.settings||g.binding.prepared.plan?.inputs,$('cons').value);
  $('guidanceRangeCons').value=String(defaults.cons);
  $('guidanceRangeReserve').value=String(defaults.reserve);
  $('guidanceRangeTitle').textContent=reach?'Portée jusqu’à la station':pump?'À la station':memo?'Vérifier mon autonomie':'Autonomie actuelle';
@@ -17117,6 +17155,17 @@ function bindGuidanceRange(){
   else if(g)guidanceRangeRender(g);
  });
  $('guidancePumpOpen').addEventListener('click',guidanceRangeOpen);
+ $('guidanceFillRecall').addEventListener('click',()=>{
+  const g=guidance;
+  if(!g||g.rangeJob||document.hidden||!$('guidanceRangeDialog').open||!guidanceCurrent(g))return;
+  const settings=guidanceFillChoice(g,guidanceFillStop(g))?.settings;
+  if(!settings)return;
+  $('guidanceRangeCons').value=String(settings.cons);
+  $('guidanceRangeReserve').value=String(settings.reserve);
+  guidanceFillRender(g);
+  $('guidanceRangeNote').textContent=g.rangeNote;
+  $('guidanceRangeAmount').focus();
+ });
  $('guidanceRangeOpen').addEventListener('click',guidanceRangeOpen);$('guidanceRangeClose').addEventListener('click',()=>guidanceRangeClose());$('guidanceRangeDialog').addEventListener('cancel',e=>{e.preventDefault();guidanceRangeClose()});$('guidanceRangeDialog').addEventListener('close',()=>{if(!$('guidanceRangeDialog').open)guidanceRangeClose(false)});
  $('guidanceRangeForm').addEventListener('submit',e=>{e.preventDefault();guidanceRangeSave()});$('guidanceRangeForm').addEventListener('input',e=>{const g=guidance;if(e.target!==$('guidanceRangeMode'))guidanceFillRender(g);
   if(g?.rangeNote&&!$('guidanceFill').hidden)$('guidanceRangeNote').textContent=g.rangeNote;
