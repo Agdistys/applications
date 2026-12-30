@@ -9,7 +9,9 @@ vm.createContext(m);
 vm.runInContext(fs.readFileSync('../../ouquandqui/app.js','utf8').split('// BEGIN GUIDANCE MODEL\n')[1].split('// END GUIDANCE MODEL')[0],m);
 const turn={leg:0,at:100,type:'turn',modifier:'left',road:'Rue des Oliviers'};
 function cue({step={},second=null,distance=100,at=10000,speed=10,previous=null,ends=[{at:500,node:{}}],state={}}={}){
- const model={steps:[{...turn,...step},second],ends};
+ const first={...turn,...step};
+ if(second){first.end=second.at;first.roadMeters=second.at-first.at}
+ const model={steps:[first,second],ends};
  return m.guidanceCue(model,{status:'active',leg:0,next:{index:0,distance},last:{at,speed},...state},previous);
 }
 test('les noms courts viennent de la voie réellement fournie par IGN ou OSRM',()=>{
@@ -213,6 +215,7 @@ test('retour court vérifié sur cinq secondes avant tout recalcul',()=>{
 // Screen and speech use the same validated pair of adjacent turns.
 function display({first={},second={},distance=100,speed=10,change={}}={}){
  const a={...turn,...first},b={...turn,at:150,modifier:'right',...second};
+ a.end=b.at;a.roadMeters=b.at-a.at;
  const model={steps:[a,b],ends:[{at:500,node:{}},{at:700,node:{}}]};
  const state={status:'active',leg:0,next:{index:0,distance},last:{at:10000,speed},progress:a.at-distance,...change};
  return {model,state,then:m.guidanceTurnPair(model,state),voice:m.guidanceCue(model,state,null)?.text};

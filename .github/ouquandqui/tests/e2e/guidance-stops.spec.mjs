@@ -97,7 +97,8 @@ for(const ign of [false,true]){
   const items=await steps(p).locator('li').allTextContents();
   expect(items.filter(x=>x.startsWith('Rejoindre le départ'))).toHaveLength(1);
   expect(items.filter(x=>x.startsWith('Repartir'))).toEqual(['Repartir du point de prise en charge · Rue publique A','Repartir de la station · Rue publique A','Repartir du point de dépose · Rue publique A']);
-  expect(items.filter(x=>x.includes('proximité'))).toEqual(['Prise en charge à proximité','Station à proximité','Dépose à proximité','Destination à proximité']);
+  expect(items.some(x=>x.includes('à proximité'))).toBe(false);
+  expect(await steps(p).locator('li[data-kind=arrive]').allTextContents()).toEqual(['Prise en charge','Station','Dépose','Destination']);
   await p.locator('#guidanceMoreButton').click();await p.locator('#guidanceInfo > summary').click();
   await steps(p).evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));
   if(!ign)await shot(p,t,'liste');await readingOverflow(p);await stable(p,h);
@@ -112,7 +113,7 @@ for(const ign of [false,true]){
   await pause(p,during,27);
   await expect(next(p)).toHaveAccessibleName('Repartir vers le point de dépose');
   await next(p).click();await fix(p,during,{speed:0,seconds:32});
-  await expect(target(p)).toContainText('Dépose');await expect(steps(p)).not.toContainText('Station à proximité');
+  await expect(target(p)).toContainText('Dépose');await expect(steps(p).locator('li[data-role=station]')).toHaveCount(0);
   await expect(steps(p)).toContainText('Repartir de la station');await stable(p,h,3);
  });
  test(provider+' • rendez-vous en retrait, accès annoncé et lieu consultable à l’arrêt',async({page:p},t)=>{

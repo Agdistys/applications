@@ -343,7 +343,7 @@ html{scroll-padding-bottom:calc(var(--bottom-nav-height) + 12px)}
 .guidance-trip-stats{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 18px;margin:8px 0}
 .guidance-trip-stats strong{font-size:1.65rem;color:#fff}.guidance-trip-stats>span{font-size:1.2rem}.guidance-trip-stats small{color:var(--muted);margin-left:auto}
 .guidance-actions{margin:8px 0;gap:8px}.guidance-actions button{flex:1 1 100px;min-height:48px;padding:8px}
-.guidance-tools{display:flex;flex-wrap:wrap;gap:6px}.guidance-tools button{flex:1 1 90px;min-width:0;min-height:48px;margin:0;padding:8px 6px;font-size:.9rem;white-space:normal;overflow-wrap:anywhere}
+.guidance-tools{display:flex;flex-wrap:wrap;gap:6px}.guidance-tools button{flex:1 1 max(90px,6.75rem);min-width:0;min-height:48px;margin:0;padding:8px 6px;font-size:.9rem;white-space:normal;overflow-wrap:anywhere}
 .guidance-quick{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:6px;margin:4px 0}
 .guidance-voice{display:flex;align-items:center;gap:6px;min-height:44px;cursor:pointer;font-weight:650}.guidance-voice input{width:22px;height:22px;accent-color:#84bfff}.guidance-quick .note{font-size:.8rem}
 .guidance-disclosures{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
@@ -365,6 +365,15 @@ html{scroll-padding-bottom:calc(var(--bottom-nav-height) + 12px)}
 #guidanceRangeAlert[data-level="short"]{border-color:var(--red);color:var(--red);font-weight:700}
 #guidanceRangeAlert{margin:6px 0;border-left:3px solid #f3cd7a;padding:6px 10px;color:#f3cd7a}
 #guidanceInfo ol{padding-left:24px}#guidanceInfo li{margin:8px 0}
+#guidanceStepsTitle:not([hidden])+span{display:none}
+#guidanceStepsTitle{font-weight:700;color:var(--text);overflow-wrap:anywhere}
+/* An expanded itinerary can be long. Keep its controls clear of the
+   destination banner, including at 200% text size. */
+#guidanceDialog:has(#guidanceMore:not([hidden]) #guidanceInfo[open]) .dialog-heading{position:relative;top:auto}
+#guidanceSteps li{line-height:1.42;overflow-wrap:anywhere}
+#guidanceSteps [aria-current=step]{padding:8px 12px;border-left:3px solid #8fffe1;background:#102942;color:#fff;border-radius:4px}
+#guidanceSteps [aria-current=step]::marker{font-weight:800;color:var(--text)}
+.guidance-current-step{display:block;color:#8fffe1;font-size:.95rem;font-variant-numeric:tabular-nums;margin-bottom:3px}
 @media(max-width:600px){
  .guidance-dialog{width:100%;max-width:100%;max-height:100dvh;border-radius:0;padding:10px max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));border:0}
  #guidanceDialog .dialog-heading{top:-10px}.guidance-actions{display:flex}.guidance-map{height:clamp(210px,38dvh,360px)}

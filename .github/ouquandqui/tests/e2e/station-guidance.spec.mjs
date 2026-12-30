@@ -50,7 +50,7 @@ test('station puis destination • distances distinctes, voix et départ volonta
  await expect(page.locator('#guidanceContinue')).toBeVisible();
  await page.locator('#guidanceContinue').click();
  await expect(target(page)).toContainText('Destination');
- await expect(page.locator('#guidanceSteps')).not.toContainText('Station à proximité');
+ await expect(page.locator('#guidanceSteps li[data-role=station]')).toHaveCount(0);
  await expect(target(page)).not.toContainText('Station publique');
  await expect(markers(page)).toHaveCount(1);
  await fix(page,end,{seconds:15,timestamp:Date.parse('2026-09-17T10:00:12Z')});
@@ -145,7 +145,7 @@ test('autonomie après le plein • refuser une position ancienne puis accepter 
  await page.locator('#guidanceRangeSave').click();
  await expect(page.locator('#guidanceRangeDialog')).toBeHidden();
  await expect(target(page)).toContainText('Destination');
- await expect(page.locator('#guidanceSteps')).not.toContainText('Station à proximité');
+ await expect(page.locator('#guidanceSteps li[data-role=station]')).toHaveCount(0);
  await expect(markers(page)).toHaveCount(1);
  await fix(page,[5.003,45.002],{seconds:21});
  await expect(page.locator('#guidanceTripStats')).toBeVisible();
