@@ -215,7 +215,7 @@
         <p id="budgetRoute" class="note"></p>
         <div class="settings">
           <div><label for="fuel">Carburant</label><select id="fuel"><option>E10</option><option>Gazole</option><option>SP98</option><option>SP95</option><option>E85</option><option>GPLc</option></select></div>
-          <div><label for="cons">Conso. L/100 km</label><input id="cons" type="number" min="1" max="100" step="0.1" value="6.2"></div>
+          <div><label for="cons">Conso. L/100 km</label><input id="cons" type="number" min="1" max="100" step="any" value="6.2"></div>
           <div><label for="budgetPrice">Prix de référence €/L</label><input id="budgetPrice" type="number" min="0.001" max="10" step="0.001" placeholder="À renseigner" inputmode="decimal"></div>
         </div>
         <button id="useStationPrice" class="ghost" type="button" disabled>Reprendre le prix de l’arrêt choisi</button>
@@ -330,10 +330,18 @@
           <details class="explanation"><summary>Renseigner le temps du plein</summary><p id="stopMinutesHelp" class="note">De 0 à 1 440 minutes. Prévoir le plein et l’attente sur place. Laisser vide si la durée est inconnue ; zéro signifie une pause explicitement nulle. Les autres pauses ne sont pas incluses.</p></details>
           <p id="stopMinutesStatus" class="note" role="status">Cette durée sera ajoutée uniquement après le choix d’une station.</p>
           </details>
-          <label for="liters">Litres à acheter</label><input id="liters" type="number" min="1" max="2000" step="1" value="40">
+          <label for="liters">Litres à acheter</label><input id="liters" type="number" min="1" max="2000" step="any" value="40">
           <details id="rangeOptions"><summary>Autonomie et réserve</summary>
             <label for="rangeMode">Autonomie au point de départ</label><select id="rangeMode"><option value="none">Non renseignée</option><option value="km">Distance restante estimée (km)</option><option value="liters">Carburant restant estimé (L)</option></select>
-            <div id="rangeFields" class="two-fields" hidden><div><label id="rangeValueLabel" for="rangeValue">Distance restante (km)</label><input id="rangeValue" type="number" min="0" max="5000" step="0.1"></div><div><label for="reserveKm">Réserve conservée (km)</label><input id="reserveKm" type="number" min="0" max="500" step="1" value="30"></div></div>
+            <div id="rangeFields" class="two-fields" hidden><div><label id="rangeValueLabel" for="rangeValue">Distance restante (km)</label><input id="rangeValue" inputmode="decimal" aria-describedby="rangeStatus" type="number" min="0" max="5000" step="any"></div><div><label for="reserveKm">Réserve conservée (km)</label><input id="reserveKm" type="number" min="0" max="500" step="any" value="30"></div></div>
+            <div id="rangeTank" hidden>
+             <label for="rangeCapacity">Capacité du réservoir (L, facultatif)</label>
+             <div class="guidance-tank-row">
+              <input id="rangeCapacity" type="number" min="1" max="2000" step="any" inputmode="decimal" aria-describedby="rangeStatus" disabled>
+              <button id="rangeTankUse" type="button" class="ghost" hidden></button>
+             </div>
+            </div>
+            <button type="button" class="ghost" id="rangeReconfirm" hidden>Confirmer le niveau au départ</button>
             <label class="check-label"><input id="rangeOnly" type="checkbox" disabled> Uniquement dans la portée estimée</label>
           </details>
           <p id="rangeStatus" class="note" role="status">Autonomie inconnue.</p>
