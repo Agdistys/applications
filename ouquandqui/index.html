@@ -582,6 +582,7 @@
   <p id="preparedImportMessage" class="note" role="status"></p><button id="preparedImportApply" class="primary" type="button" disabled>Confirmer le remplacement</button>
 </dialog>
 <dialog id="guidanceDialog" class="guidance-dialog" aria-labelledby="guidanceTitle">
+ <div id="guidanceViewport">
  <div class="dialog-heading"><h2 id="guidanceTitle">Guidage</h2>
  <details id="guidanceTarget" hidden>
   <summary><span><strong id="guidanceTargetTitle"></strong> <span id="guidanceTargetTime" hidden></span><span id="guidanceTargetDistance"></span></span><span id="guidanceTargetName" dir="auto"></span></summary>
@@ -602,7 +603,7 @@
    </svg>
    <strong id="guidanceExitNumber"></strong>
   </span>
-  <div><p id="guidanceDistance"></p><h3 id="guidanceInstruction">Prêt à partir</h3>
+  <div><p id="guidanceDistance"></p><h3 id="guidanceInstruction" tabindex="-1">Prêt à partir</h3>
    <div id="guidanceGpsWait" hidden>
     <progress id="guidanceGpsMeter" aria-hidden="true" max="30" value="30"></progress>
     <span id="guidanceGpsSeconds" role="timer" aria-live="off"></span>
@@ -710,7 +711,6 @@
   <label class="check-label"><input id="guidanceAwake" type="checkbox" checked aria-describedby="guidanceScreenNote"> Garder l’écran allumé</label>
   <p id="guidanceScreenNote" class="note" role="status" aria-atomic="true"></p>
   <button id="guidanceScreenRetry" type="button" class="ghost" aria-describedby="guidanceScreenNote" hidden>Réessayer à l’arrêt</button>
-  <button id="guidanceScreenBack" type="button" class="ghost" hidden>↩ Retour au guidage</button>
  </div>
  <div id="voiceEditor">
  <div class="two-fields"><div><label for="guidanceVoiceSelect">Voix française sur cet appareil</label><div class="voice-value"><select id="guidanceVoiceSelect"></select><span aria-hidden="true"></span></div></div><div><label for="guidanceVoiceRate">Débit de la voix</label><div class="voice-value"><select id="guidanceVoiceRate"><option value="0.9">Plus posé</option><option value="1" selected>Normal</option><option value="1.1">Plus rapide</option></select><span aria-hidden="true"></span></div></div></div>
@@ -745,6 +745,8 @@
 
  </div>
  </div>
+ </div>
+ <button id="guidanceScreenBack" type="button" aria-controls="guidanceMore" hidden><span aria-hidden="true">↩</span> Retour au guidage</button>
 </dialog>
 
 

@@ -2490,7 +2490,29 @@ function bindRouteBook(){
  window.addEventListener('storage',e=>{if(guidance?.bookPanel&&(e.key===null||e.key===QUICK_RECENTS_KEY||PROFILE_SOURCES.some(s=>s.key===e.key)))routeBookReady(guidance.bookPanel)});
 }
 
-function guidanceMore(open){$('guidanceMore').hidden=!open;$('guidanceMoreButton').setAttribute('aria-expanded',String(open))}
+function guidanceMore(open){
+ $('guidanceMore').hidden=!open;
+ $('guidanceMoreButton').setAttribute('aria-expanded',String(open));
+ const back=$('guidanceScreenBack');
+ back.hidden=!open||!guidance?.model||guidance.invalid||guidance.changed;
+ if(!open){
+  for(const id of ['guidanceSettings','guidanceInfo','guidanceSource'])$(id).open=false;
+ }
+}
+// Returning is a view change only. In particular, keep a stopped GPS stopped
+// and a running watch intact. Do not fetch directions or replay the cue.
+function guidanceBackToMap(){
+ if(!guidance?.model||guidance.invalid||guidance.changed||document.hidden||$('guidanceScreenBack').hidden)return;
+ guidanceMore(false);
+ $('guidanceTarget').open=false;
+ const dialog=$('guidanceDialog'),more=$('guidanceMoreButton');
+ dialog.scrollTop=0;
+ // On a very short screen or with enlarged type, Plus may be below the fold.
+ // Move keyboard focus to the visible instruction instead of scrolling past it.
+ const bounds=dialog.getBoundingClientRect(),box=more.getBoundingClientRect();
+ const target=box.top>=bounds.top&&box.bottom<=bounds.bottom?more:$('guidanceInstruction');
+ target.focus({preventScroll:true});
+}
 // BEGIN ROAD TRIAL MODEL
 // Synthetic locations only. Neither GPS fixes nor actual route objects enter this model.
 const TRIAL_TYPES=Object.freeze({
@@ -2648,7 +2670,11 @@ function bindConnectedGuidance(){
  $('addressBookList').addEventListener('click',e=>{const b=e.target.closest('[data-book-id]'),a=profile.addresses.find(a=>a.id===b?.dataset.bookId),input=$('addressBookTarget').value;if(a&&applyBookAddress(a,input)){$('addressBookDialog').close();$(input).focus()}});
  $('addressBookManage').addEventListener('click',()=>{$('addressBookDialog').close();openProfile();$('addressName').focus()});
  for(const id of ['roadInfoBtn','guidanceRoadInfo'])$(id).addEventListener('click',openRoadInfo);
- $('guidanceMoreButton').addEventListener('click',()=>{guidanceMore($('guidanceMore').hidden);if(!$('guidanceMore').hidden)$('guidanceMore').scrollIntoView({block:'nearest'})});
+ $('guidanceMoreButton').addEventListener('click',()=>{
+  if(!$('guidanceScreenBack').hidden){guidanceBackToMap();return}
+  guidanceMore($('guidanceMore').hidden);
+  if(!$('guidanceMore').hidden)$('guidanceMore').scrollIntoView({block:'nearest'});
+ });
  bindRouteBook();
 }
 
@@ -13714,7 +13740,7 @@ function guidanceCurrent(g){
 }
 function guidanceChanged(g){
  if(guidance!==g||g.invalid||!$('guidanceDialog').open)return;
- g.invalid=true;guidanceSourceRender(null);
+ g.invalid=true;guidanceMore(false);guidanceSourceRender(null);
  clearInterval(g.timer);
  guidanceClosePanels();
  guidancePause('Le trajet a changé. Vérifier le parcours avant de relancer le guidage.');
@@ -15016,7 +15042,6 @@ function guidanceRender(g){
  guidanceRangeRender(g);selectedTollGuidanceRender(g);guidanceSourceRender(g,now);const s=g.state;
  const network=guidanceNetworkNotice(g);
  $('guidanceSetup').hidden=!!g.model;
- $('guidanceScreenBack').hidden=!g.model;
  $('guidancePreview').hidden=!!g.model||g.loading||g.invalid;
  $('guidanceStart').disabled=g.loading||g.invalid;
  $('guidanceStart').hidden=!g.paused||['arrived','stop'].includes(s?.status);
@@ -15250,7 +15275,7 @@ function guidanceClosePanels(){
 }
 function guidanceClose(){
  guidanceClosePanels();
- const g=guidance;if(!g)return;guidance=null;guidanceSourceRender(null);g.epoch++;g.controller?.abort();guidanceReleaseWatch(g);clearInterval(g.timer);guidanceRemoveMap(g);guidanceMapNotice('ready');
+ const g=guidance;if(!g)return;guidance=null;guidanceMore(false);guidanceSourceRender(null);g.epoch++;g.controller?.abort();guidanceReleaseWatch(g);clearInterval(g.timer);guidanceRemoveMap(g);guidanceMapNotice('ready');
  $('guidanceAccess').hidden=true;$('guidanceAccess').replaceChildren();
  $('guidancePreview').hidden=true;$('previewPlaces').replaceChildren();$('previewTrace').querySelector('polyline').removeAttribute('points');
  $('guidanceTarget').open=false;$('guidanceTarget').hidden=true;$('guidanceTitle').classList.remove('sr-only');
@@ -15668,7 +15693,13 @@ function bindGuidance(){
  });
  $('guidanceReturn').addEventListener('click',guidanceClose);
  $('guidanceOpen').addEventListener('click',guidanceOpen);$('guidanceClose').addEventListener('click',guidanceClose);$('guidanceStop').addEventListener('click',guidanceClose);
- $('guidanceDialog').addEventListener('cancel',e=>{e.preventDefault();guidanceClose()});$('guidanceDialog').addEventListener('close',()=>{if(!$('guidanceDialog').open)guidanceClose()});
+ $('guidanceDialog').addEventListener('cancel',e=>{
+  if(e.target!==$('guidanceDialog'))return;
+  e.preventDefault();
+  if(!$('guidanceScreenBack').hidden)guidanceBackToMap();
+  else guidanceClose();
+ });
+ $('guidanceDialog').addEventListener('close',()=>{if(!$('guidanceDialog').open)guidanceClose()});
  $('guidanceRetryGps').addEventListener('click',guidanceRetryGps);
  $('guidanceStart').addEventListener('click',guidanceStart);$('guidancePause').addEventListener('click',()=>guidancePause());$('guidanceRecalculate').addEventListener('click',guidanceRecalculate);
  $('guidanceContinue').addEventListener('click',()=>{const g=guidance;if(!g||g.state?.status!=='stop'||!g.paused||g.loading||g.fuel||g.rangeJob||$('guidanceRangeDialog').open||document.hidden||!guidanceCurrent(g))return;guidanceRangeInvalidate(g,'Reprise après une étape : quantité restante à réactualiser.');g.state=guidanceNextLeg(g.model,g.state);guidanceWatch(g)});
@@ -15721,10 +15752,22 @@ function bindGuidance(){
   const target=$('guidanceScreenRetry').hidden?$('guidanceAwake'):$('guidanceScreenRetry');
   target.focus({preventScroll:true});$('guidanceScreenNote').scrollIntoView({block:'center'});
  });
- $('guidanceScreenBack').addEventListener('click',()=>{
-  if(!guidance?.model||document.hidden)return;
-  guidanceMore(false);$('guidanceSettings').open=false;
-  $('guidanceDialog').scrollTop=0;$('guidanceMoreButton').focus({preventScroll:true});
+ $('guidanceScreenBack').addEventListener('click',guidanceBackToMap);
+ // A summary may be the last visible row. Reveal the start of the opened
+ // panel, keeping its heading reachable. Leave programmatic focus (audio,
+ // wake lock) and subsequent GPS updates alone.
+ $('guidanceMore').addEventListener('click',event=>{
+  const summary=event.target.closest('summary');
+  if(!summary||summary.parentElement.open||$('guidanceScreenBack').hidden)return;
+  requestAnimationFrame(()=>{
+   const section=summary.parentElement,viewport=$('guidanceViewport');
+   if(!section.open||$('guidanceScreenBack').hidden||!$('guidanceDialog').open)return;
+   const box=viewport.getBoundingClientRect(),heading=summary.getBoundingClientRect();
+   const content=section.getBoundingClientRect();
+   const reveal=content.height<=box.height-10?content.bottom:heading.bottom+Math.min(160,box.height/2);
+   const shift=Math.min(heading.top-box.top-5,reveal-box.bottom+5);
+   if(shift>0)viewport.scrollTop+=shift;
+  });
  });
  $('guidanceScreenRetry').addEventListener('click',()=>{
   if(guidance&&!$('guidanceScreenRetry').hidden)guidanceWake(guidance);

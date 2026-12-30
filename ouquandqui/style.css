@@ -400,7 +400,7 @@ html{scroll-padding-bottom:calc(var(--bottom-nav-height) + 12px)}
 @media(max-height:500px) and (min-width:601px){.guidance-map{height:260px}.guidance-dialog{max-height:100dvh}}
 @media(max-width:600px){
  .guidance-dialog[open]{display:flex;flex-direction:column;height:100dvh;min-height:100dvh;margin:0}
- .guidance-dialog> *{flex-shrink:0}
+ .guidance-dialog #guidanceViewport>*{flex-shrink:0}
  .guidance-dialog .guidance-map{flex:1 0 220px;height:auto;min-height:220px}
 }
 
@@ -1008,7 +1008,7 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
   display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);
   column-gap:12px;align-items:start;max-height:100dvh;
  }
- #guidanceDialog>*{grid-column:1/-1;min-width:0}
+ #guidanceViewport>*{grid-column:1/-1;min-width:0}
  #guidanceDialog .dialog-heading{grid-area:1/1;margin-bottom:4px}
  #guidanceDialog .guidance-instruction{grid-area:2/1;margin-block:0;padding:8px;gap:8px}
  #guidanceDialog .guidance-arrow{font-size:2.4rem}
@@ -1035,7 +1035,35 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #guidanceScreenRetry{min-height:44px}
 
 #guidanceDialog .dialog-heading{container:guide-head / inline-size;flex-wrap:wrap;row-gap:4px}
-#guidanceScreenBack{min-height:44px;color:var(--blue)}
+/* Keep the return control outside the scrolling content of Plus. In the
+   driving view the wrapper has no box, preserving the original map layout. */
+#guidanceViewport{display:contents}
+#guidanceDialog[open]:has(>#guidanceScreenBack:not([hidden])){
+ display:flex;flex-direction:column;overflow:hidden;
+}
+#guidanceDialog:has(>#guidanceScreenBack:not([hidden])) #guidanceViewport{
+ display:block;flex:1 1 auto;min-height:0;min-width:0;overflow:auto;
+ margin-inline:-5px;padding-inline:5px;scroll-padding-block:10px;overscroll-behavior:contain;
+}
+#guidanceDialog:has(>#guidanceScreenBack:not([hidden])) .dialog-heading{position:relative;top:auto}
+#guidanceScreenBack{
+ flex:none;align-self:stretch;min-height:48px;min-width:0;margin:8px 0 0;
+ padding:8px 12px;border:1px solid #94caff;border-radius:10px;
+ background:#102942;color:#c5e4ff;font-size:1rem;font-weight:700;line-height:1.25;
+ white-space:normal;overflow-wrap:anywhere;touch-action:manipulation;
+}
+#guidanceScreenBack:is(:hover,:active){background:#173c60}
+@media(max-width:600px){
+ #guidanceDialog:has(>#guidanceScreenBack:not([hidden])) #guidanceViewport{
+  display:flex;flex-direction:column;
+ }
+}
+@media(orientation:landscape) and (min-width:650px) and (max-height:500px){
+ #guidanceDialog:has(>#guidanceScreenBack:not([hidden])) #guidanceViewport{
+  display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);
+  column-gap:12px;align-items:start;
+ }
+}
 @container guide-head (width < 20rem){
  #guidanceScreenAlert{order:2;max-width:none;flex-basis:100%}
  #guidanceClose{width:46px;padding-inline:0}
@@ -1051,7 +1079,7 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
  margin:0;padding:0;top:-16px;
 }
 #guidanceDialog[data-changed] #guidanceClose{height:46px;padding:0;line-height:1}
-#guidanceDialog[data-changed] > :not(.dialog-heading,#guidanceStatus,#guidanceReturn),
+#guidanceDialog[data-changed] #guidanceViewport > :not(.dialog-heading,#guidanceStatus,#guidanceReturn),
 #guidanceDialog[data-changed] #guidanceScreenAlert{display:none}
 #guidanceDialog[data-changed] #guidanceStatus{margin-block:1rem;line-height:1.45}
 #guidanceReturn{width:100%;min-height:48px;color:#09090e;background:var(--gold);font-weight:700}
