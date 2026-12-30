@@ -3632,7 +3632,7 @@ function openStation(id){
  currentStation=live;updateStationListLink();
  $('stationMessage').textContent='';
  $('favoriteBtn').disabled=false;
- $('detailChooseBtn').hidden=$('stationAddressBtn').hidden=false;
+ $('detailChooseBtn').hidden=!!stationSearch?.direct;$('stationAddressBtn').hidden=false;
  updateFavorite();renderStationDetails(live);stationClockControls();
  if(!$('stationDialog').open)$('stationDialog').showModal();
 }
@@ -4547,11 +4547,11 @@ function showPlannedAccess(s,plan){
  next.className=paused?'primary':'ghost';
  plannedAccessWait();
 }
-async function checkVariantStation(session,station,current,signal){
+async function checkVariantStation(session,station,current,signal,forceFresh=false){
  const nodes=routePlanNodes(station),missing={scored:[],counts:{unavailable:1}};
  let via;
  try{
-  via=await route(nodes.map(n=>n.point),true,false,session.trip.routing,current,signal,false,true);
+  via=await route(nodes.map(n=>n.point),true,false,session.trip.routing,current,signal,forceFresh,true);
  }catch(e){if(e.noRoute)return missing;throw e}
  checkRouteRequest(current,signal);
  try{validateRoadChoice(via,[session.trip.a,session.trip.b])}catch{return missing}
@@ -5143,7 +5143,7 @@ function renderStations(stations,mode,fit=false,options={}){
     }
     stationListPage.index=0;stationListPage.ids=[];stationListPage.signature=stationListCriteria();finishList();if(refreshMap)refreshStationMap([],fit);return;
   }
-  const winners=archival?[]:stationWinners(visible,['OPTIMAL','POMPE','RAPIDE']);
+  const winners=archival||stationSearch?.direct?[]:stationWinners(visible,['OPTIMAL','POMPE','RAPIDE']);
   const listMode=$("stationListMode").value;
   const list=stationListOrder(visible,mode,listMode,stationListPage.descending,archival,winners);
   const signature=stationListCriteria(),same=signature===stationListPage.signature,anchor=options.revealId||(same?(focused?.id||stationListPage.ids[stationListPage.index*STATION_LIST_SIZE]):null),anchorIndex=anchor?list.findIndex(s=>s.id===anchor):-1;
@@ -5169,7 +5169,7 @@ function renderStations(stations,mode,fit=false,options={}){
     <div class="result-line"><b>${fmt(s.price,3)} €/L${archival?" déclaré, à vérifier":""}</b> · +${stationListDistance(s.extraKm)} · +${stationListDelay(s.extraMin)}</div>
     ${archival?'':`<div class="result-small">Achat ${fmt(s.purchase)} € · carburant du détour ${fmt(s.detourFuelCost)} €</div>`}
     <p class="price-freshness" data-freshness="${stationFreshness(s).state}">${escapeHtml(stationPriceText(s))}</p>
-    <button class="ghost station-map-link" data-locate="${escapeHtml(s.id)}">Voir sur la carte</button><button class="ghost station-detail-link" data-details="${escapeHtml(s.id)}">Infos et favori</button><button class="choose-station" data-select="${escapeHtml(s.id)}" aria-pressed="false">${archival?"Choisir cet arrêt · prix à vérifier":"Choisir cette station"}</button>
+    <button class="ghost station-map-link" data-locate="${escapeHtml(s.id)}">Voir sur la carte</button><button class="ghost station-detail-link" data-details="${escapeHtml(s.id)}">Infos et favori</button><button class="choose-station" data-select="${escapeHtml(s.id)}" aria-pressed="false">${stationSearch?.direct?"Revoir le tracé":archival?"Choisir cet arrêt · prix à vérifier":"Choisir cette station"}</button>
     </article>`).join("");
   document.querySelectorAll('[data-station]').forEach(el=>el.classList.toggle('selected',el.dataset.station===selectedStop?.station.id));
   document.querySelectorAll('[data-select]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.select===selectedStop?.station.id)));
@@ -8047,6 +8047,7 @@ function invalidateStationPrice(){
   if(budgetReference?.stationId){budgetReference=null;$("budgetPrice").value=""}
 }
 function updateTripMetrics(){
+ if(gpsRecall&&!gpsRecallCurrent(gpsRecall))forgetGpsStop();
   if(!trip)return;
   const r=selectedStop?.via||trip.base;
   $("tripKm").textContent=`${fmt(r.distance/1000,1)} km`;$("tripTime").textContent=`${Math.round(r.duration/60)} min`;
@@ -8126,7 +8127,7 @@ function clearStations(){
   for(const id of ["stationCoverage","stationFilterStatus","filteredStopNote"])$(id).hidden=true;
   $("eligibleCount").textContent="—";
   $("stationCards").replaceChildren();$("stationSummary").hidden=true;$("selectedStop").hidden=true;
-  $("removeStopBtn").hidden=true;
+  $("removeStopBtn").hidden=true;$('gpsStopGuide').hidden=true;
   $("stationListControls").hidden=true;
   $("stationCount").textContent="—";$("testedCount").textContent="—";$("fuelStatus").textContent="";
   health("hFuel","","carburants");updatePreparationReadout();
@@ -8134,6 +8135,7 @@ function clearStations(){
   updateTripMetrics();updateBudget();
 }
 function clearResults(){
+ forgetGpsStop();
  selectedTollClose();
  multiLeaveActive(false);closeRouteChoice();
  clearRoadChoices();if($('roadCompareDialog').open)$('roadCompareDialog').close();
@@ -8565,7 +8567,7 @@ function stationSearchNote(s){
  ].filter(Boolean).join(' ');
 }
 function updateStationCoverage(){
- const s=stationSearch;if(!s){$('stationContinuation').hidden=true;return}
+ const s=stationSearch;if(!s||s.direct){$('stationContinuation').hidden=true;return}
  const plan=plannedAccessSlice(s,stationBatchSize()),{remaining}=plan,f=s.found;
  $('stationCoverage').hidden=false;
  $('stationCount').nextElementSibling.textContent=f.stations.length===1?'station reçue':'stations reçues';
@@ -8604,7 +8606,7 @@ async function searchStations(action=false){
   if(pass&&!plannedAccessSlice(session,stationBatchSize()).canPass)return;
   if(plannedAccessHold()){plannedAccessWait();return}
  }
- if(!more){try{serviceWaitGuard('fuel');routingCooldown(trip.routing.provider==='ors-selected'?'ors':trip.routing.provider)}catch(e){$('fuelStatus').textContent=e.message+' Les résultats datés déjà reçus restent consultables.';return}clearStations();}
+ if(!more){try{serviceWaitGuard('fuel');routingCooldown(trip.routing.provider==='ors-selected'?'ors':trip.routing.provider)}catch(e){$('fuelStatus').textContent=e.message+' Les résultats datés déjà reçus restent consultables.';return}forgetGpsStop();clearStations();}
  const job={collect,controller:new AbortController(),trip,base:trip.base,signature:stationSearchSignature(),invalid:false};stationJob=job;activeAbort=job.controller;lock(true);
  const context=()=>stationJob===job&&!job.invalid&&trip===job.trip&&trip?.base===job.base&&job.signature===stationSearchSignature(),current=()=>context()&&!job.controller.signal.aborted;
  $('cancelStationsBtn').hidden=false;$('cancelStationsBtn').disabled=false;updateStationCoverage();let problem='';
@@ -8694,7 +8696,11 @@ let stationPreview=null,stationPreviewMap=null,stationPreviewLayers=null;
 function stationPreviewSignature(){
  return JSON.stringify([roadContextSignature(),stationSearchSignature(),preparedRangePending,...['stopMinutes','rangeMode','rangeValue','rangeCapacity','rangeOnly','reserveKm','liters','routeOnlyBefore'].map(id=>[$(id).value,$(id).checked])]);
 }
-function stationPreviewCurrent(op){return stationPreview===op&&trip===op.trip&&selectedStop===op.previous&&stationChecks().includes(op.station)&&stationPreviewSignature()===op.signature}
+function stationPreviewCurrent(op){
+ return stationPreview===op&&trip===op.trip&&selectedStop===op.previous&&
+  (op.recall?gpsRecallCurrent(op.recall)&&op.base===trip.base&&op.filters===gpsStopFilters():stationChecks().includes(op.station))&&
+  stationPreviewSignature()===op.signature;
+}
 function disposeStationPreviewMap(){
  removeMapTiles(previewBackground);previewBackground.map=null;
  preparationMapNotice('previewMap','closed');
@@ -8706,6 +8712,13 @@ function closeStationPreview(message='Arrêt non confirmé. Le trajet précéden
  disposeStationPreviewMap();
  $('stationPreviewMap').replaceChildren();$('stationPreviewSvg').replaceChildren();
  if($('stationPreviewDialog').open)$('stationPreviewDialog').close();
+ if(op?.recall){
+  if(gpsRecallCurrent(op.recall)){
+   $('gpsStopNote').textContent='Trajet sans arrêt. Une nouvelle vérification reste possible.';
+   $('gpsStopReview').focus();
+  }
+  return;
+ }
  if(op){$('fuelStatus').textContent=message;if(stationListPage.ids.includes(op.station.id))revealStationList(op.station.id);const button=op.station.variant?[...$('variantStations').children].find(e=>e.dataset.variantStop===op.station.id):[...document.querySelectorAll('[data-select]')].find(e=>e.dataset.select===op.station.id);if(button&&!button.disabled)button.focus();else returnStationFocus(null,op.station.id)}
 }
 // BEGIN STATION QUOTE MODEL
@@ -8758,6 +8771,12 @@ function stationQuoteReview(op,range,old){
   km:'Détour supérieur à '+number(limits.km)+' km.',min:'Détour supérieur à '+number(limits.min)+' min.'
  };
  const messages=reasons.map(r=>labels[r]);
+ if(op.recall){
+  if(!stationFreshness(op.station).eligible)messages.push('Prix à actualiser.');
+  if(!filterStations([op.station]).visible.length)messages.push('La station ne satisfait plus les filtres.');
+  const age=Date.now()-op.checkedAt;
+  if(!Number.isFinite(age)||age<0||age>300000)messages.push('Vérification expirée. Actualiser la station.');
+ }
  if(limits.error)messages.push(limits.error);
  if(serviceSelection().some(name=>!op.station.services?.includes(name)))messages.push('Service demandé non déclaré.');
  if(q){
@@ -8821,7 +8840,7 @@ function stationPreviewConsent(op){
  notice.dataset.state=strict&&!matches?'blocked':opening.state;
  const quoteOk=stationQuoteReview(op,range,old);
  const variantOk=!op.alternative||($('acceptVariant').checked&&(!op.station.variant||filterStations([op.station]).visible.length>0));
- const allowed=!departureProblem(range)&&!!op.via&&quoteOk&&variantOk&&(!strict||matches)&&(!old||$('stationPreviewAcceptPrice').checked)&&(!far||$('stationPreviewAcceptRange').checked);
+ const allowed=!op.readOnly&&!departureProblem(range)&&!!op.via&&quoteOk&&variantOk&&(!strict||matches)&&(!old||$('stationPreviewAcceptPrice').checked)&&(!far||$('stationPreviewAcceptRange').checked);
  $('stationPreviewConfirm').disabled=!allowed;
  return allowed;
 }
@@ -8864,8 +8883,107 @@ function renderStationPreview(op){
  $('stationPreviewDifference').hidden=!!op.alternative&&!op.previous;
  $('variantWarning').hidden=!op.alternative;
  $('variantDelta').textContent=op.alternative?stationVariantDifference({variant:op.alternative})+'. Hors classement.':'';
+ if(op.readOnly){
+  $('stationPreviewStatus').textContent='Arrêt déjà confirmé. Pour actualiser le prix et les horaires, utiliser « Vérifier la station ».';
+  $('variantWarning').hidden=true;
+ }
  stationPreviewConsent(op);drawStationPreview();
 }
+// An address-sized reminder belongs only to the new preparation. It carries
+// no former price, fuel choice, access, detour, hours, ranking or budget.
+let gpsRecall=null;
+function gpsStopAnchor(stop){
+ const s=stop?.station,id=s&&savedStationKey(s);
+ if(!id)return null;
+ return {id,lat:s.lat,lon:s.lon,address:s.address||'Station '+id};
+}
+function forgetGpsStop(){
+ gpsRecall=null;
+ $('gpsStopRecall').hidden=true;
+ $('gpsStopAddress').textContent=$('gpsStopNote').textContent='';
+}
+function gpsRecallCurrent(item){
+ return !!item&&item===gpsRecall&&trip===item.trip&&!selectedStop&&!stationSearch&&
+  !multiActive&&!trip.meetings&&!selectedTollActive()&&!preparedTollPending()&&
+  item.fix===currentFix&&currentFix===gpsDepartures.get(trip);
+}
+function offerGpsStop(anchor){
+ if(!anchor||!trip)return;
+ gpsRecall={anchor,trip,fix:currentFix};
+ if(!gpsRecallCurrent(gpsRecall)){forgetGpsStop();return}
+ $('gpsStopAddress').textContent=anchor.address;
+ $('gpsStopNote').textContent='Aucun arrêt ajouté. Vérifier le prix et le détour depuis ce départ.';
+ $('gpsStopRecall').hidden=false;
+}
+function gpsStopFilters(){
+ return JSON.stringify([serviceSelection(),$('stationPriceView').value,$('stationOpeningFilter').value,
+  $('maxDetourKm').value,$('maxDetourMin').value,rangeMeasuredAt]);
+}
+function gpsStopSession(){
+ const window=stopWindow();
+ if(!window.valid)throw Error(window.error);
+ const liters=valueNum('liters',1,2000),cons=valueNum('cons',1,100),fuel=$('fuel').value;
+ const error=stationDetourLimits().error;
+ if(error)throw Error(error);
+ return {direct:true,fuel,liters,cons,window,trip,base:trip.base,lastVariant:0,signature:stationSearchSignature()};
+}
+async function resolveGpsStop(op,session){
+ const current=()=>stationPreviewCurrent(op)&&!op.controller.signal.aborted;
+ const {anchor}=op.recall,signal=op.controller.signal;
+ const params=new URLSearchParams({where:'id='+anchor.id,limit:'1',select:stationFields});
+ const data=await getJSON(C.fuelApi+'?'+params,'Vérification de la station',16000,signal,null,'fuel');
+ checkRouteRequest(current,signal);
+ const {state,row}=savedStationLookup(data,anchor);
+ if(state!=='verified')throw Error(state==='moved'?'La position publiée de la station a changé.':'La référence de la station est absente, ambiguë ou non localisable.');
+ const s=stationFrom(row,session.fuel);
+ if(!s)throw Error(session.fuel+' indisponible ou sans prix exploitable.');
+ if(!stationFreshness(s).eligible)throw Error('Prix ancien ou sans date fiable pour '+session.fuel+'.');
+ if(serviceSelection().some(name=>!s.services.includes(name)))throw Error('Service demandé non vérifié.');
+ s.address=s.address||'Station '+anchor.id;
+ s.progress=stationProgress(trip.coords,session.window.length)(s);
+ $('stationPreviewStatus').textContent='Vérification de l’accès et du détour sur T'+(trip.choice+1)+'…';
+ const result=await checkVariantStation(session,s,current,signal,true);
+ checkRouteRequest(current,signal);
+ const station=result.scored[0]||result.other;
+ if(!station||!station.via)throw Error(result.counts.variantOutside?'Station hors de la zone demandée.':'Accès routier à la station non confirmé.');
+ if(station.distanceFromStart<session.window.min||station.distanceFromStart>session.window.max)
+  throw Error('Station hors de la zone demandée.');
+ if(!station.variant)station.number=1;
+ const filter=filterStations([station]);
+ if(!filter.visible.length){
+  const ex=filter.excluded;
+  throw Error(filter.error||(ex.freshness?'Prix hors du filtre de fraîcheur.':ex.detour?'Détour hors limite ou non comparable.':
+    ex.range?'Autonomie insuffisante ou inconnue.':ex.unknown||ex.undeclared?'Service demandé non vérifié.':'Horaires incompatibles ou inconnus.'));
+ }
+ return station;
+}
+function registerGpsStop(op){
+ const s=op.station,session=op.session;
+ // A single, explicitly requested stop cannot win a comparison. Leave
+ // the standard coverage and continuation panels for area searches only.
+ compared=s.variant?[]:[s];
+ stationSearch={...session,results:compared,other:s.variant?[s]:[],lastVariant:s.variant?1:0,
+  queue:[s],cursor:1,deferred:new Set(),blocked:null,rejected:0,lastNumber:compared.length,
+  found:{stations:[s],partial:false,limited:0,pages:new Map(),missing:[]},at:new Date(op.checkedAt).toISOString()};
+ forgetGpsStop();updateServiceChoices();
+ $('fuelStatus').textContent='Station revérifiée individuellement sur le nouveau trajet. Aucun classement.';
+}
+$('gpsStopDismiss').addEventListener('click',()=>{
+ if(busy||!gpsRecallCurrent(gpsRecall))return;
+ forgetGpsStop();$('guidanceOpen').focus();
+});
+$('gpsStopReview').addEventListener('click',()=>{
+ if(busy||!gpsRecallCurrent(gpsRecall)||!checkDepartureRange())return;
+ try{
+  const session=gpsStopSession();
+  readStopMinutes();
+  serviceWaitGuard('fuel');routingCooldown(trip.routing.provider);
+  openStationPreview(gpsRecall.anchor,session,gpsRecall);
+ }catch(e){$('gpsStopNote').textContent=e.message}
+});
+$('gpsStopGuide').addEventListener('click',()=>{
+ if(stationSearch?.direct&&selectedStop&&stationSearch.trip===trip&&!multiActive)guidanceOpen();
+});
 async function selectStation(id){
  if(busy||!trip||trip.routing.vehicle.type==='walk')return;
  refreshStationClock();
@@ -8879,21 +8997,38 @@ async function selectStation(id){
   $('fuelStatus').textContent='Cette station est hors filtre. Aucun arrêt ajouté.';
   stationFeedback('fuelStatus');return;
  }
+ return openStationPreview(station,stationSearch);
+}
+async function openStationPreview(station,session,recall=null){
  let minutes;try{minutes=readStopMinutes()}catch(e){$('stopMinutesStatus').textContent=e.message;$('stopMinutes').setAttribute('aria-invalid','true');$('stopMinutes').focus();return}
  closeStationPreview();
- const nodes=routePlanNodes(station),labels=nodes.map(n=>({start:trip.places.start,end:trip.places.end,station:'Station : '+station.address,pickup:'Prise en charge : '+(trip.meetings?.pickup.label||''),dropoff:'Dépose : '+(trip.meetings?.dropoff.label||'')}[n.kind]));
- const op={trip,station,window:stationSearch.window,previous:selectedStop,reference:selectedStop?.via||trip.base,nodes,labels,minutes,controller:new AbortController(),running:true};
- stationPreview=op;lock(true);op.signature=stationPreviewSignature();activeAbort=op.controller;
+ const op={trip,station,window:session.window,previous:selectedStop,reference:selectedStop?.via||trip.base,
+  recall,session,readOnly:session.direct&&!recall,base:trip.base,filters:recall?gpsStopFilters():null,minutes,controller:new AbortController(),running:true};
+ stationPreview=op;
+ $('stationPreviewTitle').textContent=op.readOnly?'Trajet avec cet arrêt':'Confirmer le trajet avec cette station';
+ $('stationPreviewConfirm').hidden=!!op.readOnly;
+ lock(true);op.signature=stationPreviewSignature();activeAbort=op.controller;
  $('stationQuoteMore').open=false;$('stationPreviewBody').hidden=true;$('stationPreviewConfirm').disabled=true;$('stationPreviewAcceptPrice').checked=false;$('stationPreviewAcceptRange').checked=false;$('acceptVariant').checked=false;$('stationPreviewReference').checked=true;
  $('stationPreviewContext').textContent=station.address+' · '+routingLabel(trip.routing)+'. Les rencontres et leurs limites sont conservées.';
  $('stationPreviewStatus').textContent='Calcul du trajet avec cette station… Le trajet actuel reste en place.';$('stationPreviewDialog').showModal();$('stationPreviewTitle').focus();
  try{
+  if(recall){
+   $('stationPreviewContext').textContent=station.address+' · '+session.fuel+' · T'+(trip.choice+1);
+   $('stationPreviewStatus').textContent='Actualisation de la fiche officielle… Le trajet reste sans arrêt.';
+   op.checkedAt=Date.now();
+   station=await resolveGpsStop(op,session);
+   if(!stationPreviewCurrent(op))return;
+   op.station=station;
+   $('stationPreviewContext').textContent=station.address+' · '+station.fuel+' · '+fmt(station.price,3)+' €/L · '+routingLabel(trip.routing)+(rangeEstimate()?.valid?' · '+stationRangeText(station.distanceFromStart,rangeEstimate()):'. Autonomie inconnue.');
+  }
+  const nodes=routePlanNodes(station),labels=nodes.map(n=>({start:trip.places.start,end:trip.places.end,station:'Station : '+station.address,pickup:'Prise en charge : '+(trip.meetings?.pickup.label||''),dropoff:'Dépose : '+(trip.meetings?.dropoff.label||'')}[n.kind]));
+  op.nodes=nodes;op.labels=labels;
   const via=station.via||await route(nodes.map(n=>n.point),true,false,op.trip.routing,()=>stationPreviewCurrent(op),op.controller.signal,false,true);
   if(!stationPreviewCurrent(op))return;
   validateRoadChoice(via,[op.trip.a,op.trip.b]);
   if(op.trip.meetings){meetingLegs(via,nodes);if(!meetingDetour(via,op.trip.meetings.reference.base,op.trip.meetings.limits).allowed)throw new Error('Limite totale de détour des rencontres dépassée.')}
   op.access=stationPreviewAccess(via,nodes,station.distanceFromStart);
-  op.quote=stationFinalQuote(op.trip.base,via,station,op.access,stationSearch.liters,stationSearch.cons);
+  op.quote=stationFinalQuote(op.trip.base,via,station,op.access,session.liters,session.cons);
   if(!op.quote)throw Error('Trajet ou achat incomplet.');
   if(op.quote.different)op.alternative=station.variant||{state:'shorter',meters:op.quote.meters,seconds:op.quote.seconds};
   op.via=via;
@@ -8907,6 +9042,7 @@ function confirmStationPreview(){
  if(!stationPreviewCurrent(op)){closeStationPreview('Aperçu périmé : le contexte a changé. Rechercher à nouveau cet arrêt.');return}
  if(!stationPreviewConsent(op)){$('stationPreviewStatus').textContent='Vérifier les réserves affichées avant de confirmer cet arrêt.';return}
  if(selectedTollActive()&&(!selectedTollFresh(op.via)||op.via.selectedTollKey!==trip.selectedToll.id)){closeStationPreview('Comparaison de station ancienne ou modifiée. Actualiser la recherche avant de choisir cet arrêt.');return}
+ if(op.recall)registerGpsStop(op);
  adoptStationQuote(op);
  const terms=stationAccessTerms(op,stationDetourLimits(),rangeEstimate(),$('rangeOnly').checked);
  terms.criteria=confirmedStationCriteria(op.window,terms,{
@@ -8918,7 +9054,12 @@ function confirmStationPreview(){
  updateTripMetrics();renderStations(compared,stopWindow().mode,true);
  document.querySelectorAll('[data-station]').forEach(el=>el.classList.toggle('selected',el.dataset.station===op.station.id));
  document.querySelectorAll('[data-select]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.select===op.station.id)));
- $('selectedStop').hidden=false;$('removeStopBtn').hidden=false;updateStopDuration();$('removeStopBtn').focus();
+ $('selectedStop').hidden=false;$('removeStopBtn').hidden=false;updateStopDuration();
+ if(op.recall){
+  $('gpsStopGuide').hidden=false;
+  selectTab('stations');focusStationField('gpsStopGuide');
+ }
+ else $('removeStopBtn').focus();
 }
 $('stationPreviewCancel').addEventListener('click',()=>closeStationPreview());
 $('stationPreviewClose').addEventListener('click',()=>closeStationPreview());
@@ -8992,7 +9133,8 @@ function gpsCompareSetup(job){
  if(selectedStop)choices.push('la station choisie');
  if(trip.choice>0)choices.push('la variante T'+(trip.choice+1));
  job.requiresChoice=!!choices.length;
- $('gpsResetLabel').textContent='Je renonce à '+choices.join(' et à ')+'.';
+ $('gpsResetLabel').textContent=gpsStopAnchor(selectedStop)?
+  'Je retire '+choices.join(' et ')+'. Je pourrai revérifier la station.':'Je renonce à '+choices.join(' et à ')+'.';
  job.compareOnly=!!(trip.meetings||g.owner.toll||!['osrm','ign','ors'].includes(trip.routing.provider));
  $('gpsConfirm').hidden=job.compareOnly;
  $('gpsPrevious').textContent='Départ fixe du '+gpsFixLabel(job.origin)+' → '+trip.places.end;
@@ -9113,12 +9255,13 @@ async function replacePreviewDeparture(job){
   health('hRoute','err','routage ✕');return;
  }
  job.controller=null;
+ const anchor=gpsStopAnchor(selectedStop);
  cancelGps();guidanceClose();clearResults();resetRange();clearRememberedInput('start');
  setGpsDeparture(fix);
  if(currentDeparture().automatic){useCurrentDeparture();refreshArrival()}
  clearTripErrors();
  displayTrip(base,routing,a,b,{label:'Ma position'},{label:end});
- lock(false);
+ lock(false);offerGpsStop(anchor);
  setStatus('Départ GPS actualisé. Vérifier le nouveau trajet et les arrêts avant de démarrer.','ok');
  $('summary').scrollIntoView({block:'center',behavior:'instant'});
  $('guidanceOpen').focus();
@@ -9441,7 +9584,13 @@ function bind(){
   document.querySelectorAll('.avoid-options input,#routeVehicle,#truckDimensions input').forEach(el=>el.addEventListener("change",()=>{if(!busy)invalidateRouting()}));
   $("cancelStationsBtn").addEventListener("click",()=>activeAbort?.abort());
   $("routeChoices").addEventListener("click",e=>{const b=e.target.closest("[data-route-choice]");if(b)chooseRoute(Number(b.dataset.routeChoice),b)});
-  $("removeStopBtn").addEventListener("click",()=>{if(!busy&&trip){selectedStop=null;invalidateStationPrice();updateTripMetrics();renderStations(compared,stopWindow().mode);$("selectedStop").hidden=true;$("removeStopBtn").hidden=true;document.querySelectorAll('[data-station]').forEach(el=>el.classList.remove('selected'));document.querySelectorAll('[data-select]').forEach(el=>el.setAttribute('aria-pressed','false'));$("fuelStatus").textContent="Arrêt retiré. Trajet choisi restauré."}});
+  $("removeStopBtn").addEventListener("click",()=>{if(!busy&&trip){
+   if(stationSearch?.direct){
+    clearStations();
+    setStatus('Arrêt retiré. Trajet choisi restauré.','ok');
+    $('guidanceOpen').focus();return;
+   }
+   selectedStop=null;invalidateStationPrice();updateTripMetrics();renderStations(compared,stopWindow().mode);$("selectedStop").hidden=true;$("removeStopBtn").hidden=true;document.querySelectorAll('[data-station]').forEach(el=>el.classList.remove('selected'));document.querySelectorAll('[data-select]').forEach(el=>el.setAttribute('aria-pressed','false'));$("fuelStatus").textContent="Arrêt retiré. Trajet choisi restauré."}});
   $('cancelTripBtn').addEventListener('click',()=>cancelTripSearch());
   for(const event of ['input','change'])$('sheet').addEventListener(event,e=>{if(tripRun&&tripRun.revision!==tripSearchSignature()&&!['maxWalkKm','walkRule'].includes(e.target.id))cancelTripSearch('Paramètres modifiés : calcul annulé. Relancer la recherche.')},true);
   bindPreparationNavigation();bindMapNavigation();

@@ -69,6 +69,15 @@
         <button id="cancelTripBtn" class="ghost navigation-button" type="button" hidden>Annuler la recherche du trajet</button>
         <div class="status-row"><span id="statusDot" class="status-dot"></span><span id="status" role="status" aria-live="polite">Démarrage du moteur…</span></div>
         <div id="summary" class="summary" tabindex="-1" role="group" aria-label="Résumé du trajet calculé" hidden><div class="metric"><b id="tripKm">—</b><small>trajet affiché</small></div><div class="metric"><b id="tripTime">—</b><small>durée de déplacement</small></div></div>
+        <section id="gpsStopRecall" aria-labelledby="gpsStopTitle" hidden>
+          <strong id="gpsStopTitle">⛽ Station précédente</strong>
+          <p id="gpsStopAddress"></p>
+          <p class="note" role="status" id="gpsStopNote"></p>
+          <div class="dialog-actions">
+            <button type="button" class="ghost" id="gpsStopReview" aria-haspopup="dialog" aria-controls="stationPreviewDialog" aria-describedby="gpsStopAddress gpsStopNote">Revérifier la station</button>
+            <button type="button" class="ghost" id="gpsStopDismiss">Sans cet arrêt</button>
+          </div>
+        </section>
         <button id="guidanceOpen" class="primary navigation-button" type="button" hidden>Guidage GPS dans OùQuandQui</button>
         <div id="departureNotice" hidden><span id="departureNoticeText" role="status"></span><button type="button" class="ghost" id="departureNow">Partir maintenant</button></div>
           <nav id="routeResultLinks" class="preparation-links" aria-label="Accès aux résultats du trajet" hidden><button id="routeMapLink" class="ghost" type="button" data-map-open="route">Voir la carte</button>
@@ -446,6 +455,7 @@
             <button type="button" class="ghost" id="useVerifiedPrice" hidden></button>
             <details id="stopCheckDetails" hidden><summary>Prix, horaires et services</summary><div id="stopCheckBody"></div></details>
           </section>
+          <button id="gpsStopGuide" class="primary" type="button" aria-haspopup="dialog" aria-controls="guidanceDialog" aria-describedby="selectedStop" hidden>Guidage avec cet arrêt</button>
           <button id="removeStopBtn" class="ghost" type="button" hidden>Retirer l’arrêt</button>
         </div>
         <div id="ridesPanel" role="tabpanel" aria-labelledby="ridesTab" hidden>
