@@ -1113,7 +1113,10 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
  color:var(--gold);border-color:var(--gold);overflow-wrap:anywhere;
 }
 #guidanceScreenNote{margin:0;line-height:1.4}
-#guidanceScreenRetry{min-height:44px}
+#guidanceScreenWait{width:100%;height:10px;accent-color:var(--blue)}
+#guidanceScreenNote[data-phase=active]{color:var(--green)}
+#guidanceScreenNote:has(~ #guidanceScreenRetry:not([hidden])){color:var(--gold)}
+#guidanceScreenRetry{min-height:46px;color:var(--blue);background:#102942;border-color:#94caff;font-size:.95rem;font-weight:650}
 
 #guidanceDialog .dialog-heading{container:guide-head / inline-size;flex-wrap:wrap;row-gap:4px}
 /* Keep the return control outside the scrolling content of Plus. In the

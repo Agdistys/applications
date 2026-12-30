@@ -607,7 +607,7 @@
    <ol id="guidanceTargetUpcoming" aria-label="Ensuite"></ol>
   </div>
  </details>
- <button id="guidanceScreenAlert" type="button" class="ghost" hidden aria-controls="guidanceSettings" aria-label="Veille possible · voir les réglages de l’écran"><span aria-hidden="true">☾</span> Veille possible</button>
+ <button id="guidanceScreenAlert" type="button" class="ghost" hidden aria-controls="guidanceSettings" aria-describedby="guidanceScreenNote" aria-label="Veille possible · voir les réglages de l’écran"><span aria-hidden="true">☾</span> Veille possible</button>
  <button id="guidanceClose" class="icon-btn" type="button" aria-label="Arrêter et fermer le guidage">×</button></div>
  <div class="guidance-instruction">
   <span id="guidanceArrow" class="guidance-arrow" aria-hidden="true">⌖</span>
@@ -734,6 +734,7 @@
 
   <label class="check-label"><input id="guidanceAwake" type="checkbox" checked aria-describedby="guidanceScreenNote"> Garder l’écran allumé</label>
   <p id="guidanceScreenNote" class="note" role="status" aria-atomic="true"></p>
+  <progress id="guidanceScreenWait" hidden aria-hidden="true"></progress>
   <button id="guidanceScreenRetry" type="button" class="ghost" aria-describedby="guidanceScreenNote" hidden>Réessayer à l’arrêt</button>
  </div>
  <div id="voiceEditor">

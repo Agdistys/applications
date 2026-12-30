@@ -14422,6 +14422,7 @@ function guidanceTestVoice(){
   shortage:'Carburant. Autonomie estimée insuffisante pour atteindre la station.'};
  guidanceSpeak(g,samples[$('guidanceVoiceSample').value]||samples.turn,true);
 }
+const SCREEN_REQUEST_LIMIT=8000;
 function screenAccess(){
  try{
   const api=navigator.wakeLock;
@@ -14432,12 +14433,13 @@ function screenAccess(){
 // the screen does not imply a GPS failure or a change to the route.
 function guidanceScreen(g,status){
  if(!$('guidanceAwake').checked)status='off';
- else status=screenAccess().problem||status;
+ else if(status==='ready')status=screenAccess().problem||status;
  const labels={
   ready:'Le maintien sera demandé au départ.',
-  paused:'Écran libéré. Nouvelle demande à la reprise du guidage.',
+  paused:'Nouvelle demande à la reprise du guidage.',
   finished:'Maintien de l’écran terminé.',
   pending:'Demande de maintien en cours…',
+  timeout:'Aucune réponse après 8 s. L’écran peut se mettre en veille.',
   active:'Écran maintenu allumé pendant le guidage au premier plan.',
   unsupported:'Maintien de l’écran indisponible sur ce navigateur.',
   off:'Maintien de l’écran désactivé.',
@@ -14446,19 +14448,31 @@ function guidanceScreen(g,status){
   failed:'Maintien de l’écran non confirmé. La mise en veille reste possible.'
  };
  g.screen=status;
- const problem=['denied','failed','lost','unsupported'].includes(status);
+ const problem=['denied','failed','lost','unsupported','timeout'].includes(status);
  const alert=$('guidanceScreenAlert'),retry=$('guidanceScreenRetry'),note=$('guidanceScreenNote');
  const wasFocused=document.activeElement===retry||document.activeElement===alert;
  note.textContent=labels[status];
+ note.dataset.phase=status;
+ const wait=$('guidanceScreenWait');
+ wait.hidden=status!=='pending';
+ if(!wait.hidden)wait.value=wait.max=SCREEN_REQUEST_LIMIT;
  alert.hidden=!problem||g.paused||g.watch===null;
  retry.hidden=alert.hidden||status==='unsupported';
  if(wasFocused&&retry.hidden&&guidance===g&&!document.hidden&&!g.paused)$('guidanceAwake').focus({preventScroll:true});
 }
 async function guidanceDropScreen(lock){
- try{if(lock&&!lock.released)await lock.release()}catch{}
+ if(!lock)return;
+ try{if(lock.released===true)return}catch{}
+ try{await lock.release()}catch{}
+}
+function guidanceClearScreenWait(g){
+ if(!g.wakeJob)return;
+ clearTimeout(g.wakeJob.timer);
+ g.wakeJob=null;
 }
 function guidanceEndScreen(g,status){
  g.wakeEpoch++;
+ guidanceClearScreenWait(g);
  const lock=g.wake;g.wake=null;
  guidanceScreen(g,status);
  guidanceDropScreen(lock);
@@ -14566,29 +14580,72 @@ function guidanceReleaseWatch(g){
  guidanceSilence(g);
  guidanceEndScreen(g,!guidance||g.state?.status==='arrived'?'finished':g.model?'paused':'ready');
 }
-async function guidanceWake(g){
- if(!guidanceCurrent(g)||document.hidden||g.paused||g.watch===null||g.wake||g.screen==='pending')return;
+// The promise itself cannot be cancelled. Its token holds no route or GPS data.
+// A late sentinel must be released even if this session has already been closed.
+function guidanceScreenElapsed(job){
+ return Math.max(performance.now()-job.clock,Date.now()-job.started);
+}
+function guidanceScreenCurrent(g,job){
+ return g?.wakeJob===job&&g.wakeEpoch===job.epoch&&g.watch!==null&&!g.paused&&
+  !document.hidden&&$('guidanceAwake').checked&&guidanceCurrent(g);
+}
+function guidanceScreenTick(g){
+ if(document.hidden||g.paused||g.watch===null)return;
+ const job=g.wakeJob;
+ if(job){
+  const elapsed=guidanceScreenElapsed(job);
+  if(elapsed>=SCREEN_REQUEST_LIMIT){guidanceEndScreen(g,'timeout');return}
+  $('guidanceScreenWait').value=SCREEN_REQUEST_LIMIT-elapsed;
+ }
+ // Some interruptions are visible on the sentinel before the release event.
+ if(g.wake){
+  let released;
+  try{released=g.wake.released}catch{}
+  if(released!==false)guidanceEndScreen(g,released===true?'lost':'failed');
+ }
+}
+function guidanceScreenResult(job,lock,problem){
+ const g=guidance;
+ if(!guidanceScreenCurrent(g,job)){guidanceDropScreen(lock);return}
+ // A suspended event loop can dispatch this callback ahead of its timeout.
+ if(guidanceScreenElapsed(job)>=SCREEN_REQUEST_LIMIT)problem='timeout';
+ if(problem){guidanceEndScreen(g,problem);guidanceDropScreen(lock);return}
+ guidanceClearScreenWait(g);
+ try{
+  if(lock?.released===true){guidanceScreen(g,'lost');return}
+  if(lock?.released!==false||typeof lock.release!=='function'||typeof lock.addEventListener!=='function'){
+   guidanceScreen(g,'failed');guidanceDropScreen(lock);return;
+  }
+  lock.addEventListener('release',()=>{
+   if(g.wake!==lock||g.wakeEpoch!==job.epoch)return;
+   g.wake=null;
+   if(guidanceCurrent(g)&&!document.hidden&&!g.paused)guidanceScreen(g,'lost');
+  },{once:true});
+  g.wake=lock;guidanceScreen(g,'active');
+ }catch{
+  g.wake=null;guidanceScreen(g,'failed');guidanceDropScreen(lock);
+ }
+}
+async function requestGuidanceScreen(api,job){
+ let lock;
+ try{lock=await api.request('screen')}
+ catch(error){
+  guidanceScreenResult(job,null,['NotAllowedError','SecurityError'].includes(error?.name)?'denied':'failed');
+  return;
+ }
+ guidanceScreenResult(job,lock);
+}
+function guidanceWake(g){
+ if(!guidanceCurrent(g)||document.hidden||g.paused||g.watch===null||g.wake||g.wakeJob)return;
  if(!$('guidanceAwake').checked){guidanceScreen(g,'off');return}
  const {api,problem}=screenAccess();
  if(problem){guidanceScreen(g,problem);return}
- const epoch=++g.wakeEpoch;
- const current=()=>guidanceCurrent(g)&&!document.hidden&&!g.paused&&g.wakeEpoch===epoch&&$('guidanceAwake').checked;
+ const job=g.wakeJob={epoch:++g.wakeEpoch,started:Date.now(),clock:performance.now()};
  guidanceScreen(g,'pending');
- let lock;
- try{
-  lock=await api.request('screen');
-  if(!current()){guidanceDropScreen(lock);return}
-  if(lock.released){guidanceScreen(g,'lost');return}
-  lock.addEventListener('release',()=>{
-   if(g.wake!==lock||g.wakeEpoch!==epoch)return;
-   g.wake=null;
-   if(current())guidanceScreen(g,'lost');
-  },{once:true});
-  g.wake=lock;guidanceScreen(g,'active');
- }catch(error){
-  guidanceDropScreen(lock);
-  if(current())guidanceScreen(g,['NotAllowedError','SecurityError'].includes(error?.name)?'denied':'failed');
- }
+ job.timer=setTimeout(()=>{
+  if(guidanceScreenCurrent(g,job))guidanceEndScreen(g,'timeout');
+ },SCREEN_REQUEST_LIMIT);
+ requestGuidanceScreen(api,job);
 }
 function guidanceVisibility(){
  if(document.hidden&&gpsJob?.guide)cancelGps();
@@ -15749,7 +15806,7 @@ function guidanceOpen(){
  delete $('guidanceDialog').dataset.changed;
  $('guidanceReturn').hidden=true;
  $('guidanceTitle').textContent='Guidage';
- const g=guidance={offline:navigator.onLine===false,reconnectedAt:null,tilesSuspended:false,tollRevision:crypto.randomUUID(),tollProgress:null,trigger:document.activeElement,owner,nodes:structuredClone(owner.nodes),binding,model:null,paused:true,watch:null,watchEpoch:0,wakeEpoch:0,epoch:0,follow:true,loading:false,invalid:false,lastRecalculate:-Infinity,recalculateFailed:false,map:null,wake:null,state:null};
+ const g=guidance={offline:navigator.onLine===false,reconnectedAt:null,tilesSuspended:false,tollRevision:crypto.randomUUID(),tollProgress:null,trigger:document.activeElement,owner,nodes:structuredClone(owner.nodes),binding,model:null,paused:true,watch:null,watchEpoch:0,wakeEpoch:0,wakeJob:null,epoch:0,follow:true,loading:false,invalid:false,lastRecalculate:-Infinity,recalculateFailed:false,map:null,wake:null,state:null};
  // An itinerary may contain stops without carrying its own fuel settings.
  g.departureSettings=binding.prepared.plan?.inputs?null:guidanceDepartureSettings(departureFields(),$('rangeOnly').checked);
  g.preparedAt=binding.prepared.plan?binding.prepared.plan.calculatedAt:trip?.calculatedAt;
@@ -15783,6 +15840,7 @@ function guidanceOpen(){
   }
   if(g.fuel&&g.fuel.origin&&(Date.now()<g.fuel.origin.at||Date.now()-g.fuel.origin.at>300000)&&!g.fuel.expiryShown){g.fuel.expiryShown=true;g.fuel.controller?.abort();g.fuel.busy=false;guidanceFuelRender(g,g.fuel);}
   if(!guidanceCurrent(g))return;
+  guidanceScreenTick(g);
   if(g.firstPosition&&!document.hidden&&!guidanceCheckWait(g))return;
   guidanceSignalTick(g);
   if(g.recalculation&&guidanceRecalculationExpired(g.recalculation.started,Date.now())){
@@ -16027,7 +16085,7 @@ function adoptRemainingGuidance(g,data,nodes,progress,fix,reason,routeChange,sta
   // The attempted watch has already rendered the new target. Invalidate
   // that DOM cache even though the previous model reference is restored.
   Object.assign(g,before,{targetModel:null,rangeRevision:before.rangeRevision,
-   watchEpoch:g.watchEpoch,wakeEpoch:g.wakeEpoch});
+   watchEpoch:g.watchEpoch,wakeEpoch:g.wakeEpoch,wakeJob:g.wakeJob,wake:g.wake});
   guidanceStepsRender(g);guidanceRender(g);guidanceMapDraw(g,true);
   throw Error('Suivi GPS indisponible. Autoriser la position avant de réessayer.');
  }
@@ -18483,7 +18541,7 @@ function bindSignalCheck(){
 function bindScreenCheck(){
  const panel=$('screenDialog'),settings=$('sourcesDialog'),toggle=$('screenToggle');
  const status=$('screenStatus'),hint=$('screenHint'),clock=$('screenClock');
- const duration=60000,waitLimit=8000;
+ const duration=60000,waitLimit=SCREEN_REQUEST_LIMIT;
  const states={
   ready:['Prêt pour le test','À l’arrêt, garder cette page visible pendant une minute.'],
   missing:['Maintien indisponible','Ce navigateur ne propose pas cette fonction.'],

@@ -31,7 +31,7 @@ export async function fixture(page,{ign=false,leaflet=false,routeReply=reply,fre
  await page.addInitScript(()=>{
   window.gpsTest={watches:[],cleared:[],callbacks:[],spoken:[],cancelled:0,wakes:[],released:0};
   Object.defineProperty(navigator,'geolocation',{configurable:true,value:{watchPosition(ok,fail,options){const id=gpsTest.watches.length;gpsTest.watches.push({id,options});gpsTest.callbacks.push({ok,fail});return id},clearWatch(id){gpsTest.cleared.push(id)}}});
-  Object.defineProperty(navigator,'wakeLock',{configurable:true,value:{async request(){const lock={release:async()=>{gpsTest.released++},addEventListener(){}};gpsTest.wakes.push(lock);return lock}}});
+  Object.defineProperty(navigator,'wakeLock',{configurable:true,value:{async request(){const lock={released:false,release:async()=>{lock.released=true;gpsTest.released++},addEventListener(){}};gpsTest.wakes.push(lock);return lock}}});
   Object.defineProperty(window,'speechSynthesis',{configurable:true,value:{getVoices:()=>[{localService:true,lang:'fr-FR',name:'Locale'},{localService:false,lang:'fr-FR',name:'Distante'}],speak:u=>gpsTest.spoken.push({text:u.text,local:u.voice.localService}),cancel:()=>gpsTest.cancelled++,addEventListener(type,fn){if(type==='voiceschanged')gpsTest.voicesChanged=fn}}});
   window.SpeechSynthesisUtterance=function(text){this.text=text};
  });await page.goto('/applications/ouquandqui/');
