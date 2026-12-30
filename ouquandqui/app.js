@@ -1069,7 +1069,7 @@ function sourcesInventory(config={},context={}){
  add('cycle','Trajets à vélo · FOSSGIS','request',c.cyclingApi?known(c.cyclingApi,'https://routing.openstreetmap.de/routed-bike/route/v1/driving/'):'disabled','Calcul vélo explicite, comparaison demandée ou portion vélo d’une chaîne partagée.','Deux coordonnées, demande de géométrie et d’étapes. Référent limité à l’origine ; pas de cookies par cet appel.','Calculer un parcours pour vélo classique.','Données OpenStreetMap : ODbL. Conditions FOSSGIS.','Le fournisseur annonce un journal des demandes. Essai gratuit à charge modérée ; commercialisation non qualifiée. Noms, profil, prix et limites personnelles non envoyés.',['cycle','osm']);
  add('bikes','Vélos partagés · Métropole de Lyon / JCDecaux','request','configured','Action Charger / actualiser dans Vélo’v ; trois fichiers du réseau, avec cache mémoire daté.','Noms fixes des fichiers catalogue, disponibilités et types ; aucune recherche personnelle ajoutée.','Consulter les stations et annonces du réseau lyonnais.','Fiche nationale : Licence Ouverte 2.0 ; flux : renvoi Licence Ouverte 1.0. Écart conservé.','Le tri par nom reste local. Calculer l’accès et le départ d’une station transmet ensuite les points concernés à IGN et FOSSGIS. Pas de location ni réservation.',['bikes','bikeLicense']);
  add('local-models','Péages de grilles et empreinte · calculs locaux','local','local','Consultation des grilles, confirmation des tronçons, budget, partage ou estimation d’empreinte.','Aucune requête métier : catalogues et facteurs sont inclus avec l’application. Les fichiers sont reçus au chargement.','Calculer à partir de données datées et des hypothèses saisies.','Licences propres aux catalogues : APRR/AREA, BPNL, ponts de Normandie/Tancarville (DILA, Licence Ouverte 2.0), inventaire des gares et modèles Impact CO₂. Sources détaillées dans les fonctions concernées.','Classe, passage et couverture restent déclaratifs. Le prix ou le facteur inconnu ne vaut pas zéro. Aucune donnée de profil envoyée par ces calculs locaux.',['tariffs','bridges','gates','carbon']);
- add('gps','Ma position · navigateur et appareil','request',context.geolocation?'conditional':'disabled','Appui sur la commande de position, puis autorisation du navigateur si nécessaire.','Position reçue du système. Services de localisation et leurs échanges dépendent du navigateur/appareil.','Proposer un point de départ daté avant adoption. Dans Réglages, tester séparément la réception à l’arrêt pendant 30 secondes au plus, sans enregistrer ni transmettre la position depuis l’application.','Règles du navigateur et de l’appareil ; non qualifiées ici.','Aucun suivi permanent demandé par l’application. Après adoption, le calcul et la carte peuvent transmettre ce point ou sa zone aux services correspondants.',[],'Permission de localisation ; aucun compte applicatif.');
+ add('gps','Ma position · navigateur et appareil','request',context.geolocation?'conditional':'disabled','Appui sur la commande de position, puis autorisation du navigateur si nécessaire.','Position reçue du système. Services de localisation et leurs échanges dépendent du navigateur/appareil.','Proposer un point de départ daté ou le comparer à une nouvelle mesure depuis l’aperçu. Dans Réglages, tester séparément la réception à l’arrêt pendant 30 secondes au plus, sans enregistrer ni transmettre la position depuis l’application.','Règles du navigateur et de l’appareil ; non qualifiées ici.','Aucun suivi permanent demandé par l’application. Après adoption, le calcul et la carte peuvent transmettre ce point ou sa zone aux services correspondants.',[],'Permission de localisation ; aucun compte applicatif.');
  add('external','Navigation, sources et fichiers partagés','request','conditional','Ouverture explicite d’un lien Google Maps/Waze ou d’une source ; export puis partage volontaire d’un fichier.','Google Maps : extrémités, étapes, mode et évitements proposés. Waze : point visé et options proposées. Le navigateur peut transmettre son référent.','Passer vers un service externe ou emporter un fichier local.','Conditions du destinataire ; un export conserve ses attributions.','Les services externes recalculent selon leurs règles. Un export peut contenir adresses, coordonnées et historique : vérifier son contenu avant partage.',[],'Compte, cookies et autorisations éventuels gérés par le destinataire.');
  for(const r of rows)if(r.status==='unreviewed'){r.account='Compte, licence et conservation non qualifiés pour la destination configurée.';r.license='Non qualifiée pour cette configuration.';r.limit='Configuration différente ou relais à vérifier. Les références décrivent le raccordement prévu, pas une qualification de ce destinataire. '+(r.id==='tiles'?'Le fond Vélo’v reste OpenStreetMap. ':'')+r.limit.replace(/Désactivé dans l’aperçu courant\s*[.;] /,'')}
  return rows;
@@ -8206,7 +8206,7 @@ function displayTrip(base,routing,a,b,ga,gb){
     const choices=distinctRouteChoices(base,C.routeChoiceLimit);
     base={...choices[0],alternatives:choices.slice(1)};
     const endpoints=JSON.stringify([a,b]);if(routing.vehicle.type==='walk'||meetingEndpoints&&meetingEndpoints!==endpoints)clearMeetingDraft();meetingEndpoints=endpoints;meetingProposal=null;
-    trip={a,b,base,coords,label,routing,choices,choice:0,places:{start:ga.label,end:gb.label},calculatedAt:new Date().toISOString()};renderRouteChoices();
+    trip={a,b,base,coords,label,routing,choices,choice:0,places:{start:ga.label,end:gb.label},calculatedAt:new Date().toISOString()};rememberGpsDeparture(trip);renderRouteChoices();
     $("resolvedPlaces").textContent=`Départ : ${ga.label}. Arrivée : ${gb.label}.`;
     $("resolvedPlaces").hidden=false;
     $("appliedRouting").textContent=routingLabel(routing);$("appliedRouting").hidden=false;
@@ -8953,6 +8953,68 @@ function gpsPosition(position,now){
 function gpsFailure(code){return ({1:'Accès à la position refusé. La saisie manuelle reste disponible.',2:'Position indisponible. Réessayer ou saisir le départ.',3:'Délai de recherche dépassé. Réessayer ou saisir le départ.'})[code]||'La position n’a pas pu être obtenue. Réessayer ou saisir le départ.'}
 // END GPS ORIGIN MODEL
 let gpsJob=null,currentFix=null;
+// The observation is session-only. Never infer a live GPS origin from text,
+// stored coordinates, a snapped route geometry or a different preparation.
+const gpsDepartures=new WeakMap();
+function rememberGpsDeparture(ride){
+ const f=currentFix;
+ if(f&&temporaryAddress($('start').value)&&temporaryAddress(ride.places.start)&&
+    !preparationInputs.start&&ride.a[0]===f.lat&&ride.a[1]===f.lon&&
+    currentPos?.[0]===f.lat&&currentPos[1]===f.lon)gpsDepartures.set(ride,f);
+}
+function previewGpsFix(g){
+ if(!g||g.model||g.loading||g.invalid||g.changed||!trip||multiActive)return null;
+ const f=gpsDepartures.get(trip),start=g.owner.nodes[0];
+ return f&&currentFix===f&&temporaryAddress($('start').value)&&start.kind==='start'&&
+  start.point[0]===f.lat&&start.point[1]===f.lon&&trip.a[0]===f.lat&&trip.a[1]===f.lon?f:null;
+}
+function gpsFixLabel(f){
+ return gpsDate(f.at)+' (Paris) · ±'+fmt(f.accuracy,0)+' m'+(f.accuracy>200?' · peu précis':'');
+}
+function gpsPreview(g){
+ const fix=previewGpsFix(g);
+ $('previewOrigin').hidden=!fix;
+ $('previewOriginFix').textContent=fix?gpsFixLabel(fix):'';
+}
+function gpsCompareSetup(job){
+ const g=job.guide;
+ $('gpsDialog').setAttribute('aria-describedby',g?'gpsPrevious gpsRefreshEffect':'gpsPrevious gpsEffect');
+ $('gpsEffect').hidden=$('gpsUsage').hidden=!!g;
+ $('gpsRefreshEffect').hidden=!g;
+ $('gpsOffset').hidden=$('gpsResetChoice').hidden=true;
+ $('gpsResetConfirmed').checked=false;
+ $('gpsTitle').textContent=g?'Vérifier le départ':'Choisir un départ depuis ma position';
+ $('gpsCancel').textContent=g?'Garder le trajet':'Annuler';
+ $('gpsConfirm').textContent=g?'Remplacer et recalculer':'Utiliser ce point comme départ';
+ $('gpsConfirm').hidden=false;
+ if(!g)return;
+ const choices=[];
+ if(selectedStop)choices.push('la station choisie');
+ if(trip.choice>0)choices.push('la variante T'+(trip.choice+1));
+ job.requiresChoice=!!choices.length;
+ $('gpsResetLabel').textContent='Je renonce à '+choices.join(' et à ')+'.';
+ job.compareOnly=!!(trip.meetings||g.owner.toll||!['osrm','ign','ors'].includes(trip.routing.provider));
+ $('gpsConfirm').hidden=job.compareOnly;
+ $('gpsPrevious').textContent='Départ fixe du '+gpsFixLabel(job.origin)+' → '+trip.places.end;
+ $('gpsRefreshEffect').textContent=job.compareOnly?
+  'Comparaison seule. Pour modifier ce trajet avec une étape ou une portion imposée, revenir à la préparation.':
+  'Seul le recalcul envoie les points au moteur du trajet. Il conserve l’arrivée et les options. Les arrêts, le budget et l’autonomie seront à revoir.';
+}
+function gpsCompareFix(job,state){
+ const f=state.fix,a=job.origin;
+ $('gpsOffset').hidden=!state.valid;
+ const same=f&&f.lat===a.lat&&f.lon===a.lon;
+ if(state.valid){
+  const km=guideDistance([a.lat,a.lon],[f.lat,f.lon]);
+  const distance=km>=1?fmt(km,1)+' km':km<0.001?'moins de 1 m':fmt(km*1000,0)+' m';
+  const uncertain=km*1000<=a.accuracy+f.accuracy;
+  const offset=same?'Même point. Le trajet peut être conservé.':'Écart à vol d’oiseau ≈ '+distance+'.'+(uncertain?' Les marges de précision se recouvrent.':'');
+  if($('gpsOffset').textContent!==offset)$('gpsOffset').textContent=offset;
+ }
+ $('gpsResetChoice').hidden=job.compareOnly||!job.requiresChoice||!state.valid||same;
+ $('gpsConfirm').hidden=job.compareOnly||!!same;
+ return !same&&!job.compareOnly&&(!job.requiresChoice||$('gpsResetConfirmed').checked);
+}
 function gpsContext(){return JSON.stringify([...document.querySelectorAll('#sheet input,#sheet select')].map(e=>[e.id,e.value,e.checked]));}
 function gpsDate(at){return new Intl.DateTimeFormat('fr-FR',{timeZone:'Europe/Paris',dateStyle:'short',timeStyle:'medium'}).format(at)}
 function updateGpsOrigin(){
@@ -8960,44 +9022,120 @@ function updateGpsOrigin(){
  note.textContent=currentFix?`Point GPS observé le ${gpsDate(currentFix.at)} (heure de Paris), précision annoncée ±${fmt(currentFix.accuracy,0)} m. Ce départ reste fixe ; la position n’est pas suivie. Une nouvelle position demande une nouvelle confirmation.`:'';
 }
 function cancelGps(close=true){
- if(gpsJob){clearTimeout(gpsJob.timeout);clearInterval(gpsJob.timer);gpsJob=null}
+ const job=gpsJob;
+ if(job){
+  gpsJob=null;clearTimeout(job.timeout);clearInterval(job.timer);
+  if(job.controller){job.controller.abort();health('hRoute','','routage')}
+ }
  if(close&&$('gpsDialog').open)$('gpsDialog').close();
+ if(close&&job?.guide&&guidance===job.guide&&!job.guide.invalid)$('previewOriginCheck').focus();
+ if(job?.guide)for(const id of ['gpsPrevious','gpsCoordinates','gpsAccuracy','gpsObservedAt','gpsOffset','gpsResetLabel','gpsStatus'])$(id).textContent='';
 }
 function gpsIsCurrent(job){
  if(gpsJob!==job)return false;
- if(busy||job.trip!==trip||job.context!==gpsContext()){cancelGps();return false}
+ if(busy||job.trip!==trip||job.context!==gpsContext()||!$('gpsDialog').open||
+    job.guide&&(document.hidden||job.origin!==previewGpsFix(job.guide)||!guidanceCurrent(job.guide))){
+  cancelGps();return false;
+ }
  return true;
 }
 function showGpsProposal(job){
- if(!gpsIsCurrent(job)||!job.position)return;
- const state=gpsPosition(job.position,Date.now());job.state=state;
+ if(!gpsIsCurrent(job)||!job.position||job.controller)return;
+ const state=gpsPosition(job.position,Date.now());
+ if(job.guide&&state.valid&&state.fix.at<job.origin.at){
+  state.valid=false;state.error='Mesure antérieure au départ enregistré. Vérifier l’heure ou réessayer.';
+ }
+ job.state=state;
  $('gpsFixInfo').hidden=!state.fix;$('gpsImprecise').hidden=!state.imprecise;
  if(state.fix){$('gpsCoordinates').textContent=`Latitude ${fmt(state.fix.lat,5)} · longitude ${fmt(state.fix.lon,5)}`;$('gpsAccuracy').textContent=`Précision annoncée : ±${fmt(state.fix.accuracy,0)} m.`;$('gpsObservedAt').textContent=`Observation : ${gpsDate(state.fix.at)} (heure de Paris).`}
- const message=state.error||(state.imprecise?'Position peu précise : une confirmation supplémentaire est nécessaire.':'Position reçue. Confirmer ce point pour remplacer le départ.');
+ const accepted=!job.guide||gpsCompareFix(job,state);
+ const message=state.error||(job.guide&&$('gpsConfirm').hidden?'Position reçue. Le départ reste inchangé.':state.imprecise?'Position peu précise : une confirmation supplémentaire est nécessaire.':'Position reçue. Confirmer ce point pour remplacer le départ.');
  if($('gpsStatus').textContent!==message)$('gpsStatus').textContent=message;
- $('gpsConfirm').disabled=!state.valid||(state.imprecise&&!$('gpsAcceptImprecise').checked);
+ $('gpsConfirm').disabled=!accepted||!state.valid||(state.imprecise&&!$('gpsAcceptImprecise').checked);
 }
 function gpsError(job,code){
  if(!gpsIsCurrent(job)||!job.waiting)return;
  clearTimeout(job.timeout);job.waiting=false;$('gpsRetry').disabled=false;$('gpsStatus').textContent=gpsFailure(code);$('gpsConfirm').disabled=true;
 }
-function gps(){
- if(busy)return;cancelGps(false);
- const job={context:gpsContext(),trip,waiting:true,position:null};gpsJob=job;
+function gps(guide=null){
+ if(busy||gpsJob?.controller)return;
+ const origin=previewGpsFix(guide);
+ if(guide&&(!origin||document.hidden||!guidanceCurrent(guide)))return;
+ cancelGps(false);
+ const job={context:gpsContext(),trip,guide,origin,requestedAt:Date.now(),waiting:true,position:null};gpsJob=job;
  $('gpsPrevious').textContent=`Départ actuel : ${$('start').value.trim()||'non renseigné'}. Arrivée conservée : ${$('end').value.trim()||'non renseignée'}.`;
+ gpsCompareSetup(job);
  $('gpsStatus').textContent='Recherche ponctuelle de la position…';$('gpsFixInfo').hidden=true;$('gpsImprecise').hidden=true;$('gpsAcceptImprecise').checked=false;$('gpsConfirm').disabled=true;$('gpsRetry').disabled=true;
  if(!$('gpsDialog').open)$('gpsDialog').showModal();$('gpsCancel').focus();
  if(!navigator.geolocation){job.waiting=false;$('gpsStatus').textContent='Géolocalisation non disponible dans ce navigateur. La saisie manuelle reste disponible.';$('gpsRetry').disabled=false;return}
  job.timeout=setTimeout(()=>gpsError(job,3),16000);job.timer=setInterval(()=>{if(gpsIsCurrent(job)&&job.position)showGpsProposal(job)},1000);
  try{navigator.geolocation.getCurrentPosition(position=>{
-  if(!gpsIsCurrent(job)||!job.waiting)return;clearTimeout(job.timeout);job.waiting=false;job.position=position;$('gpsRetry').disabled=false;showGpsProposal(job);
+  if(!gpsIsCurrent(job)||!job.waiting)return;
+  if(job.guide&&Date.now()-job.requestedAt>=16000){gpsError(job,3);return}
+  clearTimeout(job.timeout);job.waiting=false;job.position=position;$('gpsRetry').disabled=false;showGpsProposal(job);
  },error=>gpsError(job,error?.code),{enableHighAccuracy:true,timeout:15000,maximumAge:0})}catch{gpsError(job,0)}
+}
+// Calculate against the already resolved arrival and the original provider.
+// Keep the previous preparation intact until the new route has been validated.
+async function replacePreviewDeparture(job){
+ const fix=job.state.fix,a=[fix.lat,fix.lon],b=trip.b.slice(),routing=structuredClone(trip.routing),end=trip.places.end;
+ const controller=job.controller=new AbortController();
+ const current=()=>gpsIsCurrent(job)&&!controller.signal.aborted;
+ $('gpsConfirm').disabled=$('gpsRetry').disabled=true;
+ $('gpsImprecise').hidden=$('gpsResetChoice').hidden=true;
+ $('gpsStatus').textContent='Calcul en cours… Le trajet précédent est conservé en attendant.';
+ $('gpsCancel').focus();
+ let base;
+ try{
+  function validate(){
+   if(navigator.onLine===false)throw Error('Connexion indisponible.');
+   if(!gpsPosition(job.position,Date.now()).valid)throw Error('Position à revérifier.');
+   if(!guidanceSameData(routing,routingPreferences())||collectTripErrors().length)
+    throw Error('Vérifier les options et les horaires du trajet.');
+   const limit=departureInstant($('routeArriveBy').value).instant;
+   if(currentDeparture().automatic&&Number.isFinite(limit)&&Date.now()>limit)throw Error('Heure limite dépassée.');
+  }
+  validate();
+  base=await route([a,b],true,true,routing,current,controller.signal,true);
+  if(!current())return;
+  validate();
+  if(!hasRouteMetrics(base)||!hasRouteGeometry(base))throw Error('Tracé incomplet.');
+  const points=base.geometry.coordinates;
+  if([a,b].some(([lat,lon],i)=>{
+   const [x,y]=i?points.at(-1):points[0];
+   return guideDistance([lat,lon],[y,x])>0.5;
+  }))throw Error('Le tracé ne rejoint pas les points demandés à 500 m près.');
+ }catch(e){
+  if(!current())return;
+  job.controller=null;job.position=null;job.state=null;
+  $('gpsRetry').disabled=false;
+  $('gpsStatus').textContent='Trajet conservé. '+e.message;
+  health('hRoute','err','routage ✕');return;
+ }
+ job.controller=null;
+ cancelGps();guidanceClose();clearResults();resetRange();clearRememberedInput('start');
+ setGpsDeparture(fix);
+ if(currentDeparture().automatic){useCurrentDeparture();refreshArrival()}
+ clearTripErrors();
+ displayTrip(base,routing,a,b,{label:'Ma position'},{label:end});
+ lock(false);
+ setStatus('Départ GPS actualisé. Vérifier le nouveau trajet et les arrêts avant de démarrer.','ok');
+ $('summary').scrollIntoView({block:'center',behavior:'instant'});
+ $('guidanceOpen').focus();
+ if($('costPriority').getAttribute('aria-pressed')==='true')openCostChoices();
+}
+function setGpsDeparture(fix){
+ currentFix={...fix};currentPos=[fix.lat,fix.lon];$('start').value='Ma position';updateGpsOrigin();
 }
 function adoptGps(){
  const job=gpsJob;if(!job||!gpsIsCurrent(job)||!job.position)return;showGpsProposal(job);
- if(!job.state.valid||job.state.imprecise&&!$('gpsAcceptImprecise').checked)return;
+ if(job.controller||!job.state.valid||job.state.imprecise&&!$('gpsAcceptImprecise').checked)return;
+ if(job.guide){
+  if(!$('gpsConfirm').disabled&&!$('gpsConfirm').hidden)replacePreviewDeparture(job);
+  return;
+ }
  const fix=job.state.fix;cancelGps();clearResults();resetRange();clearRememberedInput('start');
- currentFix={...fix};currentPos=[fix.lat,fix.lon];$('start').value='Ma position';updateGpsOrigin();
+ setGpsDeparture(fix);
  setStatus('Nouveau départ confirmé. Recalculer le trajet ; l’autonomie est à renseigner à nouveau.','ok');$('goBtn').focus();
 }
 function initPwa(){
@@ -9307,8 +9445,10 @@ function bind(){
   $('cancelTripBtn').addEventListener('click',()=>cancelTripSearch());
   for(const event of ['input','change'])$('sheet').addEventListener(event,e=>{if(tripRun&&tripRun.revision!==tripSearchSignature()&&!['maxWalkKm','walkRule'].includes(e.target.id))cancelTripSearch('Paramètres modifiés : calcul annulé. Relancer la recherche.')},true);
   bindPreparationNavigation();bindMapNavigation();
-  $("goBtn").addEventListener("click",submitCurrentMode);$("gpsBtn").addEventListener("click",gps);
-  $('gpsCancel').addEventListener('click',()=>cancelGps());$('gpsClose').addEventListener('click',()=>cancelGps());$('gpsRetry').addEventListener('click',gps);$('gpsConfirm').addEventListener('click',adoptGps);
+  $("goBtn").addEventListener("click",submitCurrentMode);$("gpsBtn").addEventListener("click",()=>gps());
+  $('previewOriginCheck').addEventListener('click',()=>{if(guidance)gps(guidance)});
+  $('gpsResetConfirmed').addEventListener('change',()=>{if(gpsJob?.guide)showGpsProposal(gpsJob)});
+  $('gpsCancel').addEventListener('click',()=>cancelGps());$('gpsClose').addEventListener('click',()=>cancelGps());$('gpsRetry').addEventListener('click',()=>{if(gpsJob&&gpsIsCurrent(gpsJob))gps(gpsJob.guide)});$('gpsConfirm').addEventListener('click',adoptGps);
   $('gpsAcceptImprecise').addEventListener('change',()=>{if(gpsJob)showGpsProposal(gpsJob)});
   $('gpsDialog').addEventListener('cancel',e=>{e.preventDefault();cancelGps()});$('gpsDialog').addEventListener('close',()=>{if(!$('gpsDialog').open)cancelGps(false)});
   for(const event of ['input','change'])$('sheet').addEventListener(event,()=>{if(gpsJob)cancelGps()},true);
@@ -14177,6 +14317,7 @@ async function guidanceWake(g){
  }
 }
 function guidanceVisibility(){
+ if(document.hidden&&gpsJob?.guide)cancelGps();
  if(voiceSetup&&document.hidden)guidanceSilence(voiceSetup);
  const g=guidance;if(!g)return;
  if(document.hidden){
@@ -15185,7 +15326,7 @@ function guidanceWatch(g,requireFresh=false){
 }
 async function guidanceStart(){
  const g=guidance;if(!g||g.loading||!guidanceCurrent(g)||['stop','arrived'].includes(g.state?.status))return;
- if(g.skip||g.fuel||g.sheet||g.bookPanel||g.rangeJob||$('guidanceRangeDialog').open)return;
+ if(gpsJob?.guide||g.skip||g.fuel||g.sheet||g.bookPanel||g.rangeJob||$('guidanceRangeDialog').open)return;
  if(g.model){
   if(!g.paused||document.hidden)return;
   if(g.stationHold?.decision==='review')g.acceptedWindow={rule:nextStationRule(g),state:g.stationHold.opening.state};
@@ -15268,6 +15409,7 @@ async function guidanceRecalculate(){
  finally{if(ownsJob()){g.recalculation=null;g.loading=false;g.controller=null;guidanceRender(g);}}
 }
 function guidanceClosePanels(){
+ if(gpsJob?.guide)cancelGps();
  guidancePlaceReset();
  routeBookClose(false);stopSheetClose(false);skipClose(false);
  if($('roadInfoDialog').open)$('roadInfoDialog').close();
@@ -15277,7 +15419,7 @@ function guidanceClose(){
  guidanceClosePanels();
  const g=guidance;if(!g)return;guidance=null;guidanceMore(false);guidanceSourceRender(null);g.epoch++;g.controller?.abort();guidanceReleaseWatch(g);clearInterval(g.timer);guidanceRemoveMap(g);guidanceMapNotice('ready');
  $('guidanceAccess').hidden=true;$('guidanceAccess').replaceChildren();
- $('guidancePreview').hidden=true;$('previewPlaces').replaceChildren();$('previewTrace').querySelector('polyline').removeAttribute('points');
+ gpsPreview(null);$('guidancePreview').hidden=true;$('previewPlaces').replaceChildren();$('previewTrace').querySelector('polyline').removeAttribute('points');
  $('guidanceTarget').open=false;$('guidanceTarget').hidden=true;$('guidanceTitle').classList.remove('sr-only');
  for(const id of ['guidanceTargetTitle','guidanceTargetDistance','guidanceTargetTime','guidanceTargetEstimate','guidanceTargetName','guidanceTargetAccess','guidanceTargetUpcoming'])$(id).replaceChildren();
  $('guidanceStepsTitle').hidden=true;$('guidanceSteps').hidden=true;
@@ -15331,7 +15473,7 @@ function guidanceOpen(){
  g.preparedAt=binding.prepared.plan?binding.prepared.plan.calculatedAt:trip?.calculatedAt;
  seedGuidanceStations(g);
  guidanceMore(false);$('guidanceSettings').open=false;$('guidanceInfo').open=false;$('guidanceVoice').checked=false;$('guidanceAwake').checked=true;guidanceScreen(g,'ready');$('guidanceSummary').textContent=owner.label+' · '+routingLabel(owner.routing);
- prepareGuidancePreview(owner);guidanceVoiceControls();$('guidanceDialog').showModal();guidanceRender(g);
+ prepareGuidancePreview(owner);gpsPreview(g);guidanceVoiceControls();$('guidanceDialog').showModal();guidanceRender(g);
  const holdRange=!$('guidanceMultiRange').hidden&&$('guidanceMultiRange').dataset.kind==='blocked';
  (holdRange?$('guidanceMultiRange'):$('guidanceStart').disabled?($('guidanceStationReview').hidden?$('guidanceClose'):$('guidanceStationReview')):$('guidanceStart')).focus();
  g.timer=setInterval(()=>{if(guidance!==g)return;
@@ -18154,7 +18296,7 @@ function updatePreviewClock(owner,now){
  const departure=currentDeparture(now);
  const duration=owner.route.duration;
  const notes=[];
- if(!multiActive&&departure.stale)notes.push('Départ à actualiser');
+ if(!multiActive&&departure.stale)notes.push(previewGpsFix(guidance)?'Horaire à actualiser':'Départ à actualiser');
  else if(!multiActive&&departure.instant!==null&&departure.instant>now+60000)notes.push('Départ prévu à '+departureTimeText(departure.instant,now));
  if(Number.isFinite(duration)&&duration>=0)notes.push('En partant maintenant, arrivée ≈ '+departureTimeText(now+duration*1000,now));
  const value=notes.join(' · ');

@@ -828,6 +828,26 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 .departure .preparation-links{margin-top:12px}
 #guidancePreview{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:16px;margin-block:12px;border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow-wrap:anywhere}
 .preview-plan{flex:1 1 16rem;min-width:0}
+#previewOrigin{
+ order:-1;flex:1 1 100%;display:flex;align-items:center;justify-content:space-between;
+ gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:10px;
+}
+#previewOriginFix{display:block;color:var(--muted);font-size:.875rem;line-height:1.45;margin-top:3px}
+#previewOriginCheck{margin:0;color:#c5e4ff;background:#102942;border:1px solid #94caff}
+#gpsOffset{font-weight:700}
+#gpsDialog .dialog-actions button,#previewOriginCheck{min-height:46px;white-space:normal;overflow-wrap:anywhere;min-width:0}
+#gpsDialog .dialog-actions button{flex:1 1 10rem}
+#gpsDialog .dialog-heading{align-items:flex-start}
+#gpsDialog h2{font-size:1.15rem;overflow-wrap:anywhere}
+#gpsDialog #gpsClose{flex:none;min-height:46px;min-width:46px}
+#gpsDialog .check-label{min-height:46px}
+#gpsDialog #gpsConfirm{color:#09090e}
+#gpsDialog{scroll-padding-top:6rem}
+@media(max-width:600px){
+ #previewOriginCheck{width:100%}
+ #guidancePreview:has(#previewOrigin:not([hidden])) #previewTrace{height:80px}
+}
+@media(max-height:500px){#gpsDialog .dialog-heading{position:static}}
 .preview-route{flex:0 1 12rem;margin-inline:auto}
 .preview-route:has([hidden]){display:none}
 #previewTrace{display:block;width:100%;background:#102942;border-radius:10px;padding:10px}

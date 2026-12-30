@@ -624,6 +624,10 @@
    <polyline fill="none" stroke="#88c6ff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
    <circle r="23" stroke="#fff" stroke-width="8" fill="#115bbb"/><circle r="23" stroke="#fff" stroke-width="8" fill="#e79317"/>
   </svg></div>
+  <div id="previewOrigin" hidden>
+   <div><strong>📍 Départ GPS fixe</strong><small id="previewOriginFix"></small></div>
+   <button id="previewOriginCheck" type="button" class="ghost" aria-haspopup="dialog" aria-controls="gpsDialog" aria-describedby="previewOriginFix">Revérifier ma position</button>
+  </div>
   <div class="preview-plan"><strong id="previewMetrics"></strong><ol id="previewPlaces" aria-label="Lieux du parcours"></ol><span id="previewClock"></span><small id="previewDetails"></small><button type="button" class="ghost" id="guidanceMultiRange" hidden></button></div>
  </section>
  <p id="guidanceAccess" class="opening-readout" role="status" tabindex="-1" hidden></p>
@@ -999,8 +1003,11 @@
   <p id="gpsPrevious"></p><p id="gpsStatus" class="note" role="status"></p>
   <div id="gpsFixInfo" hidden><p id="gpsCoordinates"></p><p id="gpsAccuracy"></p><p id="gpsObservedAt" class="note"></p></div>
   <label id="gpsImprecise" class="check-label" hidden><input id="gpsAcceptImprecise" type="checkbox"> Utiliser ce point malgré sa faible précision</label>
+  <p id="gpsOffset" hidden></p>
+  <p id="gpsRefreshEffect" class="note" hidden></p>
+  <label id="gpsResetChoice" class="check-label" hidden><input type="checkbox" id="gpsResetConfirmed"> <span id="gpsResetLabel"></span></label>
   <p id="gpsEffect" class="note">Confirmer remplace le départ et retire le trajet calculé, ses arrêts et son budget. L’arrivée et les préférences restent conservées. L’autonomie devra être renseignée à nouveau.</p>
-  <p class="note">Demande ponctuelle au navigateur, sans suivi permanent. Aucun calcul de trajet n’est lancé ici ; les coordonnées seront transmises au service de routage lors de la prochaine recherche volontaire. Annuler conserve le départ et le trajet actuels.</p>
+  <p id="gpsUsage" class="note">Demande ponctuelle au navigateur, sans suivi permanent. Aucun calcul de trajet n’est lancé ici ; les coordonnées seront transmises au service de routage lors de la prochaine recherche volontaire. Annuler conserve le départ et le trajet actuels.</p>
   <div class="dialog-actions"><button id="gpsCancel" class="ghost" type="button">Annuler</button><button id="gpsRetry" class="ghost" type="button">Demander une nouvelle position</button><button id="gpsConfirm" class="primary" type="button" disabled>Utiliser ce point comme départ</button></div>
 </dialog>
 <dialog id="placeDialog" aria-labelledby="placeTitle">
