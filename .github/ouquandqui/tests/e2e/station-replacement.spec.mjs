@@ -60,6 +60,7 @@ test('remplacement GPS • comparer sans l’ancienne station, reprendre et gard
  const paths=h.calls.slice(h.count).map(url=>new URL(url).pathname.split('/').at(-1));
  expect(paths).toEqual(['5,45;5.005,45.005','5,45;5.001,45;5.005,45.005','5,45;5.005,45.005','5,45;5.001,45;5.005,45.005']);
  await expect(name(page)).toContainText('Station B');
+ await expect(page.locator('#guidanceSourceChange')).toHaveText('Station remplacée');
  await expect(page.locator('#guidanceTargetUpcoming li')).toHaveCount(1);
  const n=await page.evaluate(()=>gpsTest.spoken.length);
  await fix(page,start,{watch:0,seconds:4});

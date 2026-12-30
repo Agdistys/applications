@@ -39,6 +39,7 @@ async function unchanged(page,h){
  await expect(page.locator('#guidanceTargetName')).toHaveText('Aire de repos des deux vallées');
  await expect(page.locator('#guidanceStart')).toBeVisible();
  expect(await watches(page)).toBe(h.watches);
+ await expect(page.locator('#guidanceSourceChange')).toHaveText('Trajet de départ');
  expect(await page.evaluate(()=>({storage:JSON.stringify({...localStorage}),route:navTest.route()}))).toEqual(h.before);
  expect(h.errors).toEqual([]);
 }
@@ -50,8 +51,11 @@ test('retrait GPS • garder les étapes suivantes sans réinjecter un arrêt d�
  await expect(page.locator('#skipRemaining li')).toHaveText(['Station · Point public 3','Destination · Point public 4']);
  expect(new URL(h.calls.at(-1)).pathname.split('/').at(-1)).toBe('5.001,45.001;5.004,45.004;5.005,45.005');
  expect(await watches(page)).toBe(h.watches);
+ await stamp(page,12);
  await page.locator('#skipConfirm').click();
  await expect(page.locator('#guidanceTargetName')).toHaveText('Point public 3');
+ await expect(page.locator('#guidanceSourceChange')).toHaveText('Station retirée');
+ await expect(page.locator('#guidanceSourceStamp')).toContainText('12:00:11');
  await expect(page.locator('#guidanceTargetUpcoming li')).toHaveText(['Destination · Point public 4']);
  await fix(page,first,{seconds:13});
  await expect(page.locator('#guidanceTripStats')).toBeVisible();
@@ -129,6 +133,8 @@ test('retrait GPS • calcul trop long et refus de la nouvelle surveillance cons
  await page.evaluate(()=>navigator.geolocation.watchPosition=()=>{throw Error('refus simulé')});
  await page.locator('#skipConfirm').click();
  await expect(page.locator('#skipStatus')).toContainText('indisponible');
+ await expect(page.locator('#guidanceSourceChange')).toHaveText('Trajet de départ');
+ await expect(page.locator('#guidanceSourceStamp')).toContainText('12:00:00');
  await page.locator('#skipClose').click();await unchanged(page,h);
 });
 test('retrait GPS • clavier, paysage et texte agrandi, aucun appel avant le calcul',async({page},info)=>{

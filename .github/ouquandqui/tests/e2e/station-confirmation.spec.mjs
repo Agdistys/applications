@@ -49,6 +49,7 @@ async function resume(page,h){
  await apply(page);
  await expect(page.locator('#guidanceFuelDialog')).toBeHidden();
  await expect(page.locator('#guidanceSummary')).toContainText('Station publique A');
+ await expect(page.locator('#guidanceSourceChange')).toHaveText('Station ajoutée');
  expect(await reads(page)).toBe(3);expect(await watches(page)).toBe(2);
  expect(h.errors).toEqual([]);expect(h.initial).toBe(h.fuelCalls);
 }

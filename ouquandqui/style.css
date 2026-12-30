@@ -364,12 +364,23 @@ html{scroll-padding-bottom:calc(var(--bottom-nav-height) + 12px)}
 #guidanceDialog #guidanceFuelOpen:is([data-range-action="search"],[data-range-action="replace"]){background:var(--gold);color:#09090e;border-color:var(--gold);font-weight:700}
 #guidanceRangeAlert[data-level="short"]{border-color:var(--red);color:var(--red);font-weight:700}
 #guidanceRangeAlert{margin:6px 0;border-left:3px solid #f3cd7a;padding:6px 10px;color:#f3cd7a}
+#guidanceSource{grid-column:1/-1;container:route-source / inline-size}
+#guidanceSource summary{flex-wrap:wrap;overflow-wrap:anywhere;font-weight:650;color:var(--text)}
+#guidanceSourceEngine{color:#8fffe1;font-size:.92em;max-width:100%}
+#guidanceSourceState{color:#bedbff;font-weight:650;margin:6px 0}
+#guidanceSource dl{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:8px 14px;line-height:1.4;margin:12px 0;overflow-wrap:anywhere}
+#guidanceSource dt{color:var(--muted)}
+#guidanceSource dd{margin:0;font-variant-numeric:tabular-nums}
+@container route-source (width < 26rem){
+ #guidanceSource dl{grid-template-columns:1fr;row-gap:2px}
+ #guidanceSource dt:not(:first-child){margin-top:8px}
+}
 #guidanceInfo ol{padding-left:24px}#guidanceInfo li{margin:8px 0}
 #guidanceStepsTitle:not([hidden])+span{display:none}
 #guidanceStepsTitle{font-weight:700;color:var(--text);overflow-wrap:anywhere}
-/* An expanded itinerary can be long. Keep its controls clear of the
+/* Expanded route details can be long. Keep controls clear of the
    destination banner, including at 200% text size. */
-#guidanceDialog:has(#guidanceMore:not([hidden]) #guidanceInfo[open]) .dialog-heading{position:relative;top:auto}
+#guidanceDialog:has(#guidanceMore:not([hidden]) :is(#guidanceInfo,#guidanceSource)[open]) .dialog-heading{position:relative;top:auto}
 /* Both views keep the complete route and the white casing in place. */
 .guidance-map:not([data-progress]) .guidance-ahead{display:none}
 .guidance-map[data-progress] .guidance-route{stroke:#53657c;stroke-width:4;stroke-dasharray:8 6;stroke-linecap:butt}
