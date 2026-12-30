@@ -9815,14 +9815,83 @@ function multiOpeningDetails(raw){
  if(!Array.isArray(raw.services)||raw.services.length>50)throw Error('Liste de services invalide.');
  return {point:multiPoint(raw.point),postalCode:nullable(raw.postalCode,20),hours:nullable(raw.hours,20000),automate:nullable(raw.automate,30),services:raw.services.map(x=>multiText(x,200))};
 }
+// BEGIN MULTI FUEL MODEL
+// The new reading belongs to the confirmed plan, never to the original
+// purchase assumptions. Older hours-only receipts keep their own format.
+function multiPumpBase(p,n){
+ return {fuel:p.fuel,id:n.id.slice(8),lat:n.point[0],lon:n.point[1],
+  price:n.price,updated:n.updated,receivedAt:n.receivedAt};
+}
+function multiPumpRecord(p,n,row,raw,moved=false){
+ const previous=p.stationChecks?.rows.find(r=>r.id===n.id)?.report;
+ const quote=raw?stationQuotes(raw).find(q=>q.fuel===p.fuel):null;
+ if(raw&&!quote)throw Error('Carburant non identifié.');
+ const data=raw?{quotes:[quote],receivedAt:row.checkedAt}:null;
+ const state=moved?'moved':raw?'verified':'failed';
+ const {latest,latestPrice,outage,moved:displaced}=stopVerificationRecord(multiPumpBase(p,n),previous,state,data);
+ return {...row,report:{quote,latest,latestPrice,outage,moved:displaced}};
+}
+function multiPumpValidate(r,p,n){
+ const f=r.report;
+ multiBudgetKeys(f,['quote','latest','latestPrice','outage','moved']);
+ const price=v=>v===null||Number.isFinite(v)&&v>0&&v<=10;
+ const stamp=v=>v===null||typeof v==='string'&&v.length<=80;
+ const fail=()=>{throw Error('Relevé de carburant incohérent.')};
+ if(typeof f.outage!=='boolean'||typeof f.moved!=='boolean'||!price(f.latestPrice)||
+    f.latest!==null&&(!Number.isSafeInteger(f.latest)||f.latest>Date.parse(r.checkedAt)))fail();
+ let quote=null;
+ if(r.status==='received'){
+  const q=f.quote;
+  multiBudgetKeys(q,['fuel','price','invalid','updated','outage','since']);
+  if(f.moved||q.fuel!==p.fuel||!/^station:[1-9]\d{0,14}$/.test(n.id)||
+     typeof q.invalid!=='boolean'||!stamp(q.updated)||!stamp(q.since)||!price(q.price)||
+     ![null,'temporary','permanent','reported'].includes(q.outage)||
+     q.outage&&(!f.outage||q.price!==null||q.invalid)||
+     q.price!==null&&(q.invalid||q.price<=.2||q.price>=4))fail();
+  quote={...q};
+  const date=priceInstant(q.updated);
+  if(q.price!==null&&date!==null&&date<=Date.parse(r.checkedAt)&&(f.latest===null||date>f.latest))fail();
+ }else if(f.quote!==null)fail();
+ const original=priceInstant(n.updated);
+ if(original!==null&&original<=priceInstant(n.receivedAt)&&
+    (f.latest===null||original>f.latest||original===f.latest&&n.price!==f.latestPrice))fail();
+ return {quote,latest:f.latest,latestPrice:f.latestPrice,outage:f.outage,moved:f.moved};
+}
+function multiPumpView(p,r,now,historical=false,invalid=false){
+ const n=p.nodes.find(n=>n.id===r.id),report=r.report;
+ const current=!historical&&!invalid&&multiOpeningFresh(p,now);
+ const snapshot=r.details?{...r.details,receivedAt:r.checkedAt,quotes:[report.quote]}:null;
+ const stop={station:multiPumpBase(p,n),terms:{criteria:{services:p.stationChecks.required}},accessSeconds:null};
+ const v=stopVerificationResult(stop,{...report,snapshot},false,null,now);
+ const missing=v.missing,blocked=v.blocked||(!current&&p.stationChecks.required.length>0);
+ const issue=v.outage?stopProblem(v):report.moved?'Position à vérifier.':
+  missing.length?'Service à confirmer · '+missing.join(', ')+'.':blocked?'Services à vérifier.':'';
+ const eligible=current&&v.eligible;
+ const reason=historical?'Copie historique · prix non actualisé.':
+  !current?'Consultation à renouveler.':issue||(!snapshot?'Prix non vérifié.':stopPriceNotice(v));
+ const amount=n.liters===0?0:eligible&&n.liters!==null?n.liters*v.active.price:null;
+ return {node:n,quote:report.quote,eligible,amount,reason,issue,blocked,current,delta:eligible?v.delta:null};
+}
+function multiPumpSummary(p,now,historical=false,invalid=false){
+ if(p?.stationChecks?.version!==2)return null;
+ const items=p.stationChecks.rows.map(row=>multiPumpView(p,row,now,historical,invalid));
+ const total=items.every(item=>item.amount!==null&&item.current)?items.reduce((sum,item)=>sum+item.amount,0):null;
+ const blocked=items.filter(item=>item.blocked);
+ return {items,total,blocked};
+}
+// END MULTI FUEL MODEL
 function multiValidateOpening(raw,p){
- multiBudgetKeys(raw,['version','source','binding','confirmedAt','rows']);if(raw.version!==1||raw.source!==MULTI_OPENING_SOURCE||raw.binding!==multiOpeningBinding(p))throw Error('Informations sans lien avec les stations du parcours.');
+ const full=raw.version===2,extra=full?['required']:[];
+ multiBudgetKeys(raw,['version','source','binding','confirmedAt','rows',...extra]);
+ if(full&&(!Array.isArray(raw.required)||raw.required.length>50||new Set(raw.required).size!==raw.required.length||
+    raw.required.some(t=>multiText(t,200)!==t)))throw Error('Services requis invalides.');
+ if(![1,2].includes(raw.version)||raw.source!==MULTI_OPENING_SOURCE||raw.binding!==multiOpeningBinding(p))throw Error('Informations sans lien avec les stations du parcours.');
  const confirmedAt=multiBudgetStamp(raw.confirmedAt),nodes=p.nodes.filter(n=>n.kind==='station');if(!Array.isArray(raw.rows)||raw.rows.length!==nodes.length)throw Error('Une réponse par station est requise.');
  if(p.savedAt&&Date.parse(confirmedAt)>Date.parse(p.savedAt))throw Error('Consultation postérieure à la sauvegarde.');
- const rows=raw.rows.map((r,i)=>{multiBudgetKeys(r,['id','checkedAt','status','details','reason']);if(r.id!==nodes[i].id||!['received','unavailable'].includes(r.status))throw Error('Identité ou état de station invalide.');const checkedAt=multiBudgetStamp(r.checkedAt);if(Date.parse(checkedAt)<Date.parse(p.calculatedAt)||Date.parse(checkedAt)>Date.parse(confirmedAt))throw Error('Chronologie de consultation incohérente.');
+ const rows=raw.rows.map((r,i)=>{multiBudgetKeys(r,['id','checkedAt','status','details','reason',...(full?['report']:[])]);if(r.id!==nodes[i].id||!['received','unavailable'].includes(r.status))throw Error('Identité ou état de station invalide.');const checkedAt=multiBudgetStamp(r.checkedAt);if(Date.parse(checkedAt)<Date.parse(p.calculatedAt)||Date.parse(checkedAt)>Date.parse(confirmedAt))throw Error('Chronologie de consultation incohérente.');
   const details=r.status==='received'?multiOpeningDetails(r.details):null;if(r.status==='unavailable'&&r.details!==null||r.status==='received'&&r.reason!==null)throw Error('Réponse de station incohérente.');if(details&&multiNear(details.point,nodes[i].point)>1)throw Error('Position source différente de la station calculée.');
-  return {id:r.id,checkedAt,status:r.status,details,reason:r.status==='unavailable'?multiText(r.reason,300):null};});
- return {version:1,source:raw.source,binding:raw.binding,confirmedAt,rows};
+  return {id:r.id,checkedAt,status:r.status,details,...(full?{report:multiPumpValidate(r,p,nodes[i])}:{}),reason:r.status==='unavailable'?multiText(r.reason,300):null};});
+ return {version:raw.version,source:raw.source,binding:raw.binding,confirmedAt,rows,...(full?{required:[...raw.required]}:{})};
 }
 function multiOpeningRecord(data,node,checkedAt){
  const id=node.id.startsWith('station:')?node.id.slice(8):null,rows=Array.isArray(data?.results)?data.results.filter(r=>String(r?.id)===id):[];
@@ -9831,7 +9900,7 @@ function multiOpeningRecord(data,node,checkedAt){
  const hours=r.horaires==null?null:typeof r.horaires==='string'?r.horaires:JSON.stringify(r.horaires),details=multiOpeningDetails({point,postalCode:typeof r.cp==='string'?r.cp:null,hours,automate:typeof r.horaires_automate_24_24==='string'?r.horaires_automate_24_24:null,services:Array.isArray(r.services_service)?r.services_service.filter(x=>typeof x==='string'&&x.trim()).map(x=>x.trim()):[]});
  return {id:node.id,checkedAt,status:'received',details,reason:null};
 }
-function multiOpeningProposal(raw,rows,confirmedAt){const p=multiValidatePlan(raw);p.version=5;p.timing=p.timing??null;p.budget=p.budget??null;p.sharing=p.sharing??null;p.stationChecks=multiValidateOpening({version:1,source:MULTI_OPENING_SOURCE,binding:multiOpeningBinding(p),confirmedAt,rows},p);return multiValidatePlan(p);}
+function multiOpeningProposal(raw,rows,confirmedAt,required=null){const p=multiValidatePlan(raw);p.version=5;p.timing=p.timing??null;p.budget=p.budget??null;p.sharing=p.sharing??null;p.stationChecks=multiValidateOpening({...(required===null?{version:1}:{version:2,required}),source:MULTI_OPENING_SOURCE,binding:multiOpeningBinding(p),confirmedAt,rows},p);return multiValidatePlan(p);}
 function multiOpeningFresh(p,now){return Number.isFinite(now)&&now>=Date.parse(p.stationChecks.confirmedAt)&&p.stationChecks.rows.every(r=>now-Date.parse(r.checkedAt)>=0&&now-Date.parse(r.checkedAt)<86400000);}
 function multiOpeningAssessment(p,row,now,historical=false,invalid=false){
  const index=p.nodes.findIndex(n=>n.id===row.id),arrival=multiSchedule(p).rows[index]?.arrival??null,base={state:'unknown',arrival,reason:''};
@@ -9929,6 +9998,7 @@ function multiMapSelect(entry,index,zoom=true){
  const labels={start:'Départ',end:'Arrivée',station:'Station carburant',pickup:'Prise en charge',dropoff:'Dépose'},leg=index?multiReview(p).legs[index-1]:null;
  const text=(index+1)+'. '+n.name+' · '+labels[n.kind]+'. '+(leg?fmt(leg.km,1)+' km et '+fmt(leg.minutes,1)+' min depuis l’étape '+index+' ; cumul '+fmt(leg.totalKm,1)+' km. ':'')+(n.kind==='station'?'Achat prévu : '+(n.liters===null?'inconnu':fmt(n.liters,1)+' L')+' ; pause : '+(n.pause===null?'inconnue':fmt(n.pause,1)+' min')+'. ':'')+(entry.historical?'Données conservées, sans actualisation.':'Données du calcul confirmé ou de son aperçu.');
  const row=p.stationChecks?.rows.find(r=>r.id===n.id);entry.host.querySelector('[data-multi-detail]').textContent=text+(p.timing?' '+multiTimingNode(p,index):'')+(row?' '+multiOpeningAssessment(p,row,Date.now(),entry.historical,entry.host.id==='multiActiveBody'?multiActive?.openingInvalid:multiState.openingInvalid).reason:'');
+ if(row?.report)entry.host.querySelector('[data-multi-detail]').textContent+=' · '+multiPumpView(p,row,Date.now(),entry.historical,entry.host.id==='multiActiveBody'?multiActive?.openingInvalid:multiState.openingInvalid).reason;
  if(entry.map&&zoom)entry.map.setView(n.point,Math.max(15,entry.map.getZoom()),{animate:false});
  entry.draw?.();
 }
@@ -10111,34 +10181,131 @@ function bindMultiSharing(){
  $('multiSharingApply').addEventListener('click',()=>{try{if(!multiSharingPending||!$('multiSharingAccept').checked)return;const p=multiSharingRead(),withoutDate=x=>JSON.stringify({...x,sharing:{...x.sharing,confirmedAt:''}});if(withoutDate(p)!==withoutDate(multiSharingPending))throw Error('Données modifiées : examiner à nouveau la répartition.');multiSharingCurrent(p);multiDismissAdoption();multiShowConfirmed(p);multiMessage('Répartition confirmée dans cette préparation. Enregistrer une copie ou adopter le parcours pour la conserver ou l’afficher. Aucun accord, paiement ou déplacement enregistré.');}catch(e){multiSharingInvalidate();$('multiSharingMessage').textContent=e.message;}});
 }
 
+function multiPumpMarkup(p,historical,invalid,now=Date.now()){
+ const summary=multiPumpSummary(p,now,historical,invalid);
+ if(!summary)return '';
+ const {items,blocked,total}=summary,esc=escapeHtml;
+ const lines=items.map((v,i)=>{
+  const {node,quote}=v;
+  const previous=node.price===null?'indisponible':fmt(node.price,3)+' €/L';
+  const date=quote?.price!=null&&priceInstant(quote.updated)!==null?stationParisDate(quote.updated):'';
+  const amount=v.current&&v.amount!==null?' · '+fmt(node.liters,1)+' L → '+fmt(v.amount)+' €':'';
+  return '<li data-pump-review="'+i+'"><strong>'+esc(node.name)+'</strong><p'+(v.eligible?'':' class="multi-warning"')+'>'+
+   esc(v.reason+amount)+'</p><small>Au calcul · '+esc(previous)+(date?' · Dernière fiche, prix déclaré le '+esc(date):'')+'</small></li>';
+ }).join('');
+ const fees=total===null?'Achats à vérifier · total inconnu':'Achats estimés avec ces prix · '+fmt(total)+' €';
+ return '<h5>⛽ '+esc(p.fuel)+' · '+(historical?'Lecture datée':blocked.length?'Arrêts à revoir · '+blocked.length:'Prix aux étapes')+'</h5>'+
+  (p.stationChecks.required.length?'<p>Services exigés · '+esc(p.stationChecks.required.join(', '))+'</p>':'')+
+  '<ol class="multi-pump-list">'+lines+'</ol><p><strong>'+fees+'</strong></p>'+
+  '<p class="note">Comparaison avec les prix du calcul initial. Le prix de référence saisi, le budget et le partage restent inchangés.</p>';
+}
+function multiPumpFields(p){
+ const prior=p.stationChecks?.required||[];
+ const nodes=new Set(p.nodes.filter(n=>n.kind==='station').map(n=>n.id));
+ const existing=p.stationChecks?.rows.flatMap(r=>r.details?.services||[])||[];
+ // The multi-stop picker also offers points received outside the ranked list.
+ const available=[...(stationSearch?.found?.stations||[]),...stationChecks()]
+  .filter(s=>nodes.has('station:'+s.id)).flatMap(s=>s.services||[]);
+ const choices=[...new Set([...prior,...existing,...available])].filter(s=>s.trim()&&s.length<=200).slice(0,50);
+ const box=$('multiRequirements');
+ box.hidden=!choices.length;
+ $('multiServices').innerHTML=choices.map(name=>'<label class="check-label"><input type="checkbox" value="'+
+  escapeHtml(name)+'" '+(prior.includes(name)?'checked':'')+'> '+escapeHtml(name)+'</label>').join('');
+ $('multiOpeningRefresh').hidden=p.stationChecks?.version===2||prior.length>0;
+}
+function multiPumpGate(now){
+ const plan=multiActive?.plan;
+ const report=multiPumpSummary(plan,now,false,multiActive?.openingInvalid);
+ if(!report)return null;
+ const blocked=report.blocked.length>0;
+ const alerts=blocked?report.blocked:report.items.filter(v=>!v.eligible);
+ if(!alerts.length)return null;
+ const item=alerts[0];
+ return {blocked,text:'⛽ '+item.node.name+' · '+(item.issue||item.reason)+
+  (alerts.length>1?' Autres stations à vérifier · '+(alerts.length-1)+'.':'')};
+}
+function refreshMultiPump(host,p,historical,invalid){
+ const panel=host.querySelector('[data-pump-summary]');
+ if(!panel)return;
+ const html=multiPumpMarkup(p,historical,invalid);
+ if(panel._content!==html){panel.innerHTML=html;panel._content=html}
+}
 function multiOpeningMarkup(p,historical=false,invalid=false){
  if(!p.stationChecks)return '';const esc=escapeHtml;
- return '<section data-multi-opening-summary aria-label="Horaires consultés des stations"><h4>'+(historical?'Informations de stations conservées':'Horaires habituels aux arrivées estimées')+'</h4><p>Consultation conservée le '+esc(multiTimeLabel(Date.parse(p.stationChecks.confirmedAt)))+'. Les dates ci-dessous sont des dates de consultation, pas de modification des horaires.</p>'+p.stationChecks.rows.map((r,i)=>{const n=p.nodes.find(n=>n.id===r.id),a=multiOpeningAssessment(p,r,Date.now(),historical,invalid),d=r.details,rows=d?hoursRows(d.hours):[];return '<article class="multi-leg"><h5>'+esc(n.name)+'</h5><p>Arrivée estimée : '+esc(multiTimeLabel(a.arrival))+'.</p><p data-multi-opening-result="'+i+'" data-opening="'+a.state+'">'+esc(a.reason)+'</p><p class="note">'+(d?'Données reçues':'Tentative de consultation')+' le '+esc(multiTimeLabel(Date.parse(r.checkedAt)))+'.</p>'+(d?'<details><summary>Horaires du guichet et services déclarés</summary><p>Automate 24 h/24 : '+(d.automate==='Oui'?'déclaré':d.automate==='Non'?'non déclaré':'non renseigné')+'. Le guichet, la boutique et l’automate sont distincts.</p>'+(rows.length?'<ul>'+rows.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>':'<p>Horaires du guichet non renseignés ou non interprétables.</p>')+'<p><strong>Services déclarés</strong></p>'+(d.services.length?'<ul>'+d.services.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>':'<p>Services non renseignés.</p>')+'</details>':'')+'</article>';}).join('')+'<p class="note">Déclarations hebdomadaires, sans contrôle des jours fériés ni des fermetures exceptionnelles. Un automate ne garantit ni le carburant choisi, ni le stock ou le fonctionnement. Horaires de la boutique et des services non qualifiés. Au-delà de 24 heures de consultation, renouveler volontairement la lecture ; aucun prix ni budget n’est actualisé ici.</p><a href="'+MULTI_OPENING_SOURCE+'" target="_blank" rel="noopener noreferrer">Source : données officielles des carburants</a></section>';
+ return '<section data-multi-opening-summary aria-label="Informations des stations">'+(p.stationChecks.version===2?'<div data-pump-summary>'+multiPumpMarkup(p,historical,invalid)+'</div>':'')+'<h4>'+(historical?'Informations de stations conservées':'Horaires habituels aux arrivées estimées')+'</h4><p>Consultation conservée le '+esc(multiTimeLabel(Date.parse(p.stationChecks.confirmedAt)))+'. Les dates ci-dessous sont des dates de consultation, pas de modification des horaires.</p>'+p.stationChecks.rows.map((r,i)=>{const n=p.nodes.find(n=>n.id===r.id),a=multiOpeningAssessment(p,r,Date.now(),historical,invalid),d=r.details,rows=d?hoursRows(d.hours):[];return '<article class="multi-leg"><h5>'+esc(n.name)+'</h5><p>Arrivée estimée : '+esc(multiTimeLabel(a.arrival))+'.</p><p data-multi-opening-result="'+i+'" data-opening="'+a.state+'">'+esc(a.reason)+'</p><p class="note">'+(d?'Données reçues':'Tentative de consultation')+' le '+esc(multiTimeLabel(Date.parse(r.checkedAt)))+'.</p>'+(d?'<details><summary>Horaires du guichet et services déclarés</summary><p>Automate 24 h/24 : '+(d.automate==='Oui'?'déclaré':d.automate==='Non'?'non déclaré':'non renseigné')+'. Le guichet, la boutique et l’automate sont distincts.</p>'+(rows.length?'<ul>'+rows.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>':'<p>Horaires du guichet non renseignés ou non interprétables.</p>')+'<p><strong>Services déclarés</strong></p>'+(d.services.length?'<ul>'+d.services.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>':'<p>Services non renseignés.</p>')+'</details>':'')+'</article>';}).join('')+'<p class="note">Déclarations hebdomadaires, sans contrôle des jours fériés ni des fermetures exceptionnelles. Un automate ne garantit ni le carburant choisi, ni le stock ou le fonctionnement. Horaires de la boutique et des services non qualifiés. Au-delà de 24 heures de consultation, renouveler volontairement la lecture ; le budget et les prix du calcul initial restent inchangés.</p><a href="'+MULTI_OPENING_SOURCE+'" target="_blank" rel="noopener noreferrer">Source : données officielles des carburants</a></section>';
 }
 let multiOpeningJob=null,multiOpeningPending=null;
-function multiResetOpening(){multiOpeningJob?.controller.abort();multiOpeningJob=null;multiOpeningPending=null;$('multiOpeningPanel').hidden=true;$('multiOpeningOpen').setAttribute('aria-expanded','false');$('multiOpeningRefresh').disabled=false;$('multiOpeningApply').hidden=true;$('multiOpeningApply').disabled=true;$('multiOpeningProposal').replaceChildren();}
+function multiResetOpening(){multiOpeningJob?.controller.abort();multiOpeningJob=null;multiOpeningPending=null;$('multiVerify').disabled=false;$('multiServiceOptions').disabled=false;$('multiOpeningPanel').hidden=true;$('multiOpeningOpen').setAttribute('aria-expanded','false');$('multiOpeningRefresh').disabled=false;$('multiOpeningApply').hidden=true;$('multiOpeningApply').disabled=true;$('multiOpeningProposal').replaceChildren();}
 function multiOpeningStart(){
- if(!multiState.confirmed||multiState.confirmedHistorical)return;multiResetTiming();multiResetBudget();multiResetSharing();multiDismissAdoption();multiResetOpening();$('multiOpeningPanel').hidden=false;$('multiOpeningOpen').setAttribute('aria-expanded','true');$('multiOpeningMessage').textContent='La dernière consultation conservée reste visible pendant la recherche. Aucun prix, budget, horaire du parcours ou copie enregistrée ne sera remplacé.';$('multiOpeningTitle').focus();
+ if(!multiState.confirmed||multiState.confirmedHistorical)return;multiResetTiming();multiResetBudget();multiResetSharing();multiDismissAdoption();multiResetOpening();$('multiOpeningPanel').hidden=false;$('multiOpeningOpen').setAttribute('aria-expanded','true');$('multiOpeningMessage').textContent='La lecture reste à confirmer. Le trajet et son budget sont conservés.';multiPumpFields(multiState.confirmed);$('multiOpeningTitle').focus();
 }
 function multiRefreshOpening(){
  const pairs=[[$('multiConfirmedBody'),multiState.confirmed,multiState,multiState.confirmedHistorical],[$('multiActiveBody'),multiActive?.plan,multiActive,false],[$('multiOpeningProposal'),multiOpeningPending?.plan,multiOpeningPending,false]];
- for(const [host,p,state,historical]of pairs){if(!p?.stationChecks)continue;if(!historical&&!multiOpeningFresh(p,Date.now()))state.openingInvalid=true;for(const result of host.querySelectorAll('[data-multi-opening-result]')){const r=p.stationChecks.rows[Number(result.dataset.multiOpeningResult)];if(!r)continue;const a=multiOpeningAssessment(p,r,Date.now(),historical,state.openingInvalid);result.textContent=a.reason;result.dataset.opening=a.state;}}
+ for(const [host,p,state,historical]of pairs){if(!p?.stationChecks)continue;if(!historical&&!multiOpeningFresh(p,Date.now()))state.openingInvalid=true;refreshMultiPump(host,p,historical,state.openingInvalid);for(const result of host.querySelectorAll('[data-multi-opening-result]')){const r=p.stationChecks.rows[Number(result.dataset.multiOpeningResult)];if(!r)continue;const a=multiOpeningAssessment(p,r,Date.now(),historical,state.openingInvalid);result.textContent=a.reason;result.dataset.opening=a.state;}}
  $('multiOpeningOpen').disabled=!multiState.confirmed||!!multiState.confirmedHistorical;if(multiOpeningPending?.openingInvalid)$('multiOpeningApply').disabled=true;
  for(const view of ['Confirmed','Active']){const entry=multiMaps.get(view);if(entry?.plan.stationChecks&&entry.selected!==null)multiMapSelect(entry,entry.selected,false);}
 }
-async function multiOpeningFetch(){
- const p=multiState.confirmed;if(!p||multiState.confirmedHistorical||multiOpeningJob)return;const job={controller:new AbortController(),binding:JSON.stringify(p)};multiOpeningJob=job;multiOpeningPending=null;$('multiOpeningProposal').replaceChildren();$('multiOpeningRefresh').disabled=true;$('multiOpeningApply').hidden=true;$('multiOpeningApply').disabled=true;const rows=[],nodes=p.nodes.filter(n=>n.kind==='station'),current=()=>multiOpeningJob===job&&!job.controller.signal.aborted&&$('multiDialog').open&&JSON.stringify(multiState.confirmed)===job.binding;
- try{for(const [i,n]of nodes.entries()){
-   if(!current())return;$('multiOpeningMessage').textContent='Consultation de la station '+(i+1)+' sur '+nodes.length+'…';
-   try{const id=n.id.startsWith('station:')?n.id.slice(8):null;if(!id)throw Error('Identifiant officiel absent.');const literal=/^\d+$/.test(id)?id:"'"+id.replaceAll("'","''")+"'",q=new URLSearchParams({limit:'2',where:'id='+literal,select:'id,cp,geom,horaires,horaires_automate_24_24,services_service'}),data=await getJSON(C.fuelApi+'?'+q,'Horaires de station',16000,job.controller.signal,null,'fuel');if(!current())return;rows.push(multiOpeningRecord(data,n,new Date().toISOString()));}
-   catch(e){if(!current())return;rows.push({id:n.id,checkedAt:new Date().toISOString(),status:'unavailable',details:null,reason:String(e.message||'Informations indisponibles.').slice(0,300)});}
+async function multiOpeningFetch(withFuel=false){
+ const p=multiState.confirmed;
+ if(!p||multiState.confirmedHistorical||multiOpeningJob)return;
+ const required=withFuel?[...$('multiServices').querySelectorAll('input:checked')].map(e=>e.value):null;
+ if(!withFuel&&(p.stationChecks?.version===2||$('multiServices').querySelector('input:checked')))return;
+ const job={controller:new AbortController(),binding:JSON.stringify(p)};
+ multiOpeningJob=job;multiOpeningPending=null;
+ $('multiOpeningProposal').replaceChildren();$('multiOpeningApply').hidden=true;$('multiOpeningApply').disabled=true;
+ const setBusy=busy=>{for(const id of ['multiOpeningRefresh','multiVerify','multiServiceOptions'])$(id).disabled=busy};
+ setBusy(true);
+ const rows=[],nodes=p.nodes.filter(n=>n.kind==='station');
+ const current=()=>multiOpeningJob===job&&!job.controller.signal.aborted&&$('multiDialog').open&&JSON.stringify(multiState.confirmed)===job.binding;
+ try{
+  for(const [i,n]of nodes.entries()){
+   if(!current())return;
+   $('multiOpeningMessage').textContent='Consultation de la station '+(i+1)+' sur '+nodes.length+'…';
+   let moved=false;
+   try{
+    const id=stopSheetIdentifier(n);
+    if(!id)throw Error('Identifiant officiel absent ou non vérifiable.');
+    const select=withFuel?stationFields:'id,cp,geom,horaires,horaires_automate_24_24,services_service';
+    const q=new URLSearchParams({limit:'2',where:'id='+id,select});
+    const data=await getJSON(C.fuelApi+'?'+q,'Fiche de station',16000,job.controller.signal,null,'fuel');
+    if(!current())return;
+    if(withFuel){
+     const result=savedStationLookup(data,multiPumpBase(p,n));
+     moved=result.state==='moved';
+     if(!result.row)throw Error(moved?'Position officielle différente. Point conservé.':'Station absente ou réponse non vérifiable.');
+    }
+    const row=multiOpeningRecord(data,n,new Date().toISOString());
+    const item=withFuel?multiPumpRecord(p,n,row,data.results[0]):row;
+    if(withFuel)multiPumpValidate(item,p,n);
+    rows.push(item);
+   }catch(e){
+    if(!current())return;
+    const row={id:n.id,checkedAt:new Date().toISOString(),status:'unavailable',details:null,
+     reason:String(e.brief||e.message||'Informations indisponibles.').slice(0,300)};
+    rows.push(withFuel?multiPumpRecord(p,n,row,null,moved):row);
+   }
   }
-  if(!current())return;const plan=multiOpeningProposal(p,rows,new Date().toISOString());multiOpeningPending={plan,binding:job.binding,openingInvalid:false};$('multiOpeningProposal').innerHTML=multiOpeningMarkup(plan).replace('Consultation conservée le','Proposition préparée le');$('multiOpeningApply').hidden=false;$('multiOpeningApply').disabled=false;$('multiOpeningMessage').textContent=rows.filter(r=>r.status==='received').length+' station(s) reçue(s) sur '+nodes.length+'. Examiner les informations avant de les conserver dans la préparation.';$('multiOpeningProposal').scrollIntoView({block:'nearest'});
- }catch(e){if(current())$('multiOpeningMessage').textContent=e.message;}finally{if(multiOpeningJob===job){multiOpeningJob=null;$('multiOpeningRefresh').disabled=false;}}
+  if(!current())return;
+  const plan=multiOpeningProposal(p,rows,new Date().toISOString(),required);
+  multiOpeningPending={plan,binding:job.binding,openingInvalid:false};
+  $('multiOpeningProposal').innerHTML=multiOpeningMarkup(plan).replace('Consultation conservée le','Proposition préparée le');
+  $('multiOpeningApply').hidden=false;$('multiOpeningApply').disabled=false;
+  $('multiOpeningMessage').textContent=rows.filter(r=>r.status==='received').length+' station(s) reçue(s) sur '+nodes.length+'. Examiner les informations avant de les conserver dans la préparation.';
+  $('multiOpeningProposal').scrollIntoView({block:'nearest'});
+ }catch(e){if(current())$('multiOpeningMessage').textContent=e.message}
+ finally{if(multiOpeningJob===job){multiOpeningJob=null;setBusy(false)}}
 }
 function bindMultiOpening(){
- $('multiOpeningOpen').addEventListener('click',multiOpeningStart);$('multiOpeningRefresh').addEventListener('click',multiOpeningFetch);$('multiOpeningCancel').addEventListener('click',()=>{multiResetOpening();$('multiOpeningOpen').focus();multiMessage('Consultation annulée. Les informations précédemment conservées restent intactes.');});
- $('multiOpeningApply').addEventListener('click',()=>{try{const v=multiOpeningPending;if(!v||multiState.confirmedHistorical||v.binding!==JSON.stringify(multiState.confirmed))throw Error('Parcours modifié : recommencer la consultation.');if(v.openingInvalid||!multiOpeningFresh(v.plan,Date.now()))throw Error('Consultation à renouveler avant conservation.');const p=multiOpeningProposal(multiState.confirmed,v.plan.stationChecks.rows,new Date().toISOString()),flags={budgetInvalid:multiState.budgetInvalid,sharingInvalid:multiState.sharingInvalid};multiState.openingInvalid=false;multiShowConfirmed(p);Object.assign(multiState,flags);multiRefreshBudget();multiMessage('Informations de stations conservées dans cette préparation. Enregistrer une copie pour les retrouver, ou adopter le parcours pour les afficher. Prix, budget et répartition inchangés.');}catch(e){$('multiOpeningMessage').textContent=e.message;}});
+ $('multiOpeningOpen').addEventListener('click',multiOpeningStart);$('multiOpeningRefresh').addEventListener('click',()=>multiOpeningFetch(false));
+ $('multiVerify').addEventListener('click',()=>multiOpeningFetch(true));
+ $('multiServices').addEventListener('change',()=>{
+  $('multiOpeningRefresh').hidden=multiState.confirmed?.stationChecks?.version===2||!!$('multiServices').querySelector('input:checked');
+  if(!multiOpeningPending)return;
+  multiOpeningPending=null;$('multiOpeningProposal').replaceChildren();$('multiOpeningApply').hidden=true;$('multiOpeningApply').disabled=true;
+  $('multiOpeningMessage').textContent='Services modifiés. Vérifier de nouveau les stations.';
+ });
+ $('multiOpeningCancel').addEventListener('click',()=>{multiResetOpening();$('multiOpeningOpen').focus();multiMessage('Consultation annulée. Les informations précédemment conservées restent intactes.');});
+ $('multiOpeningApply').addEventListener('click',()=>{try{const v=multiOpeningPending;if(!v||multiState.confirmedHistorical||v.binding!==JSON.stringify(multiState.confirmed))throw Error('Parcours modifié : recommencer la consultation.');if(v.openingInvalid||!multiOpeningFresh(v.plan,Date.now()))throw Error('Consultation à renouveler avant conservation.');const p=multiOpeningProposal(multiState.confirmed,v.plan.stationChecks.rows,new Date().toISOString(),v.plan.stationChecks.required??null),flags={budgetInvalid:multiState.budgetInvalid,sharingInvalid:multiState.sharingInvalid};multiState.openingInvalid=false;multiShowConfirmed(p);Object.assign(multiState,flags);multiRefreshBudget();multiMessage('Informations de stations conservées dans cette préparation. Enregistrer une copie pour les retrouver, ou adopter le parcours pour les afficher. Prix du calcul, budget et répartition inchangés.');}catch(e){$('multiOpeningMessage').textContent=e.message;}});
 }
 
 const multiState={draft:null,proposal:null,confirmed:null,controller:null,sequence:0,raw:null,store:{version:1,entries:[]},blocked:false,imported:null,sharingInvalid:false,openingInvalid:false};
@@ -10177,7 +10344,7 @@ function multiDraw(plan){
 }
 function multiDescription(p,historical=false,view='Preview',budgetInvalid=multiState.budgetInvalid){
  const v=multiReview(p),esc=escapeHtml,signed=x=>(x>0?'+':'')+fmt(x,1),status={within:'Dans la portée théorique, réserve conservée',reserve:'Réserve entamée selon la déclaration',unreachable:'Carburant déclaré insuffisant pour atteindre cette étape',unknown:'Autonomie inconnue'};
- return '<p><strong>'+esc(p.name)+'</strong> · '+esc(routingLabel(p.routing))+' · '+esc(p.fuel)+'</p><p class="note">Calcul du '+esc(new Date(p.calculatedAt).toLocaleString('fr-FR'))+(p.savedAt?' · enregistré le '+esc(new Date(p.savedAt).toLocaleString('fr-FR')):'')+'. '+(historical?'Lecture datée, prix et trajet non actualisés. ':'Aperçu du calcul demandé. ')+'IGN / BD TOPO ou OpenStreetMap / OSRM selon le moteur indiqué. '+(p.route.resourceVersion?'Données : '+esc(p.route.resourceVersion)+'.':'')+'</p>'+(p.timing?multiTimingMarkup(p,historical):'')+multiOpeningMarkup(p,historical,view==='Active'?false:multiState.openingInvalid)+multiMapMarkup(p,view)+'<p>Étapes numérotées dans l’ordre ci-dessous ; le schéma sans fond reste disponible. Accès, état des routes, ouverture et carburant disponible non garantis.</p><ol class="multi-map-list">'+p.nodes.map((n,i)=>'<li><button type="button" class="ghost" data-multi-focus="'+i+'" aria-pressed="false">'+(i+1)+'. '+esc(n.name)+'</button>'+(n.kind==='station'?' · achat '+(n.liters===null?'inconnu':fmt(n.liters,1)+' L')+' · pause '+(n.pause===null?'inconnue':fmt(n.pause,1)+' min'):'')+'</li>').join('')+'</ol><p><strong>'+fmt(p.route.distance/1000,1)+' km · '+fmt(p.route.duration/60,1)+' min de conduite</strong>. Pauses carburant : '+(v.pauses===null?'durée totale inconnue':fmt(v.pauses,1)+' min')+'. Conduite + pauses carburant : '+(v.totalSeconds===null?'inconnu':fmt(v.totalSeconds/60,1)+' min')+'. Hors autres pauses, embarquement et trafic en direct.</p><p>Écart au trajet de référence : '+signed((p.route.distance-p.reference.distance)/1000)+' km · '+signed((p.route.duration-p.reference.duration)/60)+' min de conduite.</p><h4>Autonomie par portion</h4><p>Consommation '+fmt(p.inputs.cons,1)+' L/100 km · départ '+(p.inputs.initial===null?'inconnu':fmt(p.inputs.initial,1)+' L')+' · capacité '+(p.inputs.capacity===null?'inconnue':fmt(p.inputs.capacity,1)+' L')+' · réserve '+fmt(p.inputs.reserve,1)+' km. Aucune quantité supposée remise à niveau.</p>'+v.legs.map((l,i)=>'<div class="multi-leg '+(l.status==='within'?'':'multi-alert')+'"><strong>'+(i+1)+' → '+(i+2)+' · '+esc(l.to)+'</strong><p>'+fmt(l.km,1)+' km · '+fmt(l.minutes,1)+' min · cumul '+fmt(l.totalKm,1)+' km.</p><p>'+status[l.status]+(l.arrival===null?'':' · reste théorique '+fmt(l.arrival,2)+' L')+'.'+(l.refill==='overflow'?' Achat prévu supérieur à la place disponible ; autonomie suivante inconnue.':l.refill==='unknown'?' Achat non renseigné ; autonomie suivante inconnue.':'')+'</p></div>').join('')+'<h4>Budget du parcours</h4><p>Carburant consommé estimé : '+fmt(v.consumed,2)+' L'+(v.fuelCost===null?' · prix de référence inconnu':' · '+fmt(v.fuelCost)+' € au prix déclaré de '+fmt(p.inputs.referencePrice,3)+' €/L')+'.</p><p>Achats aux stations : '+(v.allPurchases?fmt(v.subtotal)+' €':'incomplets · '+fmt(v.subtotal)+' € renseignés')+'. Prix reçus au calcul, soumis à actualisation. Ces achats ne sont pas ajoutés au coût du carburant consommé.</p>'+(p.budget?multiBudgetMarkup(p,historical,budgetInvalid):'<p class="multi-alert">Péages et autres frais non qualifiés pour ce parcours : budget total incomplet. Aucune ancienne confirmation de péage transférée.</p>')+multiSharingMarkup(p,historical,budgetInvalid||multiState.sharingInvalid)+(v.sharedDistance===null?'':'<p>Rencontres conservées : '+fmt(v.sharedDistance/1000,1)+' km partagés sur ce tracé. La répartition utilise la portion explicitement confirmée dans le partage des frais.</p>');
+ return '<p><strong>'+esc(p.name)+'</strong> · '+esc(routingLabel(p.routing))+' · '+esc(p.fuel)+'</p><p class="note">Calcul du '+esc(new Date(p.calculatedAt).toLocaleString('fr-FR'))+(p.savedAt?' · enregistré le '+esc(new Date(p.savedAt).toLocaleString('fr-FR')):'')+'. '+(historical?'Lecture datée, prix et trajet non actualisés. ':'Aperçu du calcul demandé. ')+'IGN / BD TOPO ou OpenStreetMap / OSRM selon le moteur indiqué. '+(p.route.resourceVersion?'Données : '+esc(p.route.resourceVersion)+'.':'')+'</p>'+(p.timing?multiTimingMarkup(p,historical):'')+multiOpeningMarkup(p,historical,view==='Active'?false:multiState.openingInvalid)+multiMapMarkup(p,view)+'<p>Étapes numérotées dans l’ordre ci-dessous ; le schéma sans fond reste disponible. Accès, état des routes, ouverture et carburant disponible non garantis.</p><ol class="multi-map-list">'+p.nodes.map((n,i)=>'<li><button type="button" class="ghost" data-multi-focus="'+i+'" aria-pressed="false">'+(i+1)+'. '+esc(n.name)+'</button>'+(n.kind==='station'?' · achat '+(n.liters===null?'inconnu':fmt(n.liters,1)+' L')+' · pause '+(n.pause===null?'inconnue':fmt(n.pause,1)+' min'):'')+'</li>').join('')+'</ol><p><strong>'+fmt(p.route.distance/1000,1)+' km · '+fmt(p.route.duration/60,1)+' min de conduite</strong>. Pauses carburant : '+(v.pauses===null?'durée totale inconnue':fmt(v.pauses,1)+' min')+'. Conduite + pauses carburant : '+(v.totalSeconds===null?'inconnu':fmt(v.totalSeconds/60,1)+' min')+'. Hors autres pauses, embarquement et trafic en direct.</p><p>Écart au trajet de référence : '+signed((p.route.distance-p.reference.distance)/1000)+' km · '+signed((p.route.duration-p.reference.duration)/60)+' min de conduite.</p><h4>Autonomie par portion</h4><p>Consommation '+fmt(p.inputs.cons,1)+' L/100 km · départ '+(p.inputs.initial===null?'inconnu':fmt(p.inputs.initial,1)+' L')+' · capacité '+(p.inputs.capacity===null?'inconnue':fmt(p.inputs.capacity,1)+' L')+' · réserve '+fmt(p.inputs.reserve,1)+' km. Aucune quantité supposée remise à niveau.</p>'+v.legs.map((l,i)=>'<div class="multi-leg '+(l.status==='within'?'':'multi-alert')+'"><strong>'+(i+1)+' → '+(i+2)+' · '+esc(l.to)+'</strong><p>'+fmt(l.km,1)+' km · '+fmt(l.minutes,1)+' min · cumul '+fmt(l.totalKm,1)+' km.</p><p>'+status[l.status]+(l.arrival===null?'':' · reste théorique '+fmt(l.arrival,2)+' L')+'.'+(l.refill==='overflow'?' Achat prévu supérieur à la place disponible ; autonomie suivante inconnue.':l.refill==='unknown'?' Achat non renseigné ; autonomie suivante inconnue.':'')+'</p></div>').join('')+'<h4>Budget du parcours</h4><p>Carburant consommé estimé : '+fmt(v.consumed,2)+' L'+(v.fuelCost===null?' · prix de référence inconnu':' · '+fmt(v.fuelCost)+' € au prix déclaré de '+fmt(p.inputs.referencePrice,3)+' €/L')+'.</p><p>Achats aux stations au calcul initial · '+(v.allPurchases?fmt(v.subtotal)+' €':'incomplets · '+fmt(v.subtotal)+' € renseignés')+'. Prix reçus au calcul, soumis à actualisation. Ces achats ne sont pas ajoutés au coût du carburant consommé.</p>'+(p.budget?multiBudgetMarkup(p,historical,budgetInvalid):'<p class="multi-alert">Péages et autres frais non qualifiés pour ce parcours : budget total incomplet. Aucune ancienne confirmation de péage transférée.</p>')+multiSharingMarkup(p,historical,budgetInvalid||multiState.sharingInvalid)+(v.sharedDistance===null?'':'<p>Rencontres conservées : '+fmt(v.sharedDistance/1000,1)+' km partagés sur ce tracé. La répartition utilise la portion explicitement confirmée dans le partage des frais.</p>');
 }
 async function multiCalculate(){
  const d=multiState.draft;if(!d)return;multiInvalidate();const sequence=multiState.sequence,controller=new AbortController();multiState.controller=controller;
@@ -10234,7 +10401,7 @@ function multiOfferAdoption(){
 }
 function multiActiveMarkup(p){
  const description=multiDescription(p,false,'Active',false).replaceAll('<h4>','<h2>').replaceAll('</h4>','</h2>');const v=multiReview(p),summary='<div class="summary" aria-label="Résumé du parcours"><div class="metric"><b>'+fmt(p.route.distance/1000,1)+' km</b><small>'+p.nodes.filter(n=>n.kind==="station").length+' stations</small></div><div class="metric"><b>'+(v.totalSeconds===null?'Inconnue':fmt(v.totalSeconds/60,1)+' min')+'</b><small>conduite et pauses carburant</small></div></div>';
- return '<section id="multiActiveSheet" class="sheet" aria-labelledby="multiActiveTitle"><h1 id="multiActiveTitle" tabindex="-1">Mon trajet à plusieurs arrêts</h1>'+summary+(p.timing?'<p data-multi-timing-headline>'+escapeHtml(multiTimingHeadline(p))+'</p>':'')+'<p class="note">Réglages et budget propres à ce parcours. Enregistrer une copie pour le conserver.</p><div class="dialog-actions"><button type="button" class="ghost" data-multi-active="map">Voir la carte des étapes</button><button type="button" class="ghost" data-multi-active="return">Revenir à la préparation de référence</button></div><p id="multiActiveStatus" role="status"></p><div class="dialog-actions"><button type="button" class="ghost" data-multi-active="prepare">Préparation et budget</button><button type="button" class="ghost" data-multi-active="timing">Départ et pauses</button><button type="button" class="ghost" data-multi-active="sharing">Partager les frais</button><button type="button" class="ghost" data-multi-active="opening">Horaires et services des stations</button><button type="button" class="ghost" data-multi-active="modes">Comparer les autres modes</button><button type="button" class="primary" data-multi-active="guidance">Guidage GPS dans OùQuandQui</button><button type="button" class="ghost" data-multi-active="navigation">Préparer la navigation</button><button type="button" class="ghost" data-multi-active="gpx">Exporter ce tracé · GPX</button><button type="button" class="ghost" data-multi-active="json">Exporter ce parcours · JSON</button><button type="button" class="ghost" data-multi-active="journal">Déclarer un déplacement effectué</button></div>'+description+'</section><section id="multiActiveMapArea" class="map-area" aria-labelledby="multiActiveMapTitle"><div class="map-navigation"><h2 id="multiActiveMapTitle" tabindex="-1">Carte du parcours à plusieurs arrêts</h2><button type="button" class="ghost" data-multi-active="list">Revenir aux étapes et au budget</button></div></section>';
+ return '<section id="multiActiveSheet" class="sheet" aria-labelledby="multiActiveTitle"><h1 id="multiActiveTitle" tabindex="-1">Mon trajet à plusieurs arrêts</h1>'+summary+(p.timing?'<p data-multi-timing-headline>'+escapeHtml(multiTimingHeadline(p))+'</p>':'')+'<p class="note">Réglages et budget propres à ce parcours. Enregistrer une copie pour le conserver.</p><div class="dialog-actions"><button type="button" class="ghost" data-multi-active="map">Voir la carte des étapes</button><button type="button" class="ghost" data-multi-active="return">Revenir à la préparation de référence</button></div><p id="multiActiveStatus" role="status"></p><div class="dialog-actions"><button type="button" class="ghost" data-multi-active="prepare">Préparation et budget</button><button type="button" class="ghost" data-multi-active="timing">Départ et pauses</button><button type="button" class="ghost" data-multi-active="sharing">Partager les frais</button><button type="button" class="ghost" data-multi-active="opening">⛽ Vérifier les stations</button><button type="button" class="ghost" data-multi-active="modes">Comparer les autres modes</button><button type="button" class="primary" data-multi-active="guidance">Guidage GPS dans OùQuandQui</button><button type="button" class="ghost" data-multi-active="navigation">Préparer la navigation</button><button type="button" class="ghost" data-multi-active="gpx">Exporter ce tracé · GPX</button><button type="button" class="ghost" data-multi-active="json">Exporter ce parcours · JSON</button><button type="button" class="ghost" data-multi-active="journal">Déclarer un déplacement effectué</button></div>'+description+'</section><section id="multiActiveMapArea" class="map-area" aria-labelledby="multiActiveMapTitle"><div class="map-navigation"><h2 id="multiActiveMapTitle" tabindex="-1">Carte du parcours à plusieurs arrêts</h2><button type="button" class="ghost" data-multi-active="list">Revenir aux étapes et au budget</button></div></section>';
 }
 function multiRenderActive(markup){
  const host=$('multiActiveBody');multiDisposeMap('Active');host.innerHTML=markup;host.querySelector('#multiActiveMapArea').append(host.querySelector('.multi-cartography'));
@@ -13314,7 +13481,8 @@ function seedGuidanceStations(g){
    const row=plan.stationChecks?.rows.find(r=>r.id===node.id),d=row?.details;
    if(d&&row.status==='received'){
     const previous=multiOpeningAssessment(plan,row,Date.now(),false,multiActive.openingInvalid);
-    rememberGuidanceStation(g,node,{...d,lat:d.point[0],lon:d.point[1],fuel:plan.fuel},false,'multi',previous.state);
+    rememberGuidanceStation(g,node,{...d,lat:d.point[0],lon:d.point[1],fuel:plan.fuel},false,'multi',previous.state,
+     plan.stationChecks.required?.length?{services:plan.stationChecks.required}:null);
    }
   }
  }else if(selectedStop){
@@ -13458,10 +13626,17 @@ function guidanceStationReadout(g,now=Date.now()){
  const warn=!!opening&&opening.state!=='compatible';
  const hoursBlocked=warn&&$('stationOpeningFilter').value==='compatible';
  const stationIssue=opening&&checkedStop(now);
- const hold=stationIssue?.blocked;
+ const multiGate=!g.model&&multiActive&&multiPumpGate(now);
+ const hold=stationIssue?.blocked||multiGate?.blocked;
  const blocked=hoursBlocked||access?.kind==='blocked'||!!hold;
- node.hidden=!opening||pending;
- review.hidden=(!warn&&!access&&!hold)||pending;
+ node.hidden=(!opening&&!multiGate)||pending;
+ review.hidden=(!warn&&!access&&!hold&&!multiGate)||pending;
+ if(multiGate&&!pending){
+  node.textContent=multiGate.text+(hold?' Revoir les étapes avant de démarrer.':'');
+  node.dataset.state=hold?'blocked':'unknown';
+  review.textContent='Revoir les stations';
+  if(g.paused)$('guidanceInstruction').textContent=hold?'Station à revoir':'Vérification conseillée';
+ }
  if(opening&&!pending){
   const at=opening.arrival===null?'Arrivée inconnue':departureTimeText(opening.arrival,now);
   const label=opening.state==='outside'?'Hors horaires déclarés':opening.state==='unknown'?'Ouverture à vérifier':opening.reason;
@@ -13775,6 +13950,7 @@ async function guidanceStart(){
     return;
    }
   }
+  if(multiActive&&multiPumpGate(Date.now())?.blocked){g.state={status:'error',message:'Stations à vérifier. GPS inactif.'};return}
   g.accessCandidate=null;g.accessCheck=null;
   Object.assign(g,data);g.spoken=null;guidanceMore(false);$('guidanceSettings').open=false;
   guidanceStepsRender(g);g.loading=false;guidanceMapDraw(g,true);guidanceWatch(g);
@@ -14228,7 +14404,9 @@ function bindGuidance(){
   const g=guidance;
   if(!g||g.skip||g.loading||!guidanceCurrent(g)||(g.model&&!g.stationHold))return;
   if(g.hasAddedStation&&!confirm('Quitter le guidage et revenir au trajet initial ? Les arrêts ajoutés pendant le guidage ne seront pas conservés.'))return;
+  const reviewMulti=!g.model&&multiActive?.plan.stationChecks?.version===2;
   guidanceClose();
+  if(reviewMulti){multiOpenActive();multiOpeningStart();return}
   if(!multiActive&&selectedStop){selectTab('stations');refreshStationClock();focusStationField(checkedStop()?'verifyStop':'removeStopBtn')}
  });
  $('guidanceReturn').addEventListener('click',guidanceClose);

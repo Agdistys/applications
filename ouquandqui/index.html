@@ -1420,12 +1420,16 @@
   <button id="multiNavigation" type="button" class="primary" aria-expanded="false" aria-controls="multiNavigationPanel">Préparer la navigation</button>
   <section id="multiNavigationPanel" hidden aria-labelledby="multiNavigationTitle"><h4 id="multiNavigationTitle" tabindex="-1">Ouvrir un outil de navigation</h4><p id="multiNavigationContext"></p><p id="multiNavigationLimit"></p><p id="multiNavigationPreferences" class="multi-alert"></p><label class="check-label"><input id="multiNavigationConsent" type="checkbox"> J’ai vérifié l’ordre des étapes et les limites ; activer les liens qui transmettent les lieux au service choisi</label><div id="multiNavigationLinks"></div><p class="note">Le trajet exact reste disponible dans l’export GPX. L’ouverture d’un lien ne confirme ni une étape visitée ni un déplacement effectué.</p></section>
   <div class="dialog-actions"><button id="multiEdit" type="button" class="ghost">Modifier une copie et recalculer</button><button id="multiGpx" type="button" class="ghost">Exporter ce tracé · GPX</button><button id="multiJson" type="button" class="ghost">Exporter ce parcours · JSON</button></div>
-  <button id="multiOpeningOpen" type="button" class="ghost" aria-expanded="false" aria-controls="multiOpeningPanel">Consulter les horaires et services des stations</button>
+  <button id="multiOpeningOpen" type="button" class="ghost" aria-expanded="false" aria-controls="multiOpeningPanel">⛽ Vérifier les stations</button>
   <section id="multiOpeningPanel" hidden aria-labelledby="multiOpeningTitle">
-   <h4 id="multiOpeningTitle" tabindex="-1">Stations aux heures d’arrivée</h4>
-   <p>La consultation envoie uniquement les identifiants des stations au service officiel des carburants. Elle lit les horaires habituels du guichet, l’automate déclaré et les services, sans modifier les prix ni le parcours.</p>
+   <h4 id="multiOpeningTitle" tabindex="-1">Prix, horaires et services</h4>
+   <details id="multiRequirements" hidden><summary>Services exigés à chaque arrêt</summary>
+    <fieldset id="multiServiceOptions"><legend>Un service non confirmé impose de revoir l’arrêt</legend><div id="multiServices"></div></fieldset>
+   </details>
+   <p class="note">Seuls les numéros des stations sont envoyés au service officiel des carburants.</p>
+   <button id="multiVerify" type="button" class="primary">Vérifier prix, ruptures et horaires</button>
    <p id="multiOpeningMessage" role="status"></p>
-   <button id="multiOpeningRefresh" type="button" class="ghost">Actualiser les horaires et services</button>
+   <button id="multiOpeningRefresh" type="button" class="ghost">Horaires et services seuls</button>
    <div id="multiOpeningProposal"></div>
    <div class="dialog-actions"><button id="multiOpeningApply" type="button" class="ghost" hidden disabled>Conserver dans la préparation</button><button id="multiOpeningCancel" type="button" class="ghost">Annuler la consultation</button></div>
   </section>
