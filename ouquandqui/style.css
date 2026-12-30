@@ -1118,3 +1118,12 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #multiServices{overflow-wrap:anywhere}
 #multiServiceOptions{min-inline-size:0}
 #multiVerify{margin-block:.5rem}
+
+#multiSwapDialog{width:min(760px,94vw);overflow-wrap:anywhere}
+#multiSwapDialog select{width:100%;min-width:0;max-width:100%;margin-block:.3rem .8rem}
+#multiSwapDialog details{margin-block:1rem}
+#multiSwapDialog button:not(.icon-btn){min-height:44px}
+#multiSwapDelta{border-inline-start:3px solid var(--accent,#ffd166);padding:.45rem 1rem;margin-block:1rem}
+#multiSwapDelta p{margin-block:.45rem}
+#multiSwapDelta p:first-child{font-weight:700}
+#multiSwapDialog #multiSwapApply,#multiSwapDialog #multiSwapBack{margin-block:.6rem;width:100%}

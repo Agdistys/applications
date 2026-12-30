@@ -1385,6 +1385,31 @@
   <div class="dialog-actions"><button id="sourcesRefresh" class="ghost" type="button">Relire l’inventaire local</button></div><p id="sourcesMessage" role="status" class="note"></p>
 </dialog>
 
+<dialog id="multiSwapDialog" aria-labelledby="multiSwapTitle">
+ <div class="dialog-heading"><h2 id="multiSwapTitle" tabindex="-1">⛽ Remplacer une station</h2><button id="multiSwapCancel" type="button" class="icon-btn" aria-label="Annuler et revenir au parcours">×</button></div>
+ <label for="multiSwapSlot">Station à remplacer</label>
+ <select id="multiSwapSlot"></select>
+ <p id="multiSwapRequired" class="note"></p>
+ <button type="button" id="multiSwapFind" class="ghost">Chercher à moins de 12 km</button>
+ <details><summary>Zone et données utilisées</summary><p>Le service des carburants reçoit le numéro de la station puis une recherche autour de son point public vérifié. Au maximum 100 fiches. Le moteur du trajet reçoit les étapes dans l’ordre au lancement du calcul.</p></details>
+ <p id="multiSwapStatus" role="status"></p>
+ <div id="multiSwapOptions" hidden>
+  <label for="multiSwapChoice">Autres stations · distance à vol d’oiseau</label>
+  <select id="multiSwapChoice"></select>
+  <p id="multiSwapInfo"></p>
+  <p class="note" id="multiSwapEngine"></p>
+  <button type="button" class="primary" id="multiSwapCalculate">Calculer et vérifier le trajet</button>
+ </div>
+ <button type="button" id="multiSwapStop" class="ghost" hidden>Annuler la demande</button>
+ <section id="multiSwapPreview" aria-labelledby="multiSwapReviewTitle" hidden>
+  <h3 id="multiSwapReviewTitle" tabindex="-1">Nouveau trajet proposé</h3>
+  <div id="multiSwapDelta"></div>
+  <div id="multiSwapBody"></div>
+  <label class="check-label"><input type="checkbox" id="multiSwapAccept"> J’ai vérifié le tracé, les achats et les limites d’autonomie. Le budget et le partage seront à confirmer de nouveau.</label>
+  <button id="multiSwapApply" type="button" class="primary" disabled>Remplacer dans la préparation</button>
+ </section>
+ <button type="button" id="multiSwapBack" class="ghost">Garder le parcours initial</button>
+</dialog>
 <dialog id="multiDialog" aria-labelledby="multiTitle">
  <div class="dialog-heading"><h2 id="multiTitle" tabindex="-1">Plusieurs arrêts carburant</h2><button type="button" class="icon-btn close-dialog" aria-label="Fermer les arrêts successifs">×</button></div>
  <p>Préparer un parcours de deux ou trois stations, puis confirmer son aperçu. La préparation à un seul arrêt reste disponible sur l’écran principal. Chaque parcours conserve son propre tracé et ses données.</p>
@@ -1404,7 +1429,7 @@
   <button id="multiCalculate" type="button" class="primary">Calculer l’aperçu complet</button><button id="multiCancel" type="button" class="ghost" hidden>Annuler le calcul</button>
  </section>
  <section id="multiPreview" hidden aria-labelledby="multiPreviewTitle"><h3 id="multiPreviewTitle" tabindex="-1">Aperçu à confirmer</h3><div id="multiPreviewBody"></div><label class="check-label"><input id="multiAccept" type="checkbox"> Conserver cette préparation avec les limites affichées ; l’autonomie et les horaires ne sont pas garantis</label><button id="multiConfirm" type="button" class="primary" disabled>Confirmer ce parcours</button></section>
- <section id="multiConfirmed" hidden aria-labelledby="multiConfirmedTitle"><h3 id="multiConfirmedTitle" tabindex="-1">Parcours confirmé dans cette préparation</h3><div id="multiConfirmedBody"></div>
+ <section id="multiConfirmed" hidden aria-labelledby="multiConfirmedTitle"><h3 id="multiConfirmedTitle" tabindex="-1">Parcours confirmé dans cette préparation</h3><button type="button" class="ghost" id="multiSwapOpen" aria-haspopup="dialog">⛽ Remplacer une station</button><div id="multiConfirmedBody"></div>
   <button id="multiTimingOpen" type="button" class="ghost" aria-expanded="false" aria-controls="multiTimingPanel">Préparer les horaires de ce parcours</button>
   <section id="multiTimingPanel" hidden aria-labelledby="multiTimingTitle"><h4 id="multiTimingTitle" tabindex="-1">Départ et pauses du parcours</h4>
    <p>Les portions déjà calculées sont réutilisées. Les horaires concernent la conduite et les pauses carburant renseignées, hors trafic en direct, autres pauses et embarquement.</p>
