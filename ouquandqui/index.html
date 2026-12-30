@@ -377,7 +377,24 @@
             </section>
           </div>
           <div class="station-clock" id="stationClockNotice" hidden><span id="stationClockText"></span><button class="ghost" id="stationClockNow" type="button">Partir maintenant</button></div>
-          <p id="stationFilterStatus" class="note" role="status" hidden></p>
+          <div id="stationFilterStatus" class="note" hidden>
+            <p id="stationFilterCount" role="status" tabindex="-1"></p>
+            <details id="stationFilterBreakdown" class="explanation">
+              <summary>Détail des filtres</summary>
+              <p id="stationExclusions"></p>
+              <p id="stationHoursCount"></p>
+            </details>
+          </div>
+          <details id="stationReview" hidden>
+            <summary id="stationReviewTitle"></summary>
+            <p class="note">Hors classement. Les filtres restent actifs. Ouvrir une fiche pour consulter les informations disponibles.</p>
+            <div id="stationReviewRows"></div>
+            <nav id="stationReviewNav" hidden aria-label="Stations à vérifier">
+              <span id="stationReviewPage" role="status"></span>
+              <button type="button" class="ghost" id="stationReviewPrev" aria-controls="stationReviewRows">Précédente</button>
+              <button type="button" class="ghost" id="stationReviewNext" aria-controls="stationReviewRows">Suivante</button>
+            </nav>
+          </details>
           <p id="filteredStopNote" class="note" hidden></p>
           <div id="stationListControls" hidden>
             <label for="stationPriceView">Fraîcheur des prix</label><select id="stationPriceView" aria-describedby="stationFreshnessPolicy stationFreshnessStatus"><option value="recent">Récents (≤ 7 jours)</option><option value="old">Anciens (> 7 jours)</option><option value="unknown">Dates non vérifiables</option></select>

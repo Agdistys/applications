@@ -2781,7 +2781,7 @@ function stationClockControls(){
  const live=currentStation&&stationBoard.has(currentStation);
  $('detailDepartureNow').hidden=!stale||!live;
  $('detailChooseBtn').disabled=!!live&&(stationExcludedByHours(currentStation)||
-  !!currentStation.variant&&!filterStations([currentStation]).visible.length);
+  !filterStations([currentStation]).visible.length);
  const chosen=selectedStop?.station,notice=$('selectedOpening');
  notice.hidden=!chosen;
  if(chosen){
@@ -2809,6 +2809,7 @@ function refreshStationClock(now=Date.now()){
  }else if(changed){
   // Keep the list, keyboard focus, map zoom and marker groups intact on a minute tick.
   stationBoard=next;
+  renderStationReview();
   const byId=new Map(compared.map(s=>[s.id,s]));
   for(const card of $('stationCards').querySelectorAll('[data-station]')){
    const station=byId.get(card.dataset.station);
@@ -4393,11 +4394,11 @@ function stationVariantDifference(station){
  const why=state==='changed'?'Tracé différent':'Trajet plus court ou plus rapide';
  return why+' · '+signed(meters,'m',m=>stationListDistance(m/1000))+' · '+signed(seconds,'s',t=>stationListDelay(t/60))+' par rapport à T'+(trip.choice+1);
 }
-function showVariantStations(){
+function showVariantStations(filtered){
  const panel=$('stationVariants'),list=$('variantStations'),others=stationSearch?.other||[];
  panel.hidden=!others.length;
  if(!others.length){panel.open=false;list.replaceChildren();return 0}
- const {visible}=filterStations(others);
+ const {visible}=filtered;
  const active=document.activeElement?.dataset,previous=active?.variantStop||active?.variantInfo;
  $('variantSummary').textContent='Hors classement · '+visible.length+(visible.length===others.length?'':' sur '+others.length)+' proposition'+(others.length>1?'s':'');
  $('variantHelp').textContent='Le calcul change le tracé ou réduit le trajet T'+(trip.choice+1)+'.'+
@@ -4516,22 +4517,116 @@ function stationDetourLimits(){
   }
   return limits;
 }
+// BEGIN STATION REVIEW MODEL
+// One decision per row. An unknown service or opening can be inspected
+// only after every other active constraint has been checked.
+function stationFilterDecision(s,rules,price,hours){
+ const {priceView,limits,onlyRange,range,services,hoursFilter}=rules;
+ if(priceView==='recent'?!price.eligible:price.state!==priceView)return {exclude:'freshness'};
+ const exceeds=(value,max)=>Number.isFinite(max)&&
+  (s.variant||s.accessUnverified||!Number.isFinite(value)||value<0||value>max+1e-9);
+ if(exceeds(s.extraKm,limits.km)||exceeds(s.extraMin,limits.min))return {exclude:'detour'};
+ if(onlyRange&&(s.accessUnverified||!range?.valid||!Number.isFinite(range.useful)||
+    !Number.isFinite(s.distanceFromStart)||s.distanceFromStart<0||s.distanceFromStart>range.useful))return {exclude:'range'};
+ const mismatch=hoursFilter!=='all'&&hours!==hoursFilter;
+ const checkHours=hoursFilter==='compatible'&&hours==='unknown';
+ if(mismatch&&!checkHours)return {exclude:hours==='outside'?'hoursOutside':hours==='unknown'?'hoursUnknown':'hoursOther'};
+ const declared=s.services||[],missing=services.filter(service=>!declared.includes(service));
+ if(!missing.length&&!checkHours)return {};
+ const serviceReason=missing.length?(declared.length?'undeclared':'unknown'):null;
+ const exclude=serviceReason||'hoursUnknown';
+ if(s.accessUnverified||!Number.isFinite(s.distanceFromStart)||s.distanceFromStart<0)return {exclude};
+ return {exclude,review:{checkHours,missing,serviceReason}};
+}
+function stationFilterCount(count,total){
+ if(!total)return 'Aucune station comparée sur ce tracé.';
+ if(total===1)return count?'La station comparée respecte les filtres.':'La station comparée est hors filtre.';
+ return count===0?'Aucune des '+total+' stations ne respecte les filtres.':
+  count===1?'1 station sur '+total+' respecte les filtres.':count+' stations sur '+total+' respectent les filtres.';
+}
+// END STATION REVIEW MODEL
 function filterStations(stations){
-  const services=serviceSelection(),range=rangeEstimate(),limits=stationDetourLimits();
-  if(limits.error)return {visible:[],error:limits.error,excluded:{}};
-  const excluded={freshness:0,detour:0,unknown:0,undeclared:0,range:0,hoursUnknown:0,hoursOutside:0,hoursOther:0};
-  const hoursFilter=$("stationOpeningFilter").value,priceView=$("stationPriceView").value;
-  const visible=stations.filter(s=>{
-    const f=stationFreshness(s);if(priceView==="recent"?!f.eligible:f.state!==priceView){excluded.freshness++;return false}
-    if(((s.variant||s.accessUnverified)&&(Number.isFinite(limits.km)||Number.isFinite(limits.min)))||s.extraKm>limits.km+1e-9||s.extraMin>limits.min+1e-9){excluded.detour++;return false}
-    if(services.length&&!s.services.length){excluded.unknown++;return false}
-    if(services.some(service=>!s.services.includes(service))){excluded.undeclared++;return false}
-    if($("rangeOnly").checked&&(s.accessUnverified||!range?.valid||s.distanceFromStart>range.useful)){excluded.range++;return false}
-    const opening=stationOpening(s);
-    if(hoursFilter!=="all"&&opening.state!==hoursFilter){excluded[opening.state==="unknown"?"hoursUnknown":opening.state==="outside"?"hoursOutside":"hoursOther"]++;return false}
-    return true;
-  });
-  return {visible,excluded,error:""};
+ const limits=stationDetourLimits(),visible=[],review=[];
+ const excluded={freshness:0,detour:0,unknown:0,undeclared:0,range:0,hoursUnknown:0,hoursOutside:0,hoursOther:0};
+ if(limits.error)return {visible,review,excluded,error:limits.error};
+ const rules={limits,services:serviceSelection(),onlyRange:$('rangeOnly').checked,range:rangeEstimate(),
+  hoursFilter:$('stationOpeningFilter').value,priceView:$('stationPriceView').value};
+ for(const s of stations){
+  const decision=stationFilterDecision(s,rules,stationFreshness(s),stationOpening(s).state);
+  if(!decision.exclude)visible.push(s);
+  else{
+   excluded[decision.exclude]++;
+   if(decision.review)review.push({station:s,...decision.review});
+  }
+ }
+ return {visible,review,excluded,error:''};
+}
+
+const stationReview={rows:[],page:0,size:10};
+function updateStationReview(rows){
+ const panel=$('stationReview'),total=rows.length;
+ const hadFocus=panel.contains(document.activeElement);
+ const previous=stationReview.rows[stationReview.page*stationReview.size]?.station;
+ const anchor=previous?rows.findIndex(row=>row.station.id===previous.id):-1;
+ stationReview.rows=rows;
+ stationReview.page=anchor<0?0:Math.floor(anchor/stationReview.size);
+ panel.hidden=!total;
+ $('stationReviewTitle').textContent=total===1?'1 station à vérifier':total+' stations à vérifier';
+ if(!total){
+  panel.open=false;
+  $('stationReviewRows').replaceChildren();
+  $('stationReviewPage').textContent='';
+  $('stationReviewNav').hidden=true;
+  if(hadFocus)$('stationFilterCount').focus({preventScroll:true});
+  return;
+ }
+ if(panel.open)renderStationReview();
+ else $('stationReviewRows').replaceChildren();
+}
+function renderStationReview(){
+ const {page,size,rows}=stationReview,container=$('stationReviewRows');
+ if(!$('stationReview').open||!rows.length)return;
+ const focus=document.activeElement?.closest('[data-review-entry]')?.dataset.reviewEntry;
+ const expanded=new Set([...container.querySelectorAll('details[open]')].map(el=>el.dataset.reviewEntry));
+ const group=rows.slice(page*size,(page+1)*size);
+ const cards=group.map(({station:s,serviceReason,checkHours,missing})=>{
+  const card=document.createElement('details'),label=document.createElement('summary');
+  card.dataset.reviewEntry=s.id;
+  card.open=expanded.has(s.id);
+  const title=document.createElement('strong'),why=document.createElement('span');
+  title.textContent=(s.variant?'Autre tracé '+s.number:'Point '+s.number)+' · '+s.address;
+  const reasons=[];
+  if(checkHours)reasons.push('Horaires incertains');
+  if(serviceReason)reasons.push(serviceReason==='unknown'?'Services non renseignés':
+   missing.length===1?'Service non déclaré':'Services non déclarés');
+  why.textContent=reasons.join(' · ');
+  label.append(title,why);card.append(label);
+  const line=text=>{const el=document.createElement('p');el.textContent=text;card.append(el)};
+  if(missing.length)line('À confirmer auprès de la station — '+missing.join(', ')+'.');
+  if(s.services.length)line('Services déclarés — '+s.services.join(', ')+'.');
+  line(openingText(s));
+  line(s.fuel+' · '+stationPriceText(s));
+  const at=priceInstant(s.receivedAt);
+  line('DGCCRF · Fiche '+s.id+(at===null?' · Date de consultation inconnue':' · Consultée le '+arrivalLabel(at)+' (Paris)'));
+  if(selectedStop?.station?.id===s.id)line('Arrêt déjà choisi, conservé hors filtre.');
+  return card;
+ });
+ container.replaceChildren(...cards);
+ const total=Math.ceil(rows.length/size);
+ $('stationReviewPage').textContent='Page '+(page+1)+' sur '+total;
+ $('stationReviewNav').hidden=total<2;
+ $('stationReviewPrev').disabled=busy||page===0;
+ $('stationReviewNext').disabled=busy||page+1>=total;
+ if(focus)(cards.find(el=>el.dataset.reviewEntry===focus)?.firstChild||$('stationReviewTitle')).focus({preventScroll:true});
+}
+function changeStationReview(delta){
+ const page=stationReview.page+delta;
+ if(busy||page<0||page*stationReview.size>=stationReview.rows.length)return;
+ stationReview.page=page;
+ renderStationReview();
+ const first=$('stationReviewRows').querySelector('summary');
+ first?.focus({preventScroll:true});
+ first?.scrollIntoView({block:'start',behavior:'instant'});
 }
 function refreshStationMap(visible,fit=false){
   if(!trip)return;
@@ -4648,26 +4743,31 @@ function renderStations(stations,mode,fit=false,options={}){
  updatePreparationReadout();
   priceViewSignature=JSON.stringify(stationChecks(stations).map(s=>[s.id,stationFreshness(s).state,stationFreshness(s).reason]));
   updateResumePreparation();
-  const range=rangeEstimate(),{visible,excluded,error}=filterStations(stations);
+  const range=rangeEstimate(),{visible,review,excluded,error}=filterStations(stations);
   // A local reorder keeps the map in place. If prices or opening hours
   // expired meanwhile, remove any points no longer passing the filters.
   const pointIds=JSON.stringify(visible.map(s=>s.id));
   const refreshMap=!options.pageOnly||pointIds!==stationListPage.pointIds;
   stationListPage.pointIds=pointIds;
-  const otherCount=showVariantStations();
+  const variants=filterStations(stationSearch?.other||[]);
+  const otherCount=showVariantStations(variants);
+  updateStationReview([...review,...variants.review]);
   $("stationListControls").hidden=!stations.length&&!stationSearch?.other?.length;
   $("eligibleCount").textContent=String(visible.length);updateStationEmpty(visible.length+otherCount);
   $("stationFilterStatus").hidden=false;
   const reasons=[excluded.freshness?`${excluded.freshness} hors du groupe de fraîcheur choisi`:"",excluded.hoursUnknown?`${excluded.hoursUnknown} aux horaires inconnus`:"",excluded.hoursOutside?`${excluded.hoursOutside} hors horaires du guichet, sans automate déclaré`:"",excluded.hoursOther?`${excluded.hoursOther} aux horaires compatibles (hors vue choisie)`:"",excluded.detour?`${excluded.detour} au-delà du détour maximal`:"",excluded.unknown?`${excluded.unknown} aux services non renseignés`:"",excluded.undeclared?`${excluded.undeclared} sans tous les services requis déclarés`:"",excluded.range?`${excluded.range} hors portée estimée`:""].filter(Boolean);
   const hoursCount=stations.reduce((a,s)=>{a[stationOpening(s).state]++;return a},{compatible:0,outside:0,unknown:0});
-  const hoursSummary=` Horaires habituels, avant filtres : ${hoursCount.compatible} compatibles, ${hoursCount.outside} hors guichet sans automate déclaré, ${hoursCount.unknown} inconnus. Aucune ouverture garantie.`;
+  const hoursSummary=`Horaires avant filtres · Compatibles (${hoursCount.compatible}) · Hors guichet sans automate déclaré (${hoursCount.outside}) · Inconnus (${hoursCount.unknown}). Ouverture non garantie.`;
   const freshnessCount=stations.reduce((a,s)=>{const f=stationFreshness(s);a[f.eligible?'recent':f.state]++;return a},{recent:0,old:0,unknown:0});
   $("stationFreshnessStatus").textContent=`Avant filtres : ${freshnessCount.recent} prix de 7 jours ou moins, ${freshnessCount.old} anciens, ${freshnessCount.unknown} non vérifiables. Les autres groupes sont consultables ci-dessus, sans classement de prix.`;
   const archival=$("stationPriceView").value!=="recent";
   stationOrderControls(archival,visible.length);
-  const baseText=error||`${visible.length} sur ${stations.length} stations comparées satisfont les filtres.${reasons.length?" Écartées : "+reasons.join(" ; ")+".":""}`+hoursSummary;
+  $('stationFilterCount').textContent=error||stationFilterCount(visible.length,stations.length);
+  $('stationFilterBreakdown').hidden=!!error||!stations.length;
+  $('stationExclusions').hidden=!reasons.length;
+  $('stationExclusions').textContent=reasons.join(' · ');
+  $('stationHoursCount').textContent=hoursSummary;
   if(!visible.length){
-    $("stationFilterStatus").textContent=baseText;
     $('stationResultReadout').textContent=error?'Vérifier les filtres.':'Aucune fiche avec ces critères. Recherche non exhaustive.';
     $("stationCards").innerHTML=`<p class="note">${error?"Corriger la saisie ou réinitialiser les filtres.":stations.length&&excluded.range===stations.length?"Aucune station comparée dans la portée estimée. Ne pas compter sur cette estimation pour poursuivre sans carburant.":"Aucune station comparée ne satisfait tous les filtres. Modifier ou réinitialiser les filtres sans recalculer le trajet. Aucun élargissement automatique."}</p>`;
     if(!stations.length&&!error&&(stationSearch?.blocked||stationSearch?.deferred.size)){
@@ -4689,7 +4789,6 @@ function renderStations(stations,mode,fit=false,options={}){
   index=Math.max(0,Math.min(index,Math.max(0,Math.ceil(list.length/STATION_LIST_SIZE)-1)));
   stationListPage.index=index;stationListPage.ids=list.map(s=>s.id);stationListPage.signature=signature;
   const pageRows=list.slice(index*STATION_LIST_SIZE,(index+1)*STATION_LIST_SIZE);
-  $("stationFilterStatus").textContent=baseText;
   const direction=stationListPage.descending?'décroissant':'croissant';
   const label=archival?'Distance · ordre croissant':listMode==='recommended'?'Sélection':
    $('stationListMode').selectedOptions[0].textContent+' · ordre '+direction;
@@ -7571,6 +7670,7 @@ function clearStations(){
   if(stationJob){stationJob.controller.abort();stationJob.invalid=true}
   clearTimeout(plannedAccessTimer);movePlannedGroup();clearTimeout(plannedWaitTimer);$("stationContinuation").hidden=true;$("stationEmpty").hidden=true;
   selectedStop=null;invalidateStationPrice();
+  updateStationReview([]);$('stationFilterBreakdown').open=false;
   stationBoard.clear();$('stationClockNotice').hidden=true;$('selectedOpening').hidden=true;
   $('stationVariants').hidden=true;$('stationVariants').open=false;$('variantStations').replaceChildren();$('variantCheckNote').hidden=true;
   compared=[];stationSearch=null;stationListPage.descending=false;stationListPage.index=0;stationListPage.ids=[];stationListPage.signature='';mapConsultation.id=null;mapConsultation.back=null;updateMapNavigation();updateStationPagination();updateResumePreparation();
@@ -8319,9 +8419,12 @@ async function selectStation(id){
  if(busy||!trip||trip.routing.vehicle.type==='walk')return;
  refreshStationClock();
  const station=stationChecks().find(s=>s.id===id);if(!station)return;
- if(station.variant&&!filterStations([station]).visible.length)return;
  if(stationExcludedByHours(station)){
   $('fuelStatus').textContent='Cette station ne satisfait plus le filtre horaire. Aucun arrêt ajouté.';
+  stationFeedback('fuelStatus');return;
+ }
+ if(!filterStations([station]).visible.length){
+  $('fuelStatus').textContent='Cette station est hors filtre. Aucun arrêt ajouté.';
   stationFeedback('fuelStatus');return;
  }
  let minutes;try{minutes=readStopMinutes()}catch(e){$('stopMinutesStatus').textContent=e.message;$('stopMinutes').setAttribute('aria-invalid','true');$('stopMinutes').focus();return}
@@ -8698,6 +8801,9 @@ function bind(){
     });
   }
   for(const id of ["maxDetourKm","maxDetourMin","serviceChoices","stationOpeningFilter","stationPriceView"]){$(id).addEventListener("input",()=>{if(!busy&&stationSearch)renderStations(compared,stopWindow().mode)})}
+  $('stationReview').addEventListener('toggle',renderStationReview);
+  $('stationReviewPrev').addEventListener('click',()=>changeStationReview(-1));
+  $('stationReviewNext').addEventListener('click',()=>changeStationReview(1));
   $("resetStationFilters").addEventListener("click",()=>{
     if(busy)return;
     $("stationPriceView").value="recent";$("maxDetourKm").value="";$("maxDetourMin").value="";$("stationOpeningFilter").value="all";$("rangeOnly").checked=false;
