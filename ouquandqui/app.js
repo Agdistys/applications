@@ -2785,9 +2785,18 @@ function stationClockControls(){
  const chosen=selectedStop?.station,notice=$('selectedOpening');
  notice.hidden=!chosen;
  if(chosen){
-  const text=openingText(chosen)+(stationExcludedByHours(chosen)?' · Hors filtre. Arrêt conservé.':'');
+  const checked=checkedStop(),hours=checked?.opening||stationOpening(chosen);
+  const excluded=$('stationOpeningFilter').value==='compatible'&&hours.state!=='compatible';
+  const text=(checked?(hours.arrival?'Arrivée estimée le '+arrivalLabel(hours.arrival)+' (Paris) · ':'')+hours.reason:openingText(chosen))+
+   (excluded?' · Hors filtre. Arrêt conservé.':'');
   if(notice.textContent!==text)notice.textContent=text;
-  notice.dataset.state=stationExcludedByHours(chosen)?'blocked':stationOpening(chosen).state;
+  notice.dataset.state=excluded?'blocked':hours.state;
+  if(checked&&!busy){
+   const expired=budgetReference?.expired;
+   expireStationBudget();
+   if(!expired&&budgetReference?.expired)updateBudget();
+   else updateStopPriceControls();
+  }
  }
 }
 function refreshStationClock(now=Date.now()){
@@ -4627,8 +4636,167 @@ function priceAgeText(updated,receivedAt=null){
 function age(iso){return priceAgeText(iso)}
 function stationPriceText(s){return priceAgeText(s.updated,s.receivedAt)}
 let priceViewSignature='';
+// BEGIN STOP VERIFICATION MODEL
+// Each reading is tied to the selected pump. The route and the comparison
+// keep their original, dated data even when the new quote is different.
+function stopVerificationResult(stop,record,strict,departure,now){
+ const base=stop.station,required=stop.terms?.criteria?.services||[];
+ const data=record.snapshot;
+ const active={...base,accessSeconds:stop.accessSeconds,postalCode:data?.postalCode??null,
+  hours:data?.hours??null,automate:data?.automate??null,services:data?.services||[],
+  receivedAt:data?.receivedAt??null,quotes:data?.quotes||[]};
+ const q=active.quotes.find(q=>q.fuel===base.fuel);
+ active.price=q?.price??null;active.updated=q?.updated??null;
+ const missing=required.filter(name=>!active.services.includes(name));
+ const opening=arrivalOpening(active,departure);
+ const outage=record.outage;
+ const changedHours=!!data&&(base.automate!==active.automate||JSON.stringify(base.hours)!==JSON.stringify(active.hours));
+ const blocked=!!(outage||record.moved||missing.length);
+ const status=q?stationQuoteStatus(q,active.receivedAt,now):'missing';
+ const current=priceInstant(active.updated);
+ const outdated=current!==null&&record.latest!=null&&current<record.latest;
+ const inconsistent=current!==null&&record.latest===current&&record.latestPrice!==active.price;
+ const refused=outdated||inconsistent;
+ const eligible=!!data&&!blocked&&!refused&&(!strict||opening.state==='compatible')&&
+  ['recent','warning'].includes(status)&&Number.isFinite(active.price)&&active.price>0;
+ const delta=eligible&&Number.isFinite(base.price)?Math.round(active.price*1000)-Math.round(base.price*1000):null;
+ return {active,missing,opening,outage:!!outage,changedHours,blocked,status,refused,eligible,delta};
+}
+function stopVerificationRecord(station,prior,state,snapshot,wait=null){
+ const quote=snapshot?.quotes.find(q=>q.fuel===station.fuel);
+ const original=priceInstant(station.updated),valid=original!==null&&original<=priceInstant(station.receivedAt);
+ const before=prior?.latest??(valid?original:null),at=priceInstant(quote?.updated);
+ const received=priceInstant(snapshot?.receivedAt);
+ const latest=at===null||received===null||at>received||quote.price===null?before:Math.max(before??at,at);
+ const latestPrice=latest!==before?quote.price:prior?.latestPrice??station.price;
+ // An incomplete, stale or conflicting response cannot lift a reported outage.
+ const restored=received!==null&&at!==null&&at===latest&&quote.price===latestPrice&&
+  ['recent','warning'].includes(stationQuoteStatus(quote,snapshot.receivedAt,received));
+ return {state,snapshot,wait,latest,latestPrice,moved:state==='moved'||(!snapshot&&!!prior?.moved),
+  outage:!!quote?.outage||(!restored&&!!prior?.outage)};
+}
+// END STOP VERIFICATION MODEL
+const stopReadings=new WeakMap();
+let stopMarkup='';
+let stopRequest=null;
+function checkedStop(now=Date.now()){
+ if(!selectedStop)return null;
+ const reading=stopReadings.get(selectedStop.station);
+ if(!reading)return null;
+ const clock=currentDeparture(now);
+ return stopVerificationResult(selectedStop,reading,$('stationOpeningFilter').value==='compatible',
+  clock.automatic&&clock.instant!==null?now:clock.instant,now);
+}
+function stopBudgetStation(){
+ if(!selectedStop||stopRequest||selectedStop.station.fuel!==$('fuel').value)return null;
+ const view=checkedStop();
+ if(view)return view.eligible?view.active:null;
+ return stationFreshness(selectedStop.station).eligible?selectedStop.station:null;
+}
+function stopProblem(view){
+ if(view.outage)return view.active.fuel+' signalé indisponible.'+
+  (view.active.quotes.some(q=>q.fuel===view.active.fuel&&q.outage)?'':' Fin de rupture à confirmer.');
+ if(view.missing.length)return 'Service à confirmer · '+view.missing.join(', ')+'.';
+ if(view.blocked)return 'Position de la station à vérifier.';
+ return '';
+}
+function stopPriceNotice(view){
+ const s=view.active;
+ if(view.outage)return stopProblem(view);
+ if(view.refused)return 'Prix antérieur ou contradictoire. À revérifier.';
+ if(view.status==='old')return 'Prix ancien · plus de 7 jours.';
+ if(view.status==='missing')return 'Prix non renseigné.';
+ if(!['recent','warning'].includes(view.status))return 'Prix non vérifiable.';
+ const cost=fmt(s.price,3)+' €/L';
+ if(view.delta===null)return cost+' · hors critères.';
+ return cost+' · '+(!view.delta?'prix inchangé':(view.delta>0?'+':'−')+fmt(Math.abs(view.delta)/1000,3)+' €/L');
+}
+function renderStopVerification(){
+ const box=$('stopVerification'),base=selectedStop?.station;
+ box.hidden=!base||!savedStationKey(base);
+ const view=checkedStop(),record=base&&stopReadings.get(base);
+ const button=$('verifyStop'),apply=$('useVerifiedPrice'),summary=$('stopCheckStatus'),details=$('stopCheckDetails');
+ const pending=!!stopRequest;
+ const title=pending?'Annuler la vérification':record?'↻ Revérifier la station':'↻ Vérifier la station';
+ if(button.textContent!==title)button.textContent=title;
+ button.disabled=busy;
+ if(!view||pending||box.hidden){
+  apply.hidden=true;
+  summary.textContent=pending?'Consultation de la station…':'';
+  details.hidden=true;details.open=false;stopMarkup='';$('stopCheckBody').replaceChildren();return;
+ }
+ const current=view.active,verified=!!record.snapshot;
+ const failed={absent:'Station absente de la réponse.',ambiguous:'Réponse incohérente.',
+  moved:'Position officielle différente. Point conservé.',unlocated:'Position non vérifiable.',
+  failed:record.wait||'Informations indisponibles. Arrêt conservé.'};
+ const lines=[verified?stopPriceNotice(view):failed[record.state]||'Fiche non vérifiée.'];
+ if(view.blocked&&(!verified||!view.outage))lines.push(stopProblem(view));
+ if(view.changedHours)lines.push('Horaires ou automate modifiés.');
+ if(view.blocked)lines.push('Revoir l’arrêt avant le guidage.');
+ if(budgetReference?.stationId===base.id&&budgetReference.withdrawn)lines.push('Ancien prix retiré du budget.');
+ const text=lines.join(' ');
+ if(summary.textContent!==text)summary.textContent=text;
+ summary.dataset.state=view.eligible?'verified':'attention';
+ apply.hidden=!view.eligible;
+ if(view.eligible){
+  const used=budgetReference?.stationId===base.id&&!budgetReference.expired&&budgetReference.updated===current.updated&&
+   Number($('budgetPrice').value)===current.price;
+  apply.disabled=busy||used;
+  apply.textContent=used?'Prix repris dans le budget':(($('budgetPrice').value?'Remplacer le prix du budget par ':'Utiliser pour le budget · ')+fmt(current.price,3)+' €/L');
+ }
+ details.hidden=!verified;
+ const html=verified?'<p>Comparaison initiale · '+escapeHtml(base.fuel)+' · '+fmt(base.price,3)+' €/L · '+escapeHtml(stationPriceText(base))+'</p>'+
+  '<p>La liste et le classement conservent le relevé initial.</p>'+stationFuelList(current)+stationCounterInfo(current)+stationServices(current):'';
+ if(stopMarkup!==html){$('stopCheckBody').innerHTML=html;stopMarkup=html}
+}
+function cancelStopVerification(){
+ const request=stopRequest;
+ if(!request)return;
+ stopRequest=null;request.controller.abort();
+}
+async function verifySelectedStop(){
+ if(stopRequest){cancelStopVerification();updateBudget();return}
+ if(busy||guidance||!trip||!selectedStop)return;
+ const stop=selectedStop,station=stop.station,id=savedStationKey(station);
+ if(!id||station.fuel!==$('fuel').value)return;
+ const controller=new AbortController(),owner=trip;
+ const job=stopRequest={controller};
+ const current=()=>stopRequest===job&&!controller.signal.aborted&&selectedStop===stop&&trip===owner&&
+  station.fuel===$('fuel').value&&!guidance;
+ const prior=stopReadings.get(station);
+ $('stopCheckDetails').open=false;
+ updateBudget();
+ try{
+  const params=new URLSearchParams({where:'id='+id,limit:'1',select:stationFields});
+  const data=await getJSON(C.fuelApi+'?'+params,'Vérification de la station',16000,controller.signal,null,'fuel');
+  if(!current())return;
+  const {state,row}=savedStationLookup(data,station);
+  stopReadings.set(station,stopVerificationRecord(station,prior,state,row?stationInfo(row):null));
+ }catch(e){
+  if(current())stopReadings.set(station,stopVerificationRecord(station,prior,'failed',null,e.serviceWait?e.brief:null));
+ }finally{
+  if(job===stopRequest){
+   stopRequest=null;updateBudget();stationClockControls();
+  }
+ }
+}
+function updateStopPriceControls(){
+  const verified=checkedStop(),usable=!!stopBudgetStation();
+  renderStopVerification();
+  $("useStationPrice").disabled=busy||!usable;
+  $("stationPriceBudgetNote").hidden=!selectedStop&&!budgetReference?.expired;
+  $("stationPriceBudgetNote").textContent=stopRequest?'Vérification en cours…':
+   verified?(budgetReference?.withdrawn?'Ancien prix retiré du budget. ':'')+
+    (usable?stopPriceNotice(verified)+' · '+stationPriceText(verified.active):'Prix de cet arrêt non repris. Vérifier la station ou saisir une hypothèse.') :
+   budgetReference?.expired?"Prix de station retiré du budget : ancien ou non vérifiable. Rechercher les prix à nouveau, ou saisir une hypothèse personnelle.":selectedStop?stationPriceText(selectedStop.station)+(usable?". Prix déclaré, sans garantie sur place.":". Arrêt conservé ; prix exclu du budget."):"";
+}
 function expireStationBudget(){
   if(!budgetReference?.stationId)return;
+  const check=checkedStop();
+  if(check&&budgetReference.stationId===selectedStop.station.id&&!budgetReference.expired&&
+     (!check.eligible||Number($('budgetPrice').value)!==check.active.price)){
+    budgetReference.withdrawn=true;budgetReference.expired=true;
+  }
   if(budgetReference.expired||!priceFreshness(budgetReference.updated,Date.now(),budgetReference.receivedAt).eligible||budgetReference.fuel!==$('fuel').value){
     $('budgetPrice').value='';budgetReference.expired=true;
   }
@@ -7668,10 +7836,7 @@ function updateBudget(){
   $("journalRecordBtn").hidden=!trip;$("savePreparationBtn").hidden=!trip;
   $("tripBudget").hidden=!trip||trip.routing.vehicle.type==="walk";
   updateWalking();
-  const usable=selectedStop&&stationFreshness(selectedStop.station).eligible;
-  $("useStationPrice").disabled=busy||!usable;
-  $("stationPriceBudgetNote").hidden=!selectedStop&&!budgetReference?.expired;
-  $("stationPriceBudgetNote").textContent=budgetReference?.expired?"Prix de station retiré du budget : ancien ou non vérifiable. Rechercher les prix à nouveau, ou saisir une hypothèse personnelle.":selectedStop?stationPriceText(selectedStop.station)+(usable?". Prix déclaré, sans garantie sur place.":". Arrêt conservé ; prix exclu du budget."):"";
+  updateStopPriceControls();
   syncTableTolls();syncTolls();renderBudgetMemory();
   updateRides();
   if(!trip||trip.routing.vehicle.type==="walk")return;
@@ -7753,6 +7918,9 @@ function exportGpx(){
   }catch(e){$("navigationMessage").textContent=e.message}
 }
 function invalidateStationPrice(){
+  cancelStopVerification();
+  $('stopCheckDetails').open=false;
+  $('stopVerification').hidden=true;
   if(budgetReference?.stationId){budgetReference=null;$("budgetPrice").value=""}
 }
 function updateTripMetrics(){
@@ -7867,7 +8035,7 @@ function clearResults(){
   $("diagWrap").open=false;updatePreparationReadout();
 }
 function lock(value){
-  if(value)cancelGps();
+  if(value){cancelStopVerification();cancelGps()}
   busy=value;$("mapStationsBtn").disabled=value;
   $("profileBtn").disabled=value;$("addressBookBtn").disabled=value;$("roadInfoBtn").disabled=value;$("preparedBtn").disabled=value;
   document.querySelectorAll('#sheet input,#sheet select,#sheet button').forEach(el=>el.disabled=value);
@@ -8955,9 +9123,16 @@ function bind(){
     else pending.reject(new DOMException("Choix du lieu annulé. Préciser l’adresse puis relancer.","AbortError"));
   });
   $("budgetPrice").addEventListener("input",()=>{budgetReference={label:"Prix saisi",at:new Date().toLocaleString("fr-FR")};updateBudget()});
+  $('verifyStop').addEventListener('click',verifySelectedStop);
+  $('useVerifiedPrice').addEventListener('click',()=>{
+   if(!busy&&checkedStop()?.eligible&&!stopRequest){
+    $('useStationPrice').click();$('verifyStop').focus({preventScroll:true});
+   }
+  });
   $("useStationPrice").addEventListener("click",()=>{
     if(!selectedStop)return;
-    const s=selectedStop.station;if(!stationFreshness(s).eligible){refreshPriceFreshness();return}$("budgetPrice").value=s.price;
+    const s=stopBudgetStation();if(busy||!s){refreshPriceFreshness();return}
+    $("budgetPrice").value=s.price;
     budgetReference={stationId:s.id,label:`Prix de l’arrêt : ${s.address}`,updated:s.updated,receivedAt:s.receivedAt,fuel:s.fuel};updateBudget();
   });
   for(const id of ["rangeMode","rangeValue","reserveKm","rangeOnly"]){
@@ -13147,7 +13322,7 @@ function seedGuidanceStations(g){
   // The opening-hours policy is chosen at departure, including changes
   // made after selecting the station. Other filters belong to the stop.
   const opening=$('stationOpeningFilter').value,criteria=selectedStop.terms?.criteria;
-  rememberGuidanceStation(g,node,selectedStop.station,opening==='compatible','prepared',null,
+  rememberGuidanceStation(g,node,checkedStop()?.active||selectedStop.station,opening==='compatible','prepared',null,
    criteria?{...criteria,opening}:null);
  }
 }
@@ -13272,7 +13447,7 @@ function showAccessReview(g,pending,now){
 function guidanceStationOpening(g,now){
  if(g.model||multiActive||!selectedStop||!g.nodes.some(n=>n.kind==='station'))return null;
  const access=stationPreviewAccess(g.checkedRoute||g.owner.route,g.nodes,null);
- const station={...selectedStop.station,accessSeconds:access.source==='route'?access.seconds:null};
+ const station={...(checkedStop(now)?.active||selectedStop.station),accessSeconds:access.source==='route'?access.seconds:null};
  return arrivalOpening(station,now);
 }
 function guidanceStationReadout(g,now=Date.now()){
@@ -13282,15 +13457,17 @@ function guidanceStationReadout(g,now=Date.now()){
  const access=showAccessReview(g,pending,now),opening=guidanceStationOpening(g,now);
  const warn=!!opening&&opening.state!=='compatible';
  const hoursBlocked=warn&&$('stationOpeningFilter').value==='compatible';
- const blocked=hoursBlocked||access?.kind==='blocked';
+ const stationIssue=opening&&checkedStop(now);
+ const hold=stationIssue?.blocked;
+ const blocked=hoursBlocked||access?.kind==='blocked'||!!hold;
  node.hidden=!opening||pending;
- review.hidden=(!warn&&!access)||pending;
+ review.hidden=(!warn&&!access&&!hold)||pending;
  if(opening&&!pending){
   const at=opening.arrival===null?'Arrivée inconnue':departureTimeText(opening.arrival,now);
   const label=opening.state==='outside'?'Hors horaires déclarés':opening.state==='unknown'?'Ouverture à vérifier':opening.reason;
-  const text='⛽ '+at+' en partant maintenant · '+label+(hoursBlocked?'. Filtre strict, départ bloqué.':warn?'. Arrêt conservé.':'');
+  const text=hold?'⛽ '+stopProblem(stationIssue)+' Revoir l’arrêt avant de démarrer.':'⛽ '+at+' en partant maintenant · '+label+(hoursBlocked?'. Filtre strict, départ bloqué.':warn?'. Arrêt conservé.':'');
   if(node.textContent!==text)node.textContent=text;
-  node.dataset.state=hoursBlocked?'blocked':opening.state;
+  node.dataset.state=hoursBlocked||hold?'blocked':opening.state;
  }
  if(opening&&!pending&&g.paused){
   const heading=blocked?'Station à revoir':access?'Accès à vérifier':warn?'Vérifier la station':'Prêt à partir';
@@ -13690,7 +13867,9 @@ function prepareGuidancePreview(owner){
  trace.removeAttribute('hidden');
 }
 function guidanceOpen(){
- if(busy||guidance||voiceSetup)return;let binding,owner;
+ if(busy||guidance||voiceSetup)return;
+ if(stopRequest){cancelStopVerification();updateBudget()}
+ let binding,owner;
  try{binding=guidanceBinding();owner=guidanceOwner(binding.prepared)}catch{return}
  delete $('guidanceDialog').dataset.changed;
  $('guidanceReturn').hidden=true;
@@ -14050,7 +14229,7 @@ function bindGuidance(){
   if(!g||g.skip||g.loading||!guidanceCurrent(g)||(g.model&&!g.stationHold))return;
   if(g.hasAddedStation&&!confirm('Quitter le guidage et revenir au trajet initial ? Les arrêts ajoutés pendant le guidage ne seront pas conservés.'))return;
   guidanceClose();
-  if(!multiActive&&selectedStop){selectTab('stations');refreshStationClock();focusStationField('removeStopBtn')}
+  if(!multiActive&&selectedStop){selectTab('stations');refreshStationClock();focusStationField(checkedStop()?'verifyStop':'removeStopBtn')}
  });
  $('guidanceReturn').addEventListener('click',guidanceClose);
  $('guidanceOpen').addEventListener('click',guidanceOpen);$('guidanceClose').addEventListener('click',guidanceClose);$('guidanceStop').addEventListener('click',guidanceClose);

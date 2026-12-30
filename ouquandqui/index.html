@@ -432,6 +432,12 @@
           <nav class="station-pagination" data-station-pagination="bottom" aria-label="Pages des stations · fin de liste" hidden><p class="note" data-station-page-status></p><div class="preparation-links"><button type="button" class="ghost" data-station-page="first" aria-controls="stationCards">Première page</button><button type="button" class="ghost" data-station-page="previous" aria-controls="stationCards">Page précédente</button><button type="button" class="ghost" data-station-page="next" aria-controls="stationCards">Page suivante</button></div></nav>
           <p id="selectedStop" class="selection" hidden role="status"></p>
           <p id="selectedOpening" class="opening-readout" hidden></p>
+          <section id="stopVerification" aria-label="Vérifier la station choisie" hidden>
+            <button type="button" class="ghost" id="verifyStop" aria-controls="stopCheckStatus stopCheckDetails">↻ Vérifier la station</button>
+            <p id="stopCheckStatus" role="status" aria-atomic="true"></p>
+            <button type="button" class="ghost" id="useVerifiedPrice" hidden></button>
+            <details id="stopCheckDetails" hidden><summary>Prix, horaires et services</summary><div id="stopCheckBody"></div></details>
+          </section>
           <button id="removeStopBtn" class="ghost" type="button" hidden>Retirer l’arrêt</button>
         </div>
         <div id="ridesPanel" role="tabpanel" aria-labelledby="ridesTab" hidden>
