@@ -1155,3 +1155,11 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #guidanceFill :is(h3,p){margin:.3rem 0}
 #guidanceFillRecall{min-height:44px;width:100%;margin-block:.35rem;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
 #guidanceFillResult:not(:empty){font-weight:650}
+
+.guidance-range-fields{grid-template-columns:minmax(0,1fr)}
+#guidanceTankEdit{margin-top:10px}
+.guidance-tank-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.guidance-tank-row input{min-width:0;flex:1 1 8rem}
+#guidanceTankUse{min-height:44px;min-width:0;flex:1 1 12rem;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+#guidanceTankIssue{color:var(--gold);font-weight:650;margin:.5rem 0 0}
+#guidanceTankPlan{margin:.25rem 0}

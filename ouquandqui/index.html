@@ -1810,7 +1810,18 @@
  </section>
  <form id="guidanceRangeForm"><div class="guidance-range-fields">
  <label for="guidanceRangeMode">Estimation déclarée en</label><select id="guidanceRangeMode"><option value="km">Kilomètres</option><option value="liters">Litres restants</option></select>
- <label id="guidanceRangeAmountLabel" for="guidanceRangeAmount">Autonomie restante estimée maintenant (km)</label><input id="guidanceRangeAmount" type="number" min="0" max="5000" step="any" inputmode="decimal" required>
+ <label id="guidanceRangeAmountLabel" for="guidanceRangeAmount">Autonomie restante estimée maintenant (km)</label><input id="guidanceRangeAmount" aria-describedby="guidanceTankIssue" type="number" min="0" max="5000" step="any" inputmode="decimal" required>
+ <div id="guidanceTank" hidden>
+  <div id="guidanceTankEdit">
+   <label for="guidanceRangeCapacity">Capacité du réservoir (L, facultatif)</label>
+   <div class="guidance-tank-row">
+    <input id="guidanceRangeCapacity" type="number" min="1" max="2000" step="any" inputmode="decimal" aria-describedby="guidanceTankIssue" disabled>
+    <button id="guidanceTankUse" type="button" class="ghost" hidden></button>
+   </div>
+  </div>
+  <p id="guidanceTankPlan" class="note" hidden></p>
+  <p id="guidanceTankIssue" role="status" hidden></p>
+ </div>
  <label for="guidanceRangeCons">Consommation retenue (L/100 km)</label><input id="guidanceRangeCons" type="number" inputmode="decimal" min="1" max="100" step="any" required>
  <label for="guidanceRangeReserve">Réserve conservée (km)</label><input id="guidanceRangeReserve" type="number" inputmode="decimal" min="0" max="500" step="any" required>
  </div><p id="guidanceRangeNote" class="note" role="status"></p><p id="guidanceRangeHelp" class="note"></p>

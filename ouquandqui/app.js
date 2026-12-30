@@ -11978,7 +11978,7 @@ function guidanceAtPump(state){
 function guidancePumpNote(input,state,revision,now){
  if(!guidanceAtPump(state))throw Error('Arrêt à la station non confirmé.');
  const {mode,amount,cons,reserve}=input;
- return {status:'pending',mode,amount,cons,reserve,declaredAt:now,revision,leg:state.leg+1};
+ return {status:'pending',mode,amount,cons,reserve,...(input.tank?{tank:input.tank}:{}),declaredAt:now,revision,leg:state.leg+1};
 }
 function guidancePumpReady(r,state,revision){
  return r?.status==='pending'&&r.revision===revision&&r.leg===state?.leg&&
@@ -12188,10 +12188,37 @@ function guidanceFillPreview(g,input){
  }
  return base;
 }
+// A stored vehicle only offers a tank size. It cannot provide a level.
+// Only explicit confirmations survive in this guidance session.
+function guidanceTankContext(plan,vehicle,type,fuel,prior){
+ const valid=n=>Number.isFinite(n)&&n>=1&&n<=2000;
+ const fixed=plan?.inputs?.capacity??null;
+ const preset=!plan&&vehicle?.type===type&&type==='car'&&vehicle.fuel===fuel&&valid(vehicle.capacity)
+  ?{name:vehicle.name||'Mon véhicule',capacity:vehicle.capacity}:null;
+ const last=prior&&prior.fuel===fuel&&valid(prior.capacity)?prior:null;
+ return {fuel,fixed,preset,last};
+}
+function guidanceTankCapacity(ctx,raw){
+ if(ctx.fixed===null&&(raw==null||raw===''))return null;
+ const n=ctx.fixed??(typeof raw==='string'&&raw.trim()?Number(raw):raw);
+ if(!Number.isFinite(n)||n<1||n>2000)throw Error('Capacité du réservoir attendue entre 1 et 2 000 L.');
+ return n;
+}
+function guidanceTankEntry(raw,ctx,draft){
+ // A kilometre reading neither infers a tank size nor commits hidden edits.
+ const liters=raw.mode==='liters';
+ const capacity=liters?guidanceTankCapacity(ctx,draft):null;
+ const entry=guidanceFillInput(raw,capacity);
+ const tank=liters?(capacity!==null&&ctx.fixed===null?{capacity,fuel:ctx.fuel}:null):ctx.last;
+ return tank?{...entry,tank}:entry;
+}
+function guidanceCheckTankLevel(amount,capacity){
+ if(Number.isFinite(capacity)&&amount>capacity)
+  throw Error('Niveau supérieur à la capacité déclarée de '+capacity.toLocaleString('fr-FR',{maximumFractionDigits:20})+' L.');
+}
 function guidanceFillInput(raw,capacity){
  const input=guidanceRangeInput(raw);
- if(input.mode==='liters'&&Number.isFinite(capacity)&&input.amount>capacity)
-  throw Error('Niveau supérieur à la capacité déclarée de '+capacity.toLocaleString('fr-FR')+' L.');
+ if(input.mode==='liters')guidanceCheckTankLevel(input.amount,capacity);
  return input;
 }
 // END GUIDANCE FILL MODEL
@@ -16991,7 +17018,46 @@ function guidanceFillRender(g){
  }
  result.textContent=delta+summary;
 }
-function guidanceRangeRead(){return guidanceFillInput({mode:$('guidanceRangeMode').value,amount:$('guidanceRangeAmount').value,cons:$('guidanceRangeCons').value,reserve:$('guidanceRangeReserve').value},guidance?.binding.prepared.plan?.inputs?.capacity)}
+function guidanceTankOpen(g){
+ const plan=g.binding.prepared.plan;
+ const choice=guidanceFillChoice(g,guidanceFillStop(g));
+ const vehicle=profile.vehicles.find(v=>v.id===tripVehicleId);
+ const fuel=choice?.fuel||plan?.fuel||$('fuel').value;
+ const ctx=g.tankContext=guidanceTankContext(plan,vehicle,g.owner.routing.vehicle.type,fuel,g.range?.tank);
+ const field=$('guidanceRangeCapacity'),use=$('guidanceTankUse');
+ field.value=ctx.last?String(ctx.last.capacity):'';
+ $('guidanceTankEdit').hidden=ctx.fixed!==null;
+ $('guidanceTankPlan').hidden=ctx.fixed===null;
+ $('guidanceTankPlan').textContent=ctx.fixed===null?'':'Réservoir du parcours · '+guidanceFuelDecimal(ctx.fixed)+' L';
+ use.textContent=ctx.preset?'Reprendre · '+ctx.preset.name+' · '+guidanceFuelDecimal(ctx.preset.capacity)+' L':'';
+}
+function guidanceRangeRead(){
+ const field=$('guidanceRangeCapacity'),mode=$('guidanceRangeMode').value;
+ if(mode==='liters'&&field.validity.badInput)throw Error('Vérifier la capacité du réservoir.');
+ return guidanceTankEntry({mode,amount:$('guidanceRangeAmount').value,cons:$('guidanceRangeCons').value,
+  reserve:$('guidanceRangeReserve').value},guidance.tankContext,field.value);
+}
+function guidanceTankRender(g){
+ const ctx=g?.tankContext;
+ if(!ctx)return;
+ const liters=$('guidanceRangeMode').value==='liters';
+ const field=$('guidanceRangeCapacity'),amount=$('guidanceRangeAmount');
+ $('guidanceTank').hidden=!liters;
+ field.disabled=!liters||ctx.fixed!==null;
+ $('guidanceTankUse').hidden=!ctx.preset||field.valueAsNumber===ctx.preset.capacity;
+ const issue=$('guidanceTankIssue');
+ let message='';
+ if(liters){
+  try{
+   if(field.validity.badInput)throw Error('Vérifier la capacité du réservoir.');
+   const capacity=guidanceTankCapacity(ctx,field.value);
+   guidanceCheckTankLevel(amount.valueAsNumber,capacity);
+  }catch(e){message=e.message}
+ }
+ issue.textContent=message;
+ issue.hidden=!message||(!$('guidanceFill').hidden&&$('guidanceFillResult').textContent===message);
+ amount.setAttribute('aria-invalid',String(!!message&&field.validity.valid));
+}
 function guidanceRangeFields(mode){
  const liters=mode==='liters';
  $('guidanceRangeAmount').max=liters?'2000':'5000';
@@ -17007,6 +17073,7 @@ function guidanceRangeOpen(){
  if(memo&&!pump&&!guidancePumpReady(memo,g.state,g.rangeRevision||0))return;
  if(!stop)guidancePause('Guidage en pause pendant la déclaration d’autonomie.');
  else guidanceRangeInvalidate(g,'Arrêt à une étape.');
+ guidanceTankOpen(g);
  $('guidanceRangeMode').value=memo?.mode||'km';guidanceRangeFields($('guidanceRangeMode').value);
  $('guidanceRangeAmount').value=memo?String(memo.amount):'';
  const choice=guidanceFillChoice(g,guidanceFillStop(g));
@@ -17016,16 +17083,16 @@ function guidanceRangeOpen(){
  $('guidanceRangeTitle').textContent=reach?'Portée jusqu’à la station':pump?'À la station':memo?'Vérifier mon autonomie':'Autonomie actuelle';
  $('guidanceRangeNote').textContent=reach?'Trajet recalculé. À l’arrêt, indiquer l’autonomie actuelle. La distance hors suivi est inconnue.':pump?'Indiquer ce qui reste dans le réservoir après le plein éventuel. La note reste dans ce guidage.':
   memo?'Note de '+guidancePumpLabel(memo)+' à la station le '+new Date(memo.declaredAt).toLocaleString('fr-FR')+'. Distance hors tracé inconnue. Corriger la valeur si nécessaire.':
-  'Déclarer la quantité restante actuelle, après le plein le cas échéant. Les litres achetés et l’autonomie du départ ne sont pas repris.';
+  'Indiquer le niveau actuel après le plein éventuel. Aucune lecture de jauge.';
  $('guidanceRangeHelp').textContent=pump?'Le GPS reste en pause. Après « Repartir », confirmer à l’arrêt sur le trajet pour estimer la portée.':
   memo?'Une position GPS actuelle est nécessaire à l’arrêt. L’estimation commencera ici.':
-  'La confirmation demande une position GPS actuelle, puis reprend le suivi. Cette estimation reste dans la session. Aucun plein, budget ni déplacement enregistré. Une interruption exige une nouvelle déclaration. Aucune lecture de jauge.';
+  'La confirmation vérifie la position GPS puis relance le guidage. Estimation limitée à la session, à renouveler après une interruption.';
  $('guidanceRangeSave').textContent=pump?'Noter sans repartir':memo?'Confirmer la valeur actuelle et reprendre':
   stop?'Confirmer puis reprendre après cette étape':'Confirmer puis reprendre le guidage';
  $('guidanceRangeClear').textContent=memo?'Effacer la note':'Effacer cette estimation';
  $('guidanceRangeClear').hidden=!g.range;
  $('guidanceRangeSave').disabled=false;
- guidanceFillRender(g);
+ guidanceFillRender(g);guidanceTankRender(g);
  if(!$('guidanceFill').hidden&&!pump){
   $('guidanceRangeNote').textContent='Après le plein éventuel, indiquer le niveau actuel. Aucun achat enregistré.';
   $('guidanceRangeHelp').textContent='La confirmation vérifie la position GPS puis relance le guidage. Estimation limitée à la session.';
@@ -17036,6 +17103,10 @@ function guidanceRangeOpen(){
 function guidanceRangeClose(restore=true){
  const g=guidance;
  if(g){g.rangeJob?.abort();g.rangeJob=null}
+ if(g)g.tankContext=null;
+ $('guidanceRangeCapacity').value='';
+ $('guidanceTankUse').textContent='';
+ $('guidanceTank').hidden=true;
  $('guidanceFill').hidden=true;
  if($('guidanceRangeDialog').open)$('guidanceRangeDialog').close();
  if(!g)return;
@@ -17052,7 +17123,14 @@ async function guidanceRangeSave(){
  const g=guidance;
  if(!g||g.rangeJob||!g.paused||document.hidden||!guidanceCurrent(g)||!$('guidanceRangeDialog').open)return;
  let input;
- try{input=guidanceRangeRead()}catch(e){$('guidanceRangeNote').textContent=e.message;return}
+ try{input=guidanceRangeRead()}catch(e){
+  $('guidanceRangeNote').textContent=e.message;
+  if($('guidanceTankIssue').textContent===e.message){
+   $('guidanceTankIssue').hidden=true;
+   $('guidanceRangeAmount').focus();
+  }
+  return;
+ }
  const requestedAt=Date.now(),revision=g.rangeRevision||0,memo=g.range?.status==='pending'?g.range:null;
  if(guidanceAtPump(g.state)){
   g.range=guidancePumpNote(input,g.state,revision,requestedAt);
@@ -17155,6 +17233,15 @@ function bindGuidanceRange(){
   else if(g)guidanceRangeRender(g);
  });
  $('guidancePumpOpen').addEventListener('click',guidanceRangeOpen);
+ $('guidanceTankUse').addEventListener('click',()=>{
+  const g=guidance,preset=g?.tankContext?.preset;
+  if(!preset||document.hidden||!$('guidanceRangeDialog').open||!guidanceCurrent(g)||
+     $('guidanceRangeMode').value!=='liters'||$('guidanceRangeCapacity').disabled)return;
+  const field=$('guidanceRangeCapacity');
+  field.value=String(preset.capacity);
+  field.dispatchEvent(new Event('input',{bubbles:true}));
+  $('guidanceRangeAmount').focus();
+ });
  $('guidanceFillRecall').addEventListener('click',()=>{
   const g=guidance;
   if(!g||g.rangeJob||document.hidden||!$('guidanceRangeDialog').open||!guidanceCurrent(g))return;
@@ -17162,16 +17249,16 @@ function bindGuidanceRange(){
   if(!settings)return;
   $('guidanceRangeCons').value=String(settings.cons);
   $('guidanceRangeReserve').value=String(settings.reserve);
-  guidanceFillRender(g);
+  guidanceFillRender(g);guidanceTankRender(g);
   $('guidanceRangeNote').textContent=g.rangeNote;
   $('guidanceRangeAmount').focus();
  });
  $('guidanceRangeOpen').addEventListener('click',guidanceRangeOpen);$('guidanceRangeClose').addEventListener('click',()=>guidanceRangeClose());$('guidanceRangeDialog').addEventListener('cancel',e=>{e.preventDefault();guidanceRangeClose()});$('guidanceRangeDialog').addEventListener('close',()=>{if(!$('guidanceRangeDialog').open)guidanceRangeClose(false)});
- $('guidanceRangeForm').addEventListener('submit',e=>{e.preventDefault();guidanceRangeSave()});$('guidanceRangeForm').addEventListener('input',e=>{const g=guidance;if(e.target!==$('guidanceRangeMode'))guidanceFillRender(g);
-  if(g?.rangeNote&&!$('guidanceFill').hidden)$('guidanceRangeNote').textContent=g.rangeNote;
+ $('guidanceRangeForm').addEventListener('submit',e=>{e.preventDefault();guidanceRangeSave()});$('guidanceRangeForm').addEventListener('input',e=>{const g=guidance;if(e.target!==$('guidanceRangeMode')){guidanceFillRender(g);guidanceTankRender(g)}
+  if(g?.rangeNote)$('guidanceRangeNote').textContent=g.rangeNote;
   if(g?.rangeJob){g.rangeJob.abort();g.rangeJob=null;$('guidanceRangeSave').disabled=false;$('guidanceRangeNote').textContent='Déclaration modifiée. Confirmer de nouveau.';guidanceRangeRender(g)}});
  $('guidanceRangeMode').addEventListener('change',()=>{
-  $('guidanceRangeAmount').value='';guidanceRangeFields($('guidanceRangeMode').value);guidanceFillRender(guidance);
+  $('guidanceRangeAmount').value='';guidanceRangeFields($('guidanceRangeMode').value);guidanceFillRender(guidance);guidanceTankRender(guidance);
  });
  $('guidanceRangeClear').addEventListener('click',()=>{const g=guidance;if(!g)return;g.range=null;guidanceRangeClose();guidanceRender(g)});
  $('guidanceFuelRangeReuse').addEventListener('click',guidanceFuelReuse);
