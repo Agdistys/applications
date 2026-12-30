@@ -5451,6 +5451,25 @@ function departureStopWarning(terms,range,strict){
   ' Revoir ou retirer cet arrêt avant le guidage.';
 }
 // END DEPARTURE RANGE MODEL
+
+// BEGIN GUIDANCE RESERVE MODEL
+// A trip supplies preferences, never an estimate of the fuel left at the current position.
+function guidanceDepartureSettings(raw,strict){
+ const estimate=departureRangeEstimate(raw);
+ const cons=(typeof raw.cons==='number'||typeof raw.cons==='string')&&
+  Number(raw.cons)>=1&&Number(raw.cons)<=100?Number(raw.cons):'';
+ if(raw.pending||estimate&&!estimate.valid||cons==='')
+  return {source:'review',cons:raw.pending?'':cons,reserve:'',onlyRange:strict===true};
+ if(!estimate)return {source:'default',cons,reserve:30,onlyRange:false};
+ return {source:'departure',cons,reserve:estimate.reserve,onlyRange:strict===true};
+}
+function guidanceUsefulText(km,reserve){
+ const distance=guidanceFuelUseful({range:km,reserve});
+ if(distance===null)return '';
+ if(distance>0&&distance<.1)return 'moins de 0,1';
+ return guidanceFuelDecimal(Math.floor(distance*10)/10,1);
+}
+// END GUIDANCE RESERVE MODEL
 function departureFields(){
  const field=$('rangeCapacity');
  return {mode:$('rangeMode').value,amount:$('rangeValue').value,
@@ -8866,7 +8885,7 @@ function confirmStationPreview(){
  const terms=stationAccessTerms(op,stationDetourLimits(),rangeEstimate(),$('rangeOnly').checked);
  terms.criteria=confirmedStationCriteria(op.window,terms,{
   fuel:op.station.fuel||$('fuel').value,liters:$('liters').value,cons:$('cons').value,
-  reserve:$('reserveKm').value,services:serviceSelection()
+  reserve:$('rangeMode').value==='none'?'30':$('reserveKm').value,services:serviceSelection()
  });
  invalidateStationPrice();selectedStop={station:op.station,via:op.via,terms,accessSeconds:op.access.source==='route'?op.access.seconds:null,confirmedAt:new Date().toISOString()};
  closeStationPreview('Trajet avec la station sélectionnée affiché sur la carte.');
@@ -14951,6 +14970,7 @@ function guidanceOpen(){
  $('guidanceReturn').hidden=true;
  $('guidanceTitle').textContent='Guidage';
  const g=guidance={offline:navigator.onLine===false,reconnectedAt:null,tilesSuspended:false,tollRevision:crypto.randomUUID(),tollProgress:null,trigger:document.activeElement,owner,nodes:structuredClone(owner.nodes),binding,model:null,paused:true,watch:null,watchEpoch:0,wakeEpoch:0,epoch:0,follow:true,loading:false,invalid:false,lastRecalculate:-Infinity,recalculateFailed:false,map:null,wake:null,state:null};
+ g.departureSettings=binding.prepared.plan?null:guidanceDepartureSettings(departureFields(),$('rangeOnly').checked);
  seedGuidanceStations(g);
  guidanceMore(false);$('guidanceSettings').open=false;$('guidanceInfo').open=false;$('guidanceVoice').checked=false;$('guidanceAwake').checked=true;guidanceScreen(g,'ready');$('guidanceSummary').textContent=owner.label+' · '+routingLabel(owner.routing);
  prepareGuidancePreview(owner);guidanceVoiceControls();$('guidanceDialog').showModal();guidanceRender(g);
@@ -15418,6 +15438,7 @@ function guidanceFuelSummaries(){
  $('guidanceFuelSettingsSummary').textContent=$('guidanceFuelType').value+' · '+value('Liters','L')+' · '+value('Cons','L/100 km');
  const filters=[];for(const [id,unit] of [['MaxKm','km'],['MaxMin','min']])if($('guidanceFuel'+id).value!=='')filters.push('Détour ≤ '+value(id,unit));
  if($('guidanceFuelRange').value!=='')filters.push('Autonomie '+value('Range','km')+' · réserve '+value('Reserve','km'));
+ else filters.push('Réserve '+value('Reserve','km'));
  if($('guidanceFuelOnlyRange').checked)filters.push('Portée limitée');
  if($('guidanceFuelOpening').value!=='all')filters.push('Horaires : '+$('guidanceFuelOpening').selectedOptions[0].textContent);
  const services=document.querySelectorAll('[data-guidance-service]:checked').length;if(services)filters.push(services+(services===1?' service requis':' services requis'));
@@ -15604,10 +15625,11 @@ function guidanceFuelMode(g,replace){
  const rule=replace?g.stationRules.get(guidanceStationKey(next)):null;
  const options=rule?.options;
  const plan=g.binding.prepared.plan;
+ const departure=g.departureSettings;
  const base={
-  fuel:$('fuel').value,liters:$('liters').value,cons:$('cons').value,mode:'soon',near:50,target:100,tolerance:20,
+  fuel:$('fuel').value,liters:$('liters').value,cons:departure?.cons??plan?.inputs?.cons,mode:'soon',near:50,target:100,tolerance:20,
   maxKm:$('maxDetourKm').value,maxMin:$('maxDetourMin').value,opening:$('stationOpeningFilter').value,
-  reserve:$('reserveKm').value||30,onlyRange:false,services:serviceSelection()
+  reserve:departure?.reserve??plan?.inputs?.reserve,onlyRange:!!departure?.onlyRange,services:serviceSelection()
  };
  if(!options&&rule?.source==='prepared'){
   const w=stopWindow();
@@ -15620,7 +15642,8 @@ function guidanceFuelMode(g,replace){
   f.criteriaKey=replacementFieldsKey();
  }
  const missing=defaults.liters==='';
- $('guidanceFuelSettings').open=missing;$('guidanceFuelFilters').open=defaults.onlyRange;
+ $('guidanceFuelSettings').open=missing||defaults.cons==='';
+ $('guidanceFuelFilters').open=defaults.onlyRange||defaults.reserve==='';
  $('fuelGrid').open=false;guidanceSamplingDefaults(f);
  f.purchaseNote=missing?'Indiquer les litres à acheter pour comparer les stations.':'';
  $('guidanceFuelPresetNote').textContent=f.purchaseNote;
@@ -17164,8 +17187,9 @@ function guidanceRangeRender(g){
  action.hidden=!stationRangeReady(g,now);
  const cta=action.hidden?'':'⛽ Actualiser l’autonomie';
  if(action.textContent!==cta)action.textContent=cta;
- $('guidanceRangeOpen').textContent=r&&r.status==='current'?'⛽ '+fmt(Math.max(0,r.remaining-r.reserve),0)+' km estimés':'⛽ Autonomie';
- $('guidanceRangeOpen').setAttribute('aria-label',r&&r.status==='current'?'Actualiser mon autonomie, portée estimée '+fmt(Math.max(0,r.remaining-r.reserve),0)+' kilomètres':'Actualiser mon autonomie');
+ const kmText=r?.status==='current'?guidanceUsefulText(r.remaining,r.reserve):'';
+ $('guidanceRangeOpen').textContent=kmText?'⛽ '+kmText+' km estimés':'⛽ Autonomie';
+ $('guidanceRangeOpen').setAttribute('aria-label',kmText?'Actualiser mon autonomie, portée estimée '+kmText+' kilomètres':'Actualiser mon autonomie');
  $('guidanceRangeSummary').hidden=!g.model;
  $('guidanceRangeOpen').hidden=!g.model||g.state?.status==='arrived'||!shortcut.hidden;
  $('guidanceRangeOpen').disabled=disabled||waiting||reach;
@@ -17181,8 +17205,8 @@ function guidanceRangeRender(g){
   return;
  }
  if(!r){$('guidanceRangeStatus').textContent='Autonomie inconnue.';$('guidanceRangeEvidence').textContent='Estimation facultative, distincte des litres à acheter.';return}
- const current=r.status==='current',useful=Math.max(0,r.remaining-r.reserve);
- $('guidanceRangeStatus').textContent=(current?'Autonomie estimée : ':'Dernière estimation, à réactualiser : ')+fmt(r.remaining,1)+' km · réserve '+guidanceFuelDecimal(r.reserve,1)+' km'+(current?' · portée estimée '+fmt(useful,1)+' km.':'.');
+ const current=r.status==='current',useful=guidanceFuelUseful({range:r.remaining,reserve:r.reserve});
+ $('guidanceRangeStatus').textContent=(current?'Autonomie estimée : ':'Dernière estimation, à réactualiser : ')+fmt(r.remaining,1)+' km · réserve '+guidanceFuelDecimal(r.reserve,1)+' km'+(current?' · portée estimée '+kmText+' km.':'.');
  $('guidanceRangeEvidence').textContent='Déclaration du '+new Date(r.declaredAt).toLocaleString('fr-FR')+' · dernière progression '+new Date(r.updatedAt).toLocaleTimeString('fr-FR')+'. '+fmt(r.consumedKm,2)+' km de progression estimée, soit '+(r.consumedLiters>0&&r.consumedLiters<.01?'<0,01':fmt(r.consumedLiters,2))+' L à '+guidanceFuelDecimal(r.cons,1)+' L/100 km. '+(current?(useful===0?'Réserve atteinte selon cette estimation. ':''):r.reason+' Distance depuis l’interruption inconnue. ')+'Aucune lecture de jauge ni garantie de portée.';
 }
 function guidanceFillRender(g){
@@ -17280,6 +17304,41 @@ function guidanceTankRender(g){
  issue.textContent=message;
  issue.hidden=!message||(!$('guidanceFill').hidden&&$('guidanceFillResult').textContent===message);
  amount.setAttribute('aria-invalid',String(!!message&&field.validity.valid));
+ guidanceReserveRender(g);
+}
+function guidanceReserveRender(g){
+ const choice=guidanceFillChoice(g,guidanceFillStop(g));
+ const source=(choice?.settings||g.binding.prepared.plan?.inputs)?null:g.departureSettings;
+ const cons=$('guidanceRangeCons'),reserve=$('guidanceRangeReserve');
+ const origin=$('guidanceRangeOrigin'),recall=$('guidanceDepartureRecall');
+ const available=source?.source==='departure';
+ const same=available&&source.reserve===reserve.valueAsNumber&&source.cons===cons.valueAsNumber;
+ recall.hidden=!available||same;
+ recall.textContent=recall.hidden?'':'Reprendre le départ · '+guidanceFuelDecimal(source.cons)+' L/100 km · réserve '+guidanceFuelDecimal(source.reserve)+' km';
+ origin.textContent=same?'Réglages du départ':
+  source?.source==='review'&&(!cons.value||!reserve.value)?'Départ à vérifier · compléter les réglages.':'';
+ origin.hidden=!origin.textContent;
+ const preview=$('guidanceRangeUsable');
+ preview.hidden=true;preview.textContent='';
+ if(!$('guidanceFill').hidden)return;
+ // No route request, GPS activation or change to the live range during editing.
+ let input;
+ try{input=guidanceRangeRead()}catch{return}
+ const text=guidanceUsefulText(input.km,input.reserve);
+ if(!text)return;
+ const limit=input.km<=input.reserve;
+ preview.dataset.limit=String(limit);
+ preview.textContent=limit?'Réserve atteinte · 0 km utile':'Portée utile estimée · '+text+' km';
+ preview.hidden=false;
+}
+function guidanceRecallDeparture(){
+ const g=guidance,source=g?.departureSettings;
+ if(source?.source!=='departure'||document.hidden||g.rangeJob||!$('guidanceRangeDialog').open||
+    !guidanceCurrent(g)||$('guidanceDepartureRecall').hidden||guidanceFillChoice(g,guidanceFillStop(g))?.settings)return;
+ $('guidanceRangeCons').value=String(source.cons);
+ $('guidanceRangeReserve').value=String(source.reserve);
+ $('guidanceRangeReserve').dispatchEvent(new Event('input',{bubbles:true}));
+ $('guidanceRangeAmount').focus();
 }
 function guidanceRangeFields(mode){
  const liters=mode==='liters';
@@ -17300,7 +17359,7 @@ function guidanceRangeOpen(){
  $('guidanceRangeMode').value=memo?.mode||'km';guidanceRangeFields($('guidanceRangeMode').value);
  $('guidanceRangeAmount').value=memo?String(memo.amount):'';
  const choice=guidanceFillChoice(g,guidanceFillStop(g));
- const defaults=guidanceFillDefaults(g.range,choice?.settings||g.binding.prepared.plan?.inputs,$('cons').value);
+ const defaults=guidanceFillDefaults(g.range,choice?.settings||g.binding.prepared.plan?.inputs||g.departureSettings,$('cons').value);
  $('guidanceRangeCons').value=String(defaults.cons);
  $('guidanceRangeReserve').value=String(defaults.reserve);
  $('guidanceRangeTitle').textContent=reach?'Portée jusqu’à la station':pump?'À la station':memo?'Vérifier mon autonomie':'Autonomie actuelle';
@@ -17465,6 +17524,7 @@ function bindGuidanceRange(){
   field.dispatchEvent(new Event('input',{bubbles:true}));
   $('guidanceRangeAmount').focus();
  });
+ $('guidanceDepartureRecall').addEventListener('click',guidanceRecallDeparture);
  $('guidanceFillRecall').addEventListener('click',()=>{
   const g=guidance;
   if(!g||g.rangeJob||document.hidden||!$('guidanceRangeDialog').open||!guidanceCurrent(g))return;

@@ -353,6 +353,10 @@ html{scroll-padding-bottom:calc(var(--bottom-nav-height) + 12px)}
 .guidance-disclosures summary::after{content:'+';margin-left:auto}.guidance-disclosures details[open]>summary::after{content:'−'}
 .guidance-disclosures p,.guidance-disclosures li{overflow-wrap:anywhere}
 #guidancePumpOpen{width:100%;margin-top:8px;min-height:46px;color:var(--gold);border-color:var(--gold);white-space:normal;overflow-wrap:anywhere}
+#guidanceRangeOrigin{margin-top:6px}
+#guidanceDepartureRecall{min-height:44px;width:100%;margin-top:10px}
+#guidanceRangeUsable:not([hidden]){display:block;font-weight:700;line-height:1.45;border-left:3px solid var(--gold);padding:4px 10px;margin:12px 0}
+#guidanceRangeUsable[data-limit="true"]{color:var(--gold)}
 #guidanceRangeForm :is(button,input,select){min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 #guidanceRangeDialog{overflow-wrap:anywhere;scroll-padding-block:5rem 1rem}
 #guidanceFuelRangeReuse[data-review]{display:block;color:var(--gold);border-color:var(--gold);width:100%;margin-block:8px;min-height:44px;white-space:normal;overflow-wrap:anywhere;line-height:1.4}
