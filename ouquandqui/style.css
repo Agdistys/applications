@@ -370,6 +370,14 @@ html{scroll-padding-bottom:calc(var(--bottom-nav-height) + 12px)}
 /* An expanded itinerary can be long. Keep its controls clear of the
    destination banner, including at 200% text size. */
 #guidanceDialog:has(#guidanceMore:not([hidden]) #guidanceInfo[open]) .dialog-heading{position:relative;top:auto}
+/* Both views keep the complete route and the white casing in place. */
+.guidance-map:not([data-progress]) .guidance-ahead{display:none}
+.guidance-map[data-progress] .guidance-route{stroke:#53657c;stroke-width:4;stroke-dasharray:8 6;stroke-linecap:butt}
+.guidance-map .guidance-ahead{pointer-events:none}
+#guidanceTraceKey{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:.92rem;color:var(--text)}
+#guidanceTraceKey span{display:inline-flex;align-items:center;gap:8px}
+#guidanceTraceKey span::before{content:'';width:30px;border-top:5px solid #82baff}
+#guidanceTraceKey span+span::before{border-top:4px dashed #b6c3d6}
 #guidanceSteps li{line-height:1.42;overflow-wrap:anywhere}
 #guidanceSteps [aria-current=step]{padding:8px 12px;border-left:3px solid #8fffe1;background:#102942;color:#fff;border-radius:4px}
 #guidanceSteps [aria-current=step]::marker{font-weight:800;color:var(--text)}

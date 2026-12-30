@@ -11447,7 +11447,68 @@ function guidanceModel(route,provider,nodes){
  }
  const x=guidanceCompact(geometry),y=guidanceCompact(all);
  if(!segments.length||steps.length>6000||x.length!==y.length||x.some((p,i)=>guidanceMeters(p,y[i])>1.5)||Math.abs(reportedMeters-route.distance)>Math.max(2,steps.length*.15)||Math.abs(seconds-route.duration)>Math.max(2,steps.length*.15))throw Error('Les instructions ne correspondent pas au trajet complet.');
- return {steps,segments,ends,meters,seconds,points:geometry,nodes:structuredClone(nodes)};
+ const traceOffsets=guidanceTraceOffsets(geometry,x,y,segments);
+ return {steps,segments,ends,meters,seconds,points:geometry,nodes:structuredClone(nodes),traceOffsets};
+}
+// Road instructions and the displayed geometry can contain different
+// duplicate vertices and small step joins. Reuse the order validated by
+// guidanceModel. A second nearest-point search would jump across loops.
+function guidanceTraceOffsets(points,x,y,segments){
+ const offsets=new Float64Array(points.length);
+ let vertex=0,segment=0,at=0;
+ for(let i=0;i<points.length;i++){
+  if(points[i]===x[vertex]){
+   const edge=segments[segment];
+   if(edge&&y[vertex]===edge.b){at=edge.at+edge.length;segment++}
+   vertex++;
+  }
+  offsets[i]=at;
+ }
+ return segment===segments.length&&vertex===x.length?offsets:null;
+}
+// The boundary is on the planned route, not on the raw GPS dot. A
+// confirmed stop can mark a leg end even after the watch was released.
+function guidanceTraceCut(model,state,location){
+ const offsets=model?.traceOffsets,leg=state?.leg,stop=state?.status==='stop',final=state?.status==='arrived';
+ if(!offsets||offsets.length!==model.points.length||!Number.isInteger(leg)||!model.ends[leg]||
+    state.fork||state.offUnstable)return null;
+ if(stop||final){
+  if(final!==(leg===model.ends.length-1))return null;
+ }else if(state.status!=='active'||location?.mode!=='route')return null;
+ const end=model.ends[leg].at,at=stop||final?end:state.projectedAt;
+ if(!Number.isFinite(at)||at<(leg?model.ends[leg-1].at:0)||at>end)return null;
+ let lo=0,hi=offsets.length;
+ while(lo+1<hi){
+  const mid=(lo+hi)>>1;
+  if(offsets[mid]<=at)lo=mid;else hi=mid;
+ }
+ const a=model.points[lo],b=model.points[hi];
+ const t=b?(at-offsets[lo])/(offsets[hi]-offsets[lo]):0;
+ if(!(t>=0&&t<=1))return null;
+ return {index:lo,point:t?[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]:a,at};
+}
+// Only the block containing the projected fix changes on ordinary ticks.
+// A block spans edges [start,end), including the shared end vertex.
+function guidanceTraceBlocks(points,make){
+ const blocks=[];
+ for(let i=0;i<points.length-1;i+=384){
+  const end=Math.min(i+384,points.length-1);
+  blocks.push({start:i,end,draw:make(points.slice(i,end+1))});
+ }
+ return {points,blocks,first:0,at:0};
+}
+function guidanceTraceAdvance(view,cut,project){
+ if(!cut||view.at===cut.at)return;
+ const {blocks,points}=view;
+ let i=view.first;
+ while(i<blocks.length&&blocks[i].end<=cut.index)blocks[i++].draw([]);
+ // A new accepted fix can be slightly behind the last one.
+ while(i>0&&blocks[i-1].end>cut.index){
+  if(blocks[i])blocks[i].draw(points.slice(blocks[i].start,blocks[i].end+1));
+  i--;
+ }
+ if(blocks[i])blocks[i].draw([project(cut.point),...points.slice(cut.index+1,blocks[i].end+1)]);
+ view.first=i;view.at=cut.at;
 }
 function guidanceFix(raw,now){
  const c=raw?.coords,at=raw?.timestamp;
@@ -14354,6 +14415,10 @@ function guidanceDrawTarget(g,project){
  ring.hidden=false;
 }
 function guidanceRemoveMap(g){
+ for(const host of [$('guidanceMap'),$('guidanceFallback')]){
+  delete host.dataset.progress;host.removeAttribute('aria-describedby');
+ }
+ $('guidanceTraceKey').hidden=true;g.mapTrace=null;
  g.sketchLayer=null;
  $('guidanceMotion').hidden=true;
  $('guidanceTurnPoint').hidden=true;$('guidancePlacePin').hidden=true;g.panning=false;
@@ -14406,6 +14471,45 @@ function guidanceOpenMap(g){
  g.observer.observe($('guidanceMap'));
  g.observer.observe(m.attributionControl.getContainer());
 }
+// Draw the blue remainder on top of the muted full trace. On roads used
+// in both directions a later passage must always remain visible. Tolls,
+// waypoints and the actual GPS marker stay above these two layers.
+function guidanceTraceDisplay(g,location,host,view,project){
+ const cut=!g.invalid&&!g.changed&&!g.loading&&!g.recalculation&&!g.stationHold&&!document.hidden&&
+  guidanceTraceCut(g.model,g.state,location);
+ const key=$('guidanceTraceKey');
+ if(cut){
+  guidanceTraceAdvance(view,cut,project);
+  if(host.dataset.progress!==g.state.status)host.dataset.progress=g.state.status;
+  if(!host.hasAttribute('aria-describedby'))host.setAttribute('aria-describedby',key.id);
+ }else{
+  delete host.dataset.progress;
+  host.removeAttribute('aria-describedby');
+ }
+ if(key.hidden===!!cut)key.hidden=!cut;
+}
+function guidanceMapTrace(g,points){
+ const group=L.layerGroup().addTo(g.map);
+ const view=guidanceTraceBlocks(points,chunk=>{
+  const line=L.polyline(chunk,{className:'guidance-ahead',color:'#0758d9',weight:7,opacity:1,interactive:false}).addTo(group);
+  return coords=>line.setLatLngs(coords);
+ });
+ return {...view,group};
+}
+function guidanceSketchTrace(svg,points){
+ const base=svg.querySelector('.guidance-route');
+ let prev=base;
+ return guidanceTraceBlocks(points,chunk=>{
+  const line=document.createElementNS(svg.namespaceURI,'polyline');
+  line.setAttribute('class','guidance-ahead');
+  line.setAttribute('fill','none');line.setAttribute('stroke','#82baff');
+  line.setAttribute('stroke-width','5');line.setAttribute('stroke-linecap','round');
+  line.setAttribute('stroke-linejoin','round');
+  const draw=coords=>line.setAttribute('points',coords.join(' '));
+  draw(chunk);prev.after(line);prev=line;
+  return draw;
+ });
+}
 function guidanceMapDraw(g,fit=false){
  if(!g.model||g.invalid)return;
  const location=guidanceCameraLocation(g,Date.now(),document.hidden);
@@ -14418,7 +14522,10 @@ function guidanceMapDraw(g,fit=false){
   if(fit||!g.line){
    const points=g.model.points.map(p=>[p[1],p[0]]);
    if(g.outline)g.map.removeLayer(g.outline);if(g.line)g.map.removeLayer(g.line);if(g.tollLayer)g.map.removeLayer(g.tollLayer);
-   g.outline=L.polyline(points,{color:'#fff',weight:11,opacity:1}).addTo(g.map);g.line=L.polyline(points,{color:'#0758d9',weight:7,opacity:1}).addTo(g.map);g.tollLayer=L.layerGroup().addTo(g.map);
+   g.outline=L.polyline(points,{color:'#fff',weight:11,opacity:1}).addTo(g.map);g.line=L.polyline(points,{className:'guidance-route',color:'#0758d9',weight:7,opacity:1}).addTo(g.map);
+   if(g.mapTrace)g.map.removeLayer(g.mapTrace.group);
+   g.mapTrace=guidanceMapTrace(g,points);
+   g.tollLayer=L.layerGroup().addTo(g.map);
    if(g.tollSections?.paid)L.polyline(g.tollSections.paid.coordinates.map(p=>[p[1],p[0]]),{color:'#f2c66d',weight:4,dashArray:'8 5',opacity:1,interactive:false,className:'guidance-paid-line'}).addTo(g.tollLayer);
    for(const [key,letter,name]of [['entry','D','Début de la portion payante'],['exit','F','Fin de la portion payante']]){const mark=g.tollSections?.[key];if(!mark)continue;const label=document.createElement('span');label.textContent=letter;label.setAttribute('role','img');label.setAttribute('aria-label',name);L.circleMarker([mark.point[1],mark.point[0]],{className:'guidance-toll-point',radius:8,color:'#fff',weight:2,fillColor:'#18181d',fillOpacity:1}).bindTooltip(label,{permanent:true,direction:key==='entry'?'left':'right',className:'guidance-toll-landmark'}).addTo(g.tollLayer);}
    guidanceCamera(g,()=>{
@@ -14426,6 +14533,7 @@ function guidanceMapDraw(g,fit=false){
    });
    if(g.follow&&!location)guidanceFitOverview(g);
   }
+  guidanceTraceDisplay(g,location,$('guidanceMap'),g.mapTrace,p=>[p[1],p[0]]);
   guidanceWaypointLayer(g);
   guidanceLocateOnMap(g,location);
   if(g.follow&&!g.overview&&['stop','arrived'].includes(g.state?.status)){
@@ -14451,16 +14559,20 @@ function guidanceMapDraw(g,fit=false){
     saved.height===height&&saved.top===top&&bounds.every((v,i)=>v===saved.bounds[i])){
   saved.svg.querySelector('.guidance-location')?.remove();
   saved.svg.setAttribute('aria-label',saved.label);
+  guidanceTraceDisplay(g,location,canvas,saved.trace,saved.vertex);
   guidanceLocateOnSketch(location,saved.project);guidanceDrawPins(g,saved.project);
   return;
  }
  const project=guidanceSketchProjection(g.model.points,place,height,top,bounds);
- const line=g.model.points.map(p=>project(p).map(n=>n.toFixed(1)).join(',')).join(' ');
+ const vertex=p=>project(p).map(n=>n.toFixed(1)).join(',');
+ const points=g.model.points.map(vertex),line=points.join(' ');
  const paid=g.tollSections?.paid?.coordinates.map(p=>project(p).map(n=>n.toFixed(1)).join(',')).join(' '),landmarks=['entry','exit'].map(key=>{const mark=g.tollSections?.[key];if(!mark)return '';const p=project(mark.point),letter=key==='entry'?'D':'F';return '<g aria-label="'+(key==='entry'?'Début':'Fin')+' de la portion payante"><circle cx="'+p[0]+'" cy="'+p[1]+'" r="12" fill="#18181d" stroke="#fff"/><text x="'+p[0]+'" y="'+(p[1]+5)+'" text-anchor="middle" fill="#fff" font-size="15">'+letter+'</text></g>'}).join('');
- canvas.innerHTML='<svg viewBox="0 0 600 '+height+'" role="img" aria-label="Tracé du guidage sans fond de carte"><polyline points="'+line+'" fill="none" stroke="#fff" stroke-width="9"/><polyline points="'+line+'" fill="none" stroke="#82baff" stroke-width="5"/>'+(paid?'<polyline class="guidance-paid-line" points="'+paid+'" fill="none" stroke="#f2c66d" stroke-width="4" stroke-dasharray="8 5"/>':'')+landmarks+'</svg>';
+ canvas.innerHTML='<svg viewBox="0 0 600 '+height+'" role="img" aria-label="Tracé du guidage sans fond de carte"><polyline points="'+line+'" fill="none" stroke="#fff" stroke-width="9"/><polyline class="guidance-route" points="'+line+'" fill="none" stroke="#82baff" stroke-width="5"/>'+(paid?'<polyline class="guidance-paid-line" points="'+paid+'" fill="none" stroke="#f2c66d" stroke-width="4" stroke-dasharray="8 5"/>':'')+landmarks+'</svg>';
  guidanceWaypointSketch(g,project);
  const svg=canvas.querySelector('svg');
- g.sketchLayer={svg,label:svg.getAttribute('aria-label'),model:g.model,points:g.model.points,tolls:g.tollSections,leg,height,top,project,base,bounds};
+ const trace=guidanceSketchTrace(svg,points);
+ guidanceTraceDisplay(g,location,canvas,trace,vertex);
+ g.sketchLayer={svg,trace,vertex,label:svg.getAttribute('aria-label'),model:g.model,points:g.model.points,tolls:g.tollSections,leg,height,top,project,base,bounds};
  guidanceLocateOnSketch(location,project);
  guidanceDrawPins(g,project);
 }
