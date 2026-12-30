@@ -9212,6 +9212,27 @@ function gpsPreview(g){
  $('previewOrigin').hidden=!fix;
  $('previewOriginFix').textContent=fix?gpsFixLabel(fix):'';
 }
+// A reminder is never a route node. Only the exact prepared GPS trip can
+// offer it, and only the station reference can survive a new departure.
+function pendingGpsStop(g){
+ return previewGpsFix(g)&&g.owner.nodes.length===2&&gpsRecallCurrent(gpsRecall)?gpsRecall:null;
+}
+function renderPendingGpsStop(item){
+ const panel=$('previewPendingStop'),address=$('previewPendingAddress'),button=$('guidanceStart');
+ const label=item?.anchor.address||'';
+ if(address.textContent!==label)address.textContent=label;
+ panel.hidden=!item;
+ if(item)button.setAttribute('aria-describedby','previewPendingTitle previewPendingAddress');
+ else button.removeAttribute('aria-describedby');
+}
+$('previewPendingReturn').addEventListener('click',()=>{
+ const g=guidance;
+ if(!guidanceCurrent(g)||gpsJob||!pendingGpsStop(g))return;
+ guidanceClose();
+ const review=$('gpsStopReview');
+ review.scrollIntoView({block:'center',behavior:'instant'});
+ review.focus({preventScroll:true});
+});
 function gpsCompareSetup(job){
  const g=job.guide;
  $('gpsDialog').setAttribute('aria-describedby',g?'gpsPrevious gpsRefreshEffect':'gpsPrevious gpsEffect');
@@ -9224,17 +9245,19 @@ function gpsCompareSetup(job){
  $('gpsConfirm').textContent=g?'Remplacer et recalculer':'Utiliser ce point comme départ';
  $('gpsConfirm').hidden=false;
  if(!g)return;
+ job.recall=pendingGpsStop(g);
  const choices=[];
  if(selectedStop)choices.push('la station choisie');
  if(trip.choice>0)choices.push('la variante T'+(trip.choice+1));
  job.requiresChoice=!!choices.length;
- $('gpsResetLabel').textContent=gpsStopAnchor(selectedStop)?
+ $('gpsResetLabel').textContent=!job.requiresChoice?'':gpsStopAnchor(selectedStop)?
   'Je retire '+choices.join(' et ')+'. Je pourrai revérifier la station.':'Je renonce à '+choices.join(' et à ')+'.';
  job.compareOnly=!!(trip.meetings||g.owner.toll||!['osrm','ign','ors'].includes(trip.routing.provider));
  $('gpsConfirm').hidden=job.compareOnly;
  $('gpsPrevious').textContent='Départ fixe du '+gpsFixLabel(job.origin)+' → '+trip.places.end;
  $('gpsRefreshEffect').textContent=job.compareOnly?
   'Comparaison seule. Pour modifier ce trajet avec une étape ou une portion imposée, revenir à la préparation.':
+  job.recall?'Seul le recalcul transmet les points au moteur. La station restera à revérifier. L’autonomie sera à renseigner de nouveau.':
   'Seul le recalcul envoie les points au moteur du trajet. Il conserve l’arrivée et les options. Les arrêts, le budget et l’autonomie seront à revoir.';
 }
 function gpsCompareFix(job,state){
@@ -9271,6 +9294,7 @@ function cancelGps(close=true){
 function gpsIsCurrent(job){
  if(gpsJob!==job)return false;
  if(busy||job.trip!==trip||job.context!==gpsContext()||!$('gpsDialog').open||
+    (job.recall&&job.recall!==pendingGpsStop(job.guide))||
     job.guide&&(document.hidden||job.origin!==previewGpsFix(job.guide)||!guidanceCurrent(job.guide))){
   cancelGps();return false;
  }
@@ -9350,7 +9374,7 @@ async function replacePreviewDeparture(job){
   health('hRoute','err','routage ✕');return;
  }
  job.controller=null;
- const anchor=gpsStopAnchor(selectedStop);
+ const anchor=gpsStopAnchor(selectedStop)||job.recall?.anchor;
  cancelGps();guidanceClose();clearResults();resetRange();clearRememberedInput('start');
  setGpsDeparture(fix);
  if(currentDeparture().automatic){useCurrentDeparture();refreshArrival()}
@@ -15295,7 +15319,9 @@ function guidanceStationReadout(g,now=Date.now()){
  }
  const button=$('guidanceStart');
  button.disabled=pending||blocked||g.offline;
- const title=access?.kind==='review'?'Démarrer avec cet accès':access?.kind==='expired'?'Revérifier':'▶ Démarrer';
+ const reminder=pendingGpsStop(g);
+ renderPendingGpsStop(reminder);
+ const title=reminder?'▶ Démarrer sans cet arrêt':access?.kind==='review'?'Démarrer avec cet accès':access?.kind==='expired'?'Revérifier':'▶ Démarrer';
  if(button.textContent!==title)button.textContent=title;
  return {blocked,opening,rangeBlocked};
 }
@@ -15561,7 +15587,11 @@ function guidanceWatch(g,requireFresh=false){
  {enableHighAccuracy:true,maximumAge:0,timeout:10000});
  if(!current()){if(watch!=null)guidanceClearWatch(provider,watch);return}
  if(watch==null){guidancePause('Le navigateur n’a pas pu démarrer le suivi GPS.');return}
- g.watch=watch;g.watchProvider=provider;guidanceWake(g);guidanceRender(g);
+ g.watch=watch;g.watchProvider=provider;
+ // A cancelled or failed instruction request must not consume the reminder.
+ if(g.directAnchor&&gpsRecallCurrent(gpsRecall)&&g.directAnchor===gpsRecall.anchor)forgetGpsStop();
+ g.directAnchor=null;
+ guidanceWake(g);guidanceRender(g);
  }catch(error){
   if(g.watchEpoch!==epoch||!guidanceCurrent(g))return;
   if(['SecurityError','NotAllowedError'].includes(error?.name))guidanceGpsFailure(g,1);
@@ -15582,6 +15612,7 @@ async function guidanceStart(){
  // A click intended to accept an expired offer must never start another one.
  if(pending&&!g.accessCandidate){$('guidanceAccess').focus();return}
  if(before.blocked){$(before.rangeBlocked?'guidanceMultiRange':'guidanceStationReview').focus();return}
+ g.directAnchor=pendingGpsStop(g)?.anchor;
  const controller=new AbortController(),epoch=++g.epoch;
  g.controller=controller;g.loading=true;g.auto=true;guidanceRender(g);
  try{
@@ -15663,6 +15694,7 @@ function guidanceClose(){
  guidanceClosePanels();
  const g=guidance;if(!g)return;guidance=null;guidanceMore(false);guidanceSourceRender(null);g.epoch++;g.controller?.abort();guidanceReleaseWatch(g);clearInterval(g.timer);guidanceRemoveMap(g);guidanceMapNotice('ready');
  $('guidanceAccess').hidden=true;$('guidanceAccess').replaceChildren();
+ renderPendingGpsStop(null);
  gpsPreview(null);$('guidancePreview').hidden=true;$('previewPlaces').replaceChildren();$('previewTrace').querySelector('polyline').removeAttribute('points');
  $('guidanceTarget').open=false;$('guidanceTarget').hidden=true;$('guidanceTitle').classList.remove('sr-only');
  for(const id of ['guidanceTargetTitle','guidanceTargetDistance','guidanceTargetTime','guidanceTargetEstimate','guidanceTargetName','guidanceTargetAccess','guidanceTargetUpcoming'])$(id).replaceChildren();
@@ -15719,7 +15751,8 @@ function guidanceOpen(){
  guidanceMore(false);$('guidanceSettings').open=false;$('guidanceInfo').open=false;$('guidanceVoice').checked=false;$('guidanceAwake').checked=true;guidanceScreen(g,'ready');$('guidanceSummary').textContent=owner.label+' · '+routingLabel(owner.routing);
  prepareGuidancePreview(owner);gpsPreview(g);guidanceVoiceControls();$('guidanceDialog').showModal();guidanceRender(g);
  const holdRange=!$('guidanceMultiRange').hidden&&$('guidanceMultiRange').dataset.kind==='blocked';
- (holdRange?$('guidanceMultiRange'):$('guidanceStart').disabled?($('guidanceStationReview').hidden?$('guidanceClose'):$('guidanceStationReview')):$('guidanceStart')).focus();
+ if(!$('previewPendingStop').hidden)$('previewPendingReturn').focus();
+ else (holdRange?$('guidanceMultiRange'):$('guidanceStart').disabled?($('guidanceStationReview').hidden?$('guidanceClose'):$('guidanceStationReview')):$('guidanceStart')).focus();
  g.timer=setInterval(()=>{if(guidance!==g)return;
   skipTick(g);
   if(g.bookPanel&&!guidanceCurrent(g))routeBookClose(false);

@@ -845,6 +845,25 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #removeStopBtn{min-height:44px}
 #gpsStopReview{background:#102942;border-color:#94caff;color:#c5e4ff}
 @media(min-width:380px){#gpsStopRecall #gpsStopReview{flex-grow:1.35}}
+#previewPendingStop{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px;border:1px solid var(--line);border-left:3px solid var(--gold);border-radius:10px;background:var(--panel);overflow-wrap:anywhere}
+#previewPendingStop>div{flex:1 1 14rem;min-width:0}
+#previewPendingAddress{display:block;color:var(--muted);margin-top:3px}
+#previewPendingReturn{min-height:46px;min-width:0;white-space:normal;overflow-wrap:anywhere;line-height:1.35;color:#c5e4ff;background:#102942;border-color:#94caff}
+#guidanceDialog:has(#previewPendingStop:not([hidden])) #guidanceStart{height:auto;white-space:normal;overflow-wrap:anywhere;line-height:1.35;color:#09090e}
+@container (max-width:36rem){
+ #guidanceDialog:has(#previewPendingStop:not([hidden])) #guidancePreview{padding:10px;gap:8px;margin-block:8px}
+ #guidanceDialog:has(#previewPendingStop:not([hidden])) #previewPlaces{margin-block:7px}
+ #guidanceDialog:has(#previewPendingStop:not([hidden])) #guidancePreview #previewTrace{height:64px}
+ #guidanceDialog:has(#previewPendingStop:not([hidden])) #previewOrigin{padding-bottom:6px;gap:6px}
+ #previewPendingStop{gap:8px;padding:10px}
+ #previewPendingStop>div{flex-basis:10rem}
+ #previewPendingReturn{flex:1 1 8rem}
+ #guidanceDialog:has(#previewPendingStop:not([hidden])) .guidance-primary{grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr))}
+}
+@container (max-width:20rem){
+ #guidanceDialog:has(#previewPendingStop:not([hidden])) .guidance-primary{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #guidanceDialog:has(#previewPendingStop:not([hidden])) .guidance-actions{grid-column:1/-1}
+}
 #previewOrigin{
  order:-1;flex:1 1 100%;display:flex;align-items:center;justify-content:space-between;
  gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:10px;

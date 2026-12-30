@@ -423,3 +423,151 @@ test.describe('Portée GPS',()=>{
   expect(ctx.queries).toHaveLength(1);expect(ctx.errors).toEqual([]);
  });
 });
+
+const pending=p=>ui(p,'previewPendingStop');
+async function pendingPreview(p){
+ await open(p,{settings:false});await expect(pending(p)).toBeVisible();
+ await expect(ui(p,'previewPendingAddress')).toContainText('Aire du test');
+ await expect(ui(p,'previewPlaces')).not.toContainText('Aire du test');
+ await expect(ui(p,'guidanceStart')).toHaveText('▶ Démarrer sans cet arrêt');
+ await expect(ui(p,'previewPendingReturn')).toBeFocused();
+}
+async function point(p,lon=5.002){
+ await p.evaluate(x=>{navigator.geolocation.getCurrentPosition=(ok,deny)=>{
+  gpsTest.gets++;
+  if(!x)return deny({code:1});
+  ok({coords:{longitude:x,latitude:45,accuracy:4},timestamp:Date.now()});
+ }},lon);
+ await click(p,'previewOriginCheck');
+}
+async function refresh(p,lon=5.002){
+ await point(p,lon);
+ await expect(ui(p,'gpsRefreshEffect')).toContainText('station restera à revérifier');
+ await expect(ui(p,'gpsResetChoice')).toBeHidden();
+ await click(p,'gpsConfirm');
+ await expect(ui(p,'guidanceDialog')).toBeHidden();
+ await expect(ui(p,'gpsStopReview')).toBeVisible();
+ await expect(summary(p)).toContainText('Autonomie inconnue');
+}
+test.describe('Station en attente',()=>{
+ for(const ign of [false,true])test((ign?'IGN':'OSRM')+' • deux nouveaux relevés successifs, prix et distance uniquement au dernier départ',async({page:p},t)=>{
+  const ctx=await setup(p,{ign});
+  await adjust(p);await setRange(p,'km','80','20',true);await apply(p);
+  await pendingPreview(p);await noCheck(p,ctx);
+  for(const id of ['previewPendingReturn','guidanceStart','guidanceMoreButton']){
+   await expect(ui(p,id)).toBeInViewport({ratio:.97});
+  }
+  if(!ign){await photo(p,t,'attente');await checkAccessibility(p,t,'station-en-attente')}
+  await refresh(p);await expect(ui(p,'rangeValue')).toHaveValue('');
+  await expect(ui(p,'rangeOnly')).not.toBeChecked();
+  await pendingPreview(p);await refresh(p,5.0025);
+  await expect(ui(p,'gpsStopRecall')).not.toContainText('€/L');
+  await pendingPreview(p);await click(p,'previewPendingReturn');
+  await expect(ui(p,'gpsStopReview')).toBeFocused();await expect(ui(p,'guidanceDialog')).toBeHidden();
+  expect(ctx.queries).toHaveLength(0);expect(ctx.calls).toHaveLength(ctx.count+2);
+  expect(await watches(p)).toBe(0);
+  ctx.body=response(fresh({e10_prix:1.824}));
+  await review(p);await expect(ui(p,'stationPreviewConfirm')).toBeEnabled();
+  await expect(ui(p,'stationQuoteRoute')).toContainText('39 m');
+  await expect(ui(p,'stationPreviewContext')).toContainText('1,824');
+  const url=new URL(ctx.calls.at(-1)),pa=url.searchParams;
+  const points=ign?[pa.get('start'),pa.get('intermediates'),pa.get('end')].join(';'):url.pathname.split('/').at(-1);
+  expect(points).toBe('5.0025,45;5.003,45;5.005,45.005');
+  expect(ctx.queries).toHaveLength(1);
+  if(!ign)await photo(p,t,'revue');
+  await confirm(p);await click(p,'gpsStopGuide');
+  await expect(pending(p)).toBeHidden();await expect(ui(p,'previewPendingAddress')).toHaveText('');
+  await expect(ui(p,'previewPlaces')).toContainText('Aire publique');
+  await expect(ui(p,'guidanceStart')).toHaveText('▶ Démarrer');
+  expect(await watches(p)).toBe(0);expect(ctx.errors).toEqual([]);
+ });
+ test('retour, Échap et refus explicite • ne pas faire revenir un arrêt écarté',async({page:p})=>{
+  const ctx=await setup(p);await pendingPreview(p);await p.keyboard.press('Escape');
+  await expect(ui(p,'previewPendingAddress')).toHaveText('');
+  await pendingPreview(p);await click(p,'previewPendingReturn');await intact(p,ctx);
+  await click(p,'gpsStopDismiss');await open(p,{settings:false});await point(p);await click(p,'gpsConfirm');
+  await expect(ui(p,'guidanceDialog')).toBeHidden();
+  await expect(ui(p,'gpsStopRecall')).toBeHidden();await expect(ui(p,'gpsStopAddress')).toHaveText('');
+  await open(p,{settings:false});await expect(pending(p)).toBeHidden();
+  await expect(ui(p,'guidanceStart')).toHaveText('▶ Démarrer');
+  expect(ctx.queries).toHaveLength(0);expect(await watches(p)).toBe(0);expect(ctx.errors).toEqual([]);
+ });
+ test('mesure refusée ou identique, la station et la portée restent disponibles',async({page:p})=>{
+  const ctx=await setup(p);await adjust(p);await setRange(p,'km','40','15',true);await apply(p);
+  await pendingPreview(p);await point(p,null);await expect(ui(p,'gpsConfirm')).toBeDisabled();await click(p,'gpsCancel');
+  await point(p,5.001);await expect(ui(p,'gpsConfirm')).toBeHidden();await click(p,'gpsCancel');
+  await click(p,'previewPendingReturn');await expect(summary(p)).toContainText('25,0 km utiles');
+  await expect(ui(p,'rangeOnly')).toBeChecked();
+  expect(ctx.queries).toHaveLength(0);expect(ctx.calls).toHaveLength(ctx.count);
+  expect(await watches(p)).toBe(0);expect(ctx.errors).toEqual([]);
+ });
+ test('recalcul incomplet puis nouvelle tentative • garder le trajet et le rappel jusqu’au succès',async({page:p})=>{
+  const ctx=await setup(p);await pendingPreview(p);await point(p);
+  ctx.control.reply=r=>r.fulfill({json:{code:'NoRoute',routes:[]}});
+  await click(p,'gpsConfirm');await expect(ui(p,'gpsStatus')).toContainText('Trajet conservé');
+  await click(p,'gpsCancel');await expect(pending(p)).toBeVisible();
+  expect(await p.evaluate(()=>navTest.route())).toBe(JSON.parse(ctx.initial)[0]);
+  ctx.control.reply=null;await refresh(p);await pendingPreview(p);
+  expect(ctx.queries).toHaveLength(0);expect(await watches(p)).toBe(0);expect(ctx.errors).toEqual([]);
+ });
+ for(const stage of ['remplacement','démarrage'])test('annulation pendant le '+stage+' • ignorer les réponses tardives',async({page:p})=>{
+  const ctx=await setup(p);await pendingPreview(p);
+  let release;
+  const arrived=new Promise(resolve=>{
+   ctx.control.reply=async r=>{
+    await new Promise(done=>{release=done;resolve()});
+    await r.fulfill({json:reply(r.request().url())}).catch(()=>{});
+   };
+  });
+  if(stage==='remplacement'){await point(p);await click(p,'gpsConfirm');await arrived;await click(p,'gpsCancel')}
+  else{await click(p,'guidanceStart');await arrived;await expect(pending(p)).toBeHidden()}
+  await click(p,'guidanceClose');await expect(ui(p,'guidanceDialog')).toBeHidden();
+  release();ctx.control.reply=null;await pendingPreview(p);
+  await click(p,'previewPendingReturn');await expect(ui(p,'gpsStopReview')).toBeFocused();
+  expect(ctx.queries).toHaveLength(0);expect(await watches(p)).toBe(0);
+  expect(await p.evaluate(()=>navTest.route())).toBe(JSON.parse(ctx.initial)[0]);expect(ctx.errors).toEqual([]);
+ });
+ for(const ign of [false,true])test((ign?'IGN':'OSRM')+' • partir directement efface le rappel sans solliciter la station',async({page:p})=>{
+  const ctx=await setup(p,{ign});await pendingPreview(p);
+  await click(p,'guidanceStart');await expect.poll(()=>watches(p)).toBe(1);
+  await fix(p,[5.001,45]);await expect(pending(p)).toBeHidden();
+  await expect(ui(p,'previewPendingAddress')).toHaveText('');
+  const url=new URL(ctx.calls.at(-1)),pa=url.searchParams;
+  if(ign){expect(pa.get('intermediates')).toBeFalsy();expect(pa.get('start')).toBe('5.001,45')}
+  else expect(url.pathname.endsWith('5.001,45;5.005,45.005')).toBe(true);
+  await click(p,'guidanceClose');await expect(ui(p,'gpsStopRecall')).toBeHidden();
+  await open(p,{settings:false});await expect(ui(p,'guidanceStart')).toHaveText('▶ Démarrer');
+  await expect(pending(p)).toBeHidden();expect(ctx.queries).toHaveLength(0);expect(ctx.errors).toEqual([]);
+ });
+ test('révision d’une variante • garder la confirmation propre à la variante',async({page:p})=>{
+  const ctx=await setup(p,{variant:true});
+  await p.locator('#routeChoices [data-route-choice="1"]').click();await click(p,'routeChoiceConfirm');
+  await pendingPreview(p);await point(p);
+  await expect(ui(p,'gpsConfirm')).toBeDisabled();
+  await expect(ui(p,'gpsResetLabel')).toContainText('variante T2');
+  await expect(ui(p,'gpsResetLabel')).not.toContainText('station choisie');
+  await ui(p,'gpsResetConfirmed').check();await click(p,'gpsConfirm');
+  await expect(ui(p,'guidanceDialog')).toBeHidden();await expect(ui(p,'gpsStopRecall')).toBeVisible();
+  expect(ctx.queries).toHaveLength(0);expect(await watches(p)).toBe(0);expect(ctx.errors).toEqual([]);
+ });
+ test('changement de destination • fermer le relevé et vider le rappel, même en cas de réponse tardive',async({page:p})=>{
+  const ctx=await setup(p);await pendingPreview(p);
+  await p.evaluate(()=>{navigator.geolocation.getCurrentPosition=ok=>gpsTest.finish=ok});
+  await click(p,'previewOriginCheck');
+  await ui(p,'end').evaluate(e=>{e.value='Paris';e.dispatchEvent(new Event('input',{bubbles:true}))});
+  await p.evaluate(()=>gpsTest.finish({coords:{longitude:5.002,latitude:45,accuracy:5},timestamp:Date.now()}));
+  await expect(ui(p,'gpsDialog')).toBeHidden();await expect(ui(p,'gpsStopRecall')).toBeHidden();
+  await expect(ui(p,'previewPendingAddress')).toHaveText('');
+  expect(ctx.queries).toHaveLength(0);expect(ctx.calls).toHaveLength(ctx.count);
+  expect(await watches(p)).toBe(0);expect(ctx.errors).toEqual([]);
+ });
+ test('clavier et texte agrandi • retour au rappel sans interrogation de la station',async({page:p},t)=>{
+  const ctx=await setup(p);await enlargeText(p);await pendingPreview(p);
+  await readingOverflow(p);await checkOverflow(p);
+  for(const id of ['guidanceStart','previewPendingReturn']){
+   await target44(ui(p,id));await reachable(ui(p,id));
+  }
+  await photo(p,t,'choix');await p.keyboard.press('Enter');
+  await expect(ui(p,'gpsStopReview')).toBeFocused();await noCheck(p,ctx);
+ });
+});

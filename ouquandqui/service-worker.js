@@ -1,19 +1,19 @@
 // Static interface only. Personal records stay in localStorage, never in this cache.
 const PREFIX="dragonroute-shell:"+encodeURIComponent(self.registration.scope)+":";
 // BEGIN SHELL MANIFEST
-const RELEASE="29-1f61fe540f5e7049";
+const RELEASE="29-cb86d293a3ddf2fb";
 const SHELL=[
   {
     "path": "./",
-    "integrity": "sha256-N583/+GYgDC2cs1x8fXCLxNBU9dweduFRg7Ct3nnadE="
+    "integrity": "sha256-WA7yPu803VXEg1EI4WYibGWLhTNw++ThTl20vO2bPJc="
   },
   {
     "path": "./index.html",
-    "integrity": "sha256-N583/+GYgDC2cs1x8fXCLxNBU9dweduFRg7Ct3nnadE="
+    "integrity": "sha256-WA7yPu803VXEg1EI4WYibGWLhTNw++ThTl20vO2bPJc="
   },
   {
     "path": "./style.css",
-    "integrity": "sha256-RruBIvFqltXl6pCEDanUjc4FwnXHSSfOuSsA8sjYnTY="
+    "integrity": "sha256-Ufn8unzELDDPbSaRiHOghDRhWZcfGfalS+u0rjWgFAc="
   },
   {
     "path": "./config.js",
@@ -21,7 +21,7 @@ const SHELL=[
   },
   {
     "path": "./app.js",
-    "integrity": "sha256-yi+ehvphxFzJj0XrWB8QWE49zMMkC6PBJaUw+cjtFFQ="
+    "integrity": "sha256-Bkci2kzjkassCC5oz85lBBWC54rxl1TMKAQkb9K+hhw="
   },
   {
     "path": "./manifest.webmanifest",
