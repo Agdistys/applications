@@ -11142,6 +11142,33 @@ function guidanceInstruction(m,name,final=false){
  else{if(!side)throw Error('Direction de manœuvre manquante.');const verbs={'turn':'Tourner','continue':'Continuer','merge':'Rejoindre la voie','on ramp':'Prendre la bretelle','off ramp':'Prendre la sortie','fork':'À la bifurcation, rester','end of road':'Au bout de la route, tourner','roundabout turn':'Au rond-point, tourner'};text=m.modifier==='uturn'?'Faire demi-tour':verbs[m.type]+' '+side;}
  return text+(road&&m.type!=='arrive'?' · '+road:'');
 }
+// Use only the role of the stop for instructions and speech. Place names
+// belong in the itinerary, never in the announcement or the restart hint.
+function guidanceMeeting(kind){
+ if(kind==='pickup')return {label:'Prise en charge',point:'point de prise en charge'};
+ if(kind==='dropoff')return {label:'Dépose',point:'point de dépose'};
+ return null;
+}
+function guidanceMeetingCue(node,point){
+ const role=guidanceMeeting(node?.kind);
+ if(!role)return '';
+ const near=point&&node.point&&guidanceMeters(point,[node.point[1],node.point[0]])<=25;
+ return near?role.label:'Accès au '+role.point;
+}
+function guidanceLegStart(node,road){
+ const role=guidanceMeeting(node.kind);
+ const where=role?'du '+role.point:node.kind==='station'?'de la station':'de l’étape';
+ const name=typeof road==='string'?road.trim().slice(0,160):'';
+ return 'Repartir '+where+(name?' · '+name:'');
+}
+function guidanceRestart(model,leg){
+ const next=model.ends[leg+1];
+ if(!next)return '';
+ const role=guidanceMeeting(next.node.kind);
+ const where=leg+2===model.ends.length?'la destination':role?'le '+role.point:
+  next.node.kind==='station'?'la station':'l’étape suivante';
+ return 'Repartir vers '+where;
+}
 function guidanceSymbol(step){
  if(step.type==='arrive')return '⚑';
  if(['roundabout','rotary','exit roundabout','exit rotary','roundabout turn'].includes(step.type))return '⟲';
@@ -11168,7 +11195,13 @@ function guidanceModel(route,provider,nodes){
    for(let i=1;i<p.length;i++){const length=distances[i-1];if(length>.05){segments.push({a:p[i-1],b:p[i],at:meters,length,leg:li,step:stepIndex});meters+=length;}}
    const road=provider==='ign'?s.attributes?.name:s.name;
    const instruction=guidanceInstruction(m,road,li===legs.length-1);
-   const text=m.type==='arrive'&&li<legs.length-1&&nodes[li+1].kind==='station'?'Station à proximité':instruction;
+   let text=instruction;
+   if(m.type==='depart'&&li>0)text=guidanceLegStart(nodes[li],road);
+   if(m.type==='arrive'&&li<legs.length-1){
+    const node=nodes[li+1],meeting=guidanceMeetingCue(node,p.at(-1));
+    if(meeting)text=meeting+' à proximité';
+    else if(node.kind==='station')text='Station à proximité';
+   }
    steps.push({type:m.type,modifier:m.modifier,exit:m.exit,road:typeof road==='string'?road:'',text,at,end:meters,roadMeters:s.distance,duration:s.duration,leg:li,point:p[0]});for(const point of p)all.push(point);previous=p.at(-1);legMeters+=s.distance;legSeconds+=s.duration;
   }
   if(guidanceMeters(previous,[nodes[li+1].point[1],nodes[li+1].point[0]])>100)throw Error('Accès à une étape non vérifié pour le guidage.');
@@ -11509,7 +11542,8 @@ function guidanceCue(model,state,previous,now=state?.last?.at){
  let text;
  if(step.type==='arrive'){
   const last=step.leg===model.ends.length-1,station=!last&&model.ends[step.leg].node.kind==='station';
-  const subject=last?'Destination':station?'Station':'Étape';
+  const target=model.ends[step.leg];
+  const subject=last?'Destination':station?'Station':guidanceMeetingCue(target.node,target.point)||'Étape';
   text=distance<20?subject+' à proximité':(station?'Station-service':subject)+' dans '+meters;
  }else{
   const pair=guidancePair(model,state);
@@ -11721,7 +11755,7 @@ function guidanceTarget(model,leg){
  const end=model?.ends[leg];if(!end)return null;
  const final=leg===model.ends.length-1,node=end.node;
  const kind=final?'end':node.kind==='station'?'station':'stop';
- const label=final?'Destination':kind==='station'?'Station':node.kind==='pickup'?'Prise en charge':node.kind==='dropoff'?'Dépose':'Étape';
+ const label=final?'Destination':kind==='station'?'Station':guidanceMeeting(node.kind)?.label||'Étape';
  const name=typeof node.name==='string'?node.name.trim():'';
  const offset=guidanceMeters(end.point,[node.point[1],node.point[0]]);
  return {kind,label,name:name||label,point:end.point,at:end.at,offset};
@@ -13367,6 +13401,7 @@ function guidanceTestVoice(){
   exit:'Dans 670 mètres, prenez la sortie à droite.',
   pair:'Dans 100 mètres, tournez à gauche, puis à droite 50 mètres plus loin.',
   station:'Station-service dans 90 mètres.',destination:'Destination à proximité.',
+  pickup:'Prise en charge dans 90 mètres.',dropoff:'Dépose à proximité.',
   reserve:'Carburant. Risque d’entamer la réserve avant la destination.',
   shortage:'Carburant. Autonomie estimée insuffisante pour atteindre la station.'};
  guidanceSpeak(g,samples[$('guidanceVoiceSample').value]||samples.turn,true);
@@ -14252,7 +14287,8 @@ function guidancePlaceRender(g){
   if(!$('guidancePlaceOpen').hidden||$('guidancePlaceDialog').open)guidancePlaceReset();
   return;
  }
- const station=place.kind==='station',target=station?'la station':place.kind==='end'?'la destination':'le lieu';
+ const role=guidanceMeeting(place.kind);
+ const target=role?'le '+role.point:place.kind==='station'?'la station':place.kind==='end'?'la destination':'le lieu';
  const label='Situer '+target;
  if($('guidancePlaceLabel').textContent!==label)$('guidancePlaceLabel').textContent=label;
  $('guidancePlaceOpen').hidden=false;
@@ -14265,7 +14301,7 @@ function guidancePlaceOpen(){
  road.textContent=guidanceWaypointSymbol(place);
  plan.dataset.kind=place.kind;
  $('guidancePlaceRoadKey').textContent=road.textContent;
- $('guidancePlaceKey').textContent=place.kind==='station'?'Station':place.kind==='end'?'Destination':'Lieu demandé';
+ $('guidancePlaceKey').textContent=place.kind==='station'?'Station':place.kind==='end'?'Destination':guidanceMeeting(place.kind)?.label||'Lieu demandé';
  $('guidancePlaceBearing').textContent='Environ '+Math.round(place.offset)+' m '+(['est','ouest'].includes(place.direction)?'à l’':'au ')+place.direction+' du point routier, à vol d’oiseau.';
  plan.style.setProperty('--east',place.x+'%');
  plan.style.setProperty('--south',place.y+'%');
@@ -14330,9 +14366,15 @@ function guidanceRender(g){
  const step=next?g.model.steps[next.index]:null;
  const stationApproach=step?.type==='arrive'&&g.model.ends[s.leg].node.kind==='station'&&s.leg<g.model.ends.length-1;
  const approachingEnd=step?.type==='arrive'&&!stationApproach;
+ const halt=s?.status==='stop'&&g.model?.ends[s.leg];
+ const role=halt&&guidanceMeeting(halt.node.kind);
+ const pauseTitle=role?'Pause · '+role.label.toLocaleLowerCase('fr-FR'):'Arrêt à l’étape';
+ const resume=$('guidanceContinue');
+ if(halt)resume.setAttribute('aria-label',guidanceRestart(g.model,s.leg));
+ else resume.removeAttribute('aria-label');
  const offsetEnd=s?.status==='arrived'&&guidanceTarget(g.model,s.leg)?.offset>25;
  $('guidanceDistance').textContent=next&&!(approachingEnd&&next.distance<20)?(next.distance<20?'À proximité':next.distance<1000?'Dans '+Math.round(next.distance/10)*10+' m':'Dans '+fmt(next.distance/1000,1)+' km'):'';
- $('guidanceInstruction').textContent=stationApproach?'Accès à la station':approachingEnd&&next.distance>=20?(s.leg===g.model.ends.length-1?'Destination':'Étape'):next?next.text:g.recalculation?'Recalcul en cours…':g.loading?'Préparation des indications…':s?.status==='arrived'?(offsetEnd?'Fin du guidage':'Arrivée'):s?.status==='stop'?'Arrêt à l’étape':g.paused?(g.model?'Guidage en pause':'Prêt à partir'):s?.status==='recalculation-error'?'Trajet à recalculer':!g.gpsGap&&(s?.fork||s?.offUnstable)&&s.status==='uncertain'?'Position à confirmer':'Recherche GPS…';
+ $('guidanceInstruction').textContent=stationApproach?'Accès à la station':approachingEnd&&next.distance>=20?(s.leg===g.model.ends.length-1?'Destination':guidanceMeetingCue(g.model.ends[s.leg].node,g.model.ends[s.leg].point)||'Étape'):next?next.text:g.recalculation?'Recalcul en cours…':g.loading?'Préparation des indications…':s?.status==='arrived'?(offsetEnd?'Fin du guidage':'Arrivée'):s?.status==='stop'?pauseTitle:g.paused?(g.model?'Guidage en pause':'Prêt à partir'):s?.status==='recalculation-error'?'Trajet à recalculer':!g.gpsGap&&(s?.fork||s?.offUnstable)&&s.status==='uncertain'?'Position à confirmer':'Recherche GPS…';
  if(s?.status==='uncertain'&&s.stationVisit&&!g.paused&&!g.loading){
   $('guidanceInstruction').textContent=s.stationVisit.phase==='leaving'?'Retour au trajet':'Station à proximité';
  }
@@ -14342,7 +14384,7 @@ function guidanceRender(g){
   g.loading?'Recherche des instructions du trajet…':offsetEnd?'Accès final à vérifier.':s?.message||'Le GPS n’est pas activé.';
  if($('guidanceStatus').textContent!==message)$('guidanceStatus').textContent=message;
  // Show a directional symbol only for a currently qualified instruction.
- $('guidanceArrow').textContent=stationApproach?'⛽':step?guidanceSymbol(step):g.loading?'…':s?.status==='arrived'?'⚑':s?.status==='stop'?'⏸':g.paused&&g.model?'⏸':'⌖';
+ $('guidanceArrow').textContent=stationApproach?'⛽':approachingEnd&&s.leg<g.model.ends.length-1?'◆':step?guidanceSymbol(step):g.loading?'…':s?.status==='arrived'?'⚑':s?.status==='stop'?'⏸':g.paused&&g.model?'⏸':'⌖';
  $('guidanceSkip').hidden=!skipAvailable(g);
  if(g.model){$('guidanceMultiRange').hidden=true;$('guidanceAccess').hidden=true;liveStationReadout(g)}else guidanceStationReadout(g);
  guidanceLandmarks(g,next);guidanceArrivalRender(g,next);
@@ -14424,7 +14466,13 @@ function guidanceWatch(g,requireFresh=false){
   g.lastRaw=raw;g.range=guidanceRangeAdvance(g.range,s,g.rangeRevision||0,Date.now());g.state=s;
   if(Number.isFinite(g.reconnectedAt)&&s.last?.at===raw?.timestamp&&raw?.timestamp>=g.reconnectedAt&&
      ['active','offroute'].includes(s.status))g.reconnectedAt=null;
-  if(s.status==='stop'&&!s.stationVisit&&g.model.ends[s.leg].node.kind==='station')s.message='Station à proximité. « Repartir » lance l’étape suivante.';
+  if(s.status==='stop'){
+   const end=g.model.ends[s.leg],meeting=guidanceMeeting(end.node.kind);
+   if(meeting||end.node.kind==='station'){
+    const prompt=meeting?'Vérifier le lieu du rendez-vous.':s.stationVisit?'Arrêt près de la station.':'Station à proximité.';
+    s.message=prompt+' '+guidanceRestart(g.model,s.leg)+'.';
+   }
+  }
   try{selectedTollObserve(g,s)}catch(e){guidanceLostFix(g);g.state=guidanceUncertain(s,e.message);guidanceRender(g);return}
   if(s.status==='arrived'||s.status==='stop'){
    guidanceCancelRecalculation(g);g.recalculateFailed=false;g.paused=true;guidanceReleaseWatch(g);
@@ -14561,7 +14609,7 @@ function prepareGuidancePreview(owner){
  const list=$('previewPlaces');list.replaceChildren();
  for(const [i,node] of nodes.entries()){
   const item=document.createElement('li');
-  const label=i===0?'Départ':i===nodes.length-1?'Arrivée':node.kind==='station'?'⛽ Station':'Étape '+i;
+  const label=i===0?'Départ':i===nodes.length-1?'Arrivée':node.kind==='station'?'⛽ Station':guidanceMeeting(node.kind)?.label||'Étape '+i;
   const marker=document.createElement('span');marker.textContent=label;
   item.append(marker,document.createTextNode(node.name||'Lieu sans nom'));list.append(item);
  }

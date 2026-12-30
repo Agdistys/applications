@@ -50,7 +50,9 @@ test('Réglages • choisir sans adresse, GPS, stockage ou réseau',async({page:
  const h=await visit(p);
  await expect(p.locator('#voiceSetupTitle')).toBeFocused();
  await expect(voice(p).locator('option')).toHaveCount(3);
- await expect(sample(p).locator('option')).toHaveCount(7);
+ await expect(sample(p).locator('option')).toHaveCount(9);
+ await expect(sample(p).locator('option[value="pickup"]')).toHaveText('Une prise en charge');
+ await expect(sample(p).locator('option[value="dropoff"]')).toHaveText('Une dépose');
  for(const el of [voice(p),rate(p),sample(p),play(p),p.locator('#voiceSetupClose')])await target44(el);
  await personalise(p);expect(await count(p)).toBe(0);
  await shot(p,info,'choix');await checkOverflow(p);await checkAccessibility(p,info,'voix-reglages');

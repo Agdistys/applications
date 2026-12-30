@@ -52,7 +52,8 @@ test('les rendez-vous et les accès routiers restent distincts des pompes',()=>{
  assert.equal(t.kind,'stop');assert.equal(t.label,'Prise en charge');
  assert.equal(Math.round(t.offset),65);
  assert.deepEqual(t.point,access);
- assert.equal(m.steps.find(s=>s.type==='arrive').text,'Étape à proximité');
+ assert.equal(m.steps.find(s=>s.type==='arrive').text,'Prise en charge à proximité');
+ assert.equal(engine.guidanceMeetingCue(m.ends[0].node,access),'Accès au point de prise en charge');
  assert.equal(engine.guidanceTargets(m,80).length,0);
 });
 test('le relevé ponctuel du plein ne peut confirmer la même seconde qu’au point atteint',()=>{
