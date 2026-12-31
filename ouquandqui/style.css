@@ -340,7 +340,14 @@ html{scroll-padding-bottom:calc(var(--bottom-nav-height) + 12px)}
 #guidanceStatus{margin:8px 0;padding:8px 10px;font-size:.95rem;line-height:1.4}
 #guidanceStatus[data-quiet="true"]{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .guidance-map{height:clamp(210px,38dvh,400px);margin:8px 0}
-.guidance-trip-stats{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 18px;margin:8px 0}
+#guidanceTimeBand{margin:8px 0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.guidance-times,.guidance-trip-stats{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px}
+.guidance-now{display:inline-flex;align-items:center;gap:.32em;color:var(--blue);font-size:1.28rem;font-weight:700}
+.guidance-now svg{width:1em;height:1em;flex:none;align-self:center}
+#guidanceArrival{flex:1 1 9rem;min-width:0;text-align:right;font-size:1.35rem;line-height:1.22;color:#fff;text-wrap:balance}
+#guidanceShift{display:block;color:var(--gold);text-align:right}
+.guidance-trip-stats{margin-top:4px;line-height:1.25}
+#guidanceMinutes,#guidanceKilometers{text-wrap:balance}
 .guidance-trip-stats strong{font-size:1.65rem;color:#fff}.guidance-trip-stats>span{font-size:1.2rem}.guidance-trip-stats small{color:var(--muted);margin-left:auto}
 .guidance-actions{margin:8px 0;gap:8px}.guidance-actions button{flex:1 1 100px;min-height:48px;padding:8px}
 .guidance-tools{display:flex;flex-wrap:wrap;gap:6px}.guidance-tools button{flex:1 1 max(90px,6.75rem);min-width:0;min-height:48px;margin:0;padding:8px 6px;font-size:.9rem;white-space:normal;overflow-wrap:anywhere}
@@ -509,7 +516,7 @@ html[data-map-theme=night] .leaflet-container:not(:where(#guidanceMap)),
 .guidance-primary>button,.guidance-primary .guidance-actions button,.guidance-primary .guidance-voice{min-width:0;min-height:54px;margin:0;padding:8px 4px;font-size:.88rem;line-height:1.35;overflow-wrap:anywhere;white-space:normal}
 .guidance-primary .guidance-actions{display:flex;flex-direction:column;margin:0;gap:4px}.guidance-primary .guidance-actions button{width:100%;flex:1}
 .guidance-primary .guidance-voice{display:flex;flex-direction:column;justify-content:center;gap:2px;border:1px solid var(--line);border-radius:8px}.guidance-primary .guidance-voice input{width:20px;height:20px;margin:0}
-#guidanceMore{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}.guidance-trip-stats{margin-top:8px}.guidance-trip-stats #guidanceArrival{font-size:1.35rem;flex-basis:100%}.guidance-trip-stats small{font-size:.75rem}
+#guidanceMore{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}.guidance-trip-stats small{font-size:.75rem}
 /* Address selection in paused guidance. No nested scrolling region. */
 #routeBookDialog{width:min(490px,calc(100% - 24px));overflow-wrap:anywhere;scroll-padding-block:5rem 1rem}
 #routeBookDialog .dialog-heading{margin:0 0 6px;padding-block:4px}
@@ -639,6 +646,8 @@ button.primary,button.primary:disabled,button.primary span,button.primary strong
 #guidanceTarget summary>span{grid-column:1;min-width:0}
 #guidanceTarget summary>span:first-child{color:#a7d6ff;font-size:1.05rem;font-weight:700}
 #guidanceTarget[data-kind=station] summary>span:first-child{color:#ffd06a}
+/* A large heading would cover the map controls when scrolling at 200%. */
+#guidanceDialog[data-tall-heading] .dialog-heading{position:relative;top:auto}
 @media (max-height:500px){
  #guidanceDialog:has(#guidanceTargetTime:not([hidden])) .dialog-heading{position:relative;top:auto}
 }
@@ -1097,6 +1106,15 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
  }
  #guidanceViewport>*{grid-column:1/-1;min-width:0}
  #guidanceDialog .dialog-heading{grid-area:1/1;margin-bottom:4px}
+ /* On a 390 × 844 rotation Chromium can collapse both inline-size
+    containers in this grid. Size the controls from the dialog instead.
+    The left column gets 1.08 / 2.08 of the width after the 12px gap. */
+ #guidanceDialog:has(.guidance-map:not([hidden])) :is(.dialog-heading,.guidance-primary){container-type:normal}
+ @container (max-width:calc(38.52rem + 12px)){
+  #guidanceDialog .guidance-primary:has(#guidanceFuelOpen:not([hidden])) > *{grid-column:span 2}
+  #guidanceScreenAlert{order:2;max-width:none;flex-basis:100%}
+  #guidanceClose{width:46px;padding-inline:0}
+ }
  #guidanceDialog .guidance-instruction{grid-area:2/1;margin-block:0;padding:8px;gap:8px}
  #guidanceDialog .guidance-arrow{font-size:2.4rem}
  #guidanceDialog #guidanceNetwork{grid-area:3/1}
@@ -1108,7 +1126,10 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
  #guidanceDialog .guidance-map-wrap{grid-area:1/2/6/3}
  #guidanceDialog .guidance-map{height:clamp(190px,56dvh,280px);margin:0}
  #guidanceDialog #guidanceMapNotice{grid-area:6/2;margin-top:3px}
- #guidanceDialog #guidanceTripStats{grid-area:7/2;margin-block:3px;column-gap:10px}
+ #guidanceDialog #guidanceTimeBand{grid-area:7/2;margin-block:3px;line-height:1.18}
+ #guidanceDialog:has(#guidanceOverviewBar:not([hidden])):has(#guidanceMapNotice:not([hidden])){padding-block:4px}
+ #guidanceDialog:has(#guidanceOverviewBar:not([hidden])):has(#guidanceMapNotice:not([hidden])) .dialog-heading{top:auto}
+ #guidanceDialog #guidanceTripStats{column-gap:10px}
  #guidanceDialog #guidanceTripStats strong{font-size:1.28rem}
  #guidanceDialog #guidanceTripStats>span{font-size:1rem}
 }

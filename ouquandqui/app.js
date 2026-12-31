@@ -14676,9 +14676,40 @@ function guidancePause(message='Guidage en pause. Reprendre à l’arrêt.'){
 function guidanceRoadLabel(d){
  return d<20?'à proximité':d<995?Math.round(d/10)*10+' m':fmt(d/1000,1)+' km';
 }
+// Keep the clock independent of location and of any estimate. Use the
+// existing guidance tick, including while paused or waiting for the GPS.
+function guidanceClock(g,now){
+ const band=$('guidanceTimeBand'),clock=$('guidanceClock');
+ const hide=!g?.model||!!g.invalid||!!g.changed;
+ if(band.hidden!==hide)band.hidden=hide;
+ if(hide){
+  if(clock.dateTime){clock.replaceChildren();clock.removeAttribute('datetime')}
+  return;
+ }
+ if(document.hidden)return;
+ const minute=new Date(now).toISOString().slice(0,16)+'Z';
+ if(clock.dateTime===minute)return;
+ clock.dateTime=minute;
+ clock.textContent=parisLocal(now).slice(11);
+}
+function guidanceDuration(seconds){
+ const minutes=Math.ceil(seconds/60);
+ if(minutes<60)return minutes+' min';
+ const rest=minutes%60;
+ return Math.floor(minutes/60)+' h'+(rest?' '+String(rest).padStart(2,'0')+' min':'');
+}
+// Compare civil minutes with elapsed minutes, even if the device uses
+// another time zone. Paris changes by a full hour at a DST transition.
+function guidanceShift(now,end){
+ const localMinutes=at=>Date.parse(parisLocal(at)+'Z')/60000;
+ const elapsed=Math.floor(end/60000)-Math.floor(now/60000);
+ const shift=localMinutes(end)-localMinutes(now)-elapsed;
+ return Math.abs(shift)===60?'Changement d’heure · '+(shift>0?'+':'−')+'1 h':'';
+}
 // The same instant is used for both estimates and the opening-hours check.
 // A clock refresh may update labels but never restarts speech or the GPS.
 function guidanceTiming(g,next,now){
+ guidanceClock(g,now);
  const s=g.state;
  const forecast=next&&!g.invalid&&!g.changed&&!g.loading&&!g.paused&&!g.recalculation&&!document.hidden&&
   now+next.forecast?.seconds*1000<=8.64e15&&guidanceLocation(s,g.lastRaw,now)?.mode==='route'?next.forecast:null;
@@ -14690,7 +14721,7 @@ function guidanceTiming(g,next,now){
  set(arrival,timed?(t.offset>25?'Accès ≈ ':'≈ ')+when:'');
  arrival.hidden=!timed;
  const estimate=timed?'Point routier · '+guidanceRoadLabel(forecast.legMeters)+' · '+
-  Math.ceil(forecast.legSeconds/60)+' min de conduite. Hors trafic et pauses.':'';
+  guidanceDuration(forecast.legSeconds)+' de conduite. Hors trafic et pauses.':'';
  if(detail.textContent!==estimate)detail.textContent=estimate;
  detail.hidden=!timed;
  // The approach instruction already carries the distance to the stop.
@@ -14700,10 +14731,16 @@ function guidanceTiming(g,next,now){
  const final=forecast&&s.leg<g.model.ends.length-1;
  const far=forecast&&guidanceTarget(g.model,g.model.ends.length-1).offset>25;
  const arrivalLabel=far?'Accès final ':final?'Arrivée finale ':'Arrivée ';
- set($('guidanceArrival'),forecast?arrivalLabel+departureTimeText(now+forecast.seconds*1000,now):'');
- set($('guidanceMinutes'),forecast?Math.ceil(forecast.seconds/60)+' min':'');
+ const end=forecast?now+forecast.seconds*1000:null;
+ const shift=forecast?guidanceShift(now,end):'';
+ const duration=forecast?guidanceDuration(forecast.seconds):'';
+ $('guidanceArrival').hidden=!forecast;
+ set($('guidanceArrival'),forecast?arrivalLabel+departureTimeText(end,now):'');
+ $('guidanceShift').hidden=!shift;
+ set($('guidanceShift'),shift);
+ set($('guidanceMinutes'),duration);
  set($('guidanceKilometers'),forecast?fmt(forecast.remaining/1000,1)+' km':'');
- set($('guidanceRemaining'),forecast?fmt(forecast.remaining/1000,1)+' km restants · environ '+Math.ceil(forecast.seconds/60)+' min de conduite, hors trafic et pauses.':'');
+ set($('guidanceRemaining'),forecast?fmt(forecast.remaining/1000,1)+' km restants · environ '+duration+' de conduite, hors trafic et pauses.':'');
 }
 function guidanceTargetRender(g){
  const box=$('guidanceTarget'),leg=g.state?.leg??0;
@@ -15805,8 +15842,9 @@ function guidanceClose(){
  $('guidanceTarget').open=false;$('guidanceTarget').hidden=true;$('guidanceTitle').classList.remove('sr-only');
  for(const id of ['guidanceTargetTitle','guidanceTargetDistance','guidanceTargetTime','guidanceTargetEstimate','guidanceTargetName','guidanceTargetAccess','guidanceTargetUpcoming'])$(id).replaceChildren();
  $('guidanceStepsTitle').hidden=true;$('guidanceSteps').hidden=true;
- $('guidanceTripStats').hidden=true;
- for(const id of ['guidanceArrival','guidanceMinutes','guidanceKilometers','guidanceRemaining'])$(id).replaceChildren();
+ guidanceClock(null);
+ $('guidanceTripStats').hidden=$('guidanceArrival').hidden=$('guidanceShift').hidden=true;
+ for(const id of ['guidanceArrival','guidanceShift','guidanceMinutes','guidanceKilometers','guidanceRemaining'])$(id).replaceChildren();
  $('guidanceEndNote').hidden=true;$('guidanceEndNote').replaceChildren();
  $('guidanceLocationKey').hidden=true;$('guidanceMap').hidden=true;$('guidanceFallback').hidden=true;$('guidanceFallback').replaceChildren();$('guidanceSteps').replaceChildren();if($('guidanceDialog').open)$('guidanceDialog').close();const target=g.trigger?.isConnected?g.trigger:$('guidanceOpen');target.focus({preventScroll:true});
 }
@@ -15885,6 +15923,7 @@ function guidanceOpen(){
   if(g.fuel&&g.fuel.origin&&(Date.now()<g.fuel.origin.at||Date.now()-g.fuel.origin.at>300000)&&!g.fuel.expiryShown){g.fuel.expiryShown=true;g.fuel.controller?.abort();g.fuel.busy=false;guidanceFuelRender(g,g.fuel);}
   if(!guidanceCurrent(g))return;
   guidanceScreenTick(g);
+  if(g.paused||g.state?.status!=='active'||g.loading)guidanceClock(g,Date.now());
   if(g.firstPosition&&!document.hidden&&!guidanceCheckWait(g))return;
   guidanceSignalTick(g);
   if(g.recalculation&&guidanceRecalculationExpired(g.recalculation.started,Date.now())){
@@ -19122,7 +19161,11 @@ window.addEventListener("unhandledrejection",e=>dbg("Unhandled",e.reason?.messag
 // Keep keyboard focus below each dialog's actual sticky heading, including enlarged text.
 for(const dialog of document.querySelectorAll('dialog')){
  const heading=dialog.querySelector('.dialog-heading');if(!heading)continue;
- new ResizeObserver(()=>dialog.style.setProperty('--dialog-heading-height',`${heading.getBoundingClientRect().height}px`)).observe(heading);
+ new ResizeObserver(()=>{
+  const height=heading.getBoundingClientRect().height;
+  dialog.style.setProperty('--dialog-heading-height',`${height}px`);
+  if(dialog.id==='guidanceDialog')dialog.toggleAttribute('data-tall-heading',height>120);
+ }).observe(heading);
  // Leaflet focuses its map on mousedown. Native focus scrolling can move a
  // pressed marker before mouseup, losing the click inside a scrollable dialog.
  let mapPress=null;
