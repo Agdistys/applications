@@ -660,6 +660,7 @@
   <button id="guidanceSkip" class="ghost" type="button" hidden>Sans cet arrêt…</button>
  </div>
  <div id="guidanceToll" class="guidance-toll" aria-label="Portion payante du trajet" hidden><strong id="guidanceTollTitle"></strong><span id="guidanceTollDistance"></span></div>
+ <div class="guidance-map-column">
  <div class="guidance-map-wrap">
  <div class="guidance-map-pins">
  <span id="guidanceMotion" role="img" aria-label="Déplacement observé" hidden>
@@ -701,6 +702,11 @@
    <strong id="guidanceMinutes"></strong><span id="guidanceKilometers"></span><small>Hors trafic et pauses</small>
   </div>
  </div>
+ <div id="guidanceAudioAlert" class="app-notice" hidden>
+  <span id="guidanceAudioMessage" role="status"></span>
+  <button type="button" class="ghost" id="guidanceAudioHelp" aria-controls="guidanceSettings" hidden>Régler à l’arrêt</button>
+ </div>
+ </div>
  <button id="guidancePumpOpen" type="button" class="ghost" aria-haspopup="dialog" aria-controls="guidanceRangeDialog" hidden>⛽ Noter mon autonomie</button>
  <div id="guidanceRangeAlert" class="app-notice" hidden>
   <span id="guidanceRangeNoticeText" role="status"></span>
@@ -721,10 +727,6 @@
  <label class="guidance-voice"><input id="guidanceVoice" type="checkbox"><span>🔊 Son</span></label>
  <button id="guidanceFuelOpen" class="ghost" type="button" hidden>⛽ Station</button>
  <button id="guidanceMoreButton" class="ghost" type="button" aria-expanded="false" aria-controls="guidanceMore">••• Plus</button>
- </div>
- <div id="guidanceAudioAlert" class="app-notice" hidden>
-  <span id="guidanceAudioMessage" role="status"></span>
-  <button type="button" class="ghost" id="guidanceAudioHelp" aria-controls="guidanceSettings" hidden>Régler à l’arrêt</button>
  </div>
  <div id="guidanceMore" hidden>
  <fieldset id="guidanceTheme">

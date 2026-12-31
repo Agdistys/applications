@@ -433,7 +433,6 @@ html{scroll-padding-bottom:calc(var(--bottom-nav-height) + 12px)}
 @media(max-width:600px){
  .guidance-dialog[open]{display:flex;flex-direction:column;height:100dvh;min-height:100dvh;margin:0}
  .guidance-dialog #guidanceViewport>*{flex-shrink:0}
- .guidance-dialog .guidance-map{flex:1 0 220px;height:auto;min-height:220px}
 }
 
 /* NAV-UX-03: compact preparation and local night map. */
@@ -619,7 +618,18 @@ html[data-map-theme=night] .leaflet-container:not(:where(#guidanceMap)),
 }
 .address-book-choice{display:flex;flex-direction:column;align-items:flex-start;gap:5px;width:100%;text-align:left;margin:10px 0;overflow-wrap:anywhere;min-height:60px}.address-book-choice small{color:var(--muted)}
 .road-info-links{display:grid;gap:14px}.road-info-links a{display:block;padding:14px;border:1px solid var(--line);border-radius:8px;min-height:48px}
-@media(max-width:600px){.guidance-dialog .guidance-map-wrap{flex:1 0 260px;min-height:260px;display:flex;flex-direction:column;margin-block:8px}.guidance-dialog .guidance-map-wrap .guidance-map{flex:1;min-height:260px;height:100%;margin:0}.guidance-dialog .guidance-primary{flex-shrink:0}}
+/* Hors du paysage, la carte, son état et les horaires restent dans le flux du guidage. */
+.guidance-map-column{display:contents}
+#guidanceMapNotice,#guidanceTimeBand,#guidanceAudioAlert{flex-shrink:0}
+@media(max-width:600px){
+ .guidance-dialog .guidance-map-wrap{
+  --map-floor:clamp(180px,11.25rem,260px);
+  flex:1 1 260px;min-height:var(--map-floor);display:flex;flex-direction:column;margin-block:4px;
+ }
+ .guidance-dialog .guidance-map-wrap .guidance-map{flex:1 1 0px;min-height:var(--map-floor);height:auto;margin:0}
+ .guidance-dialog:has(.guidance-map:not([hidden])) .guidance-instruction{padding:9px;row-gap:6px;margin-bottom:4px}
+ .guidance-dialog #guidanceTimeBand{margin-block:4px}
+}
 
 /* Map first; preparation remains reachable by keyboard and ordinary page scroll. */
 html,body,#app{height:auto;min-height:100%}.stage{display:block;height:auto}#mapArea{height:calc(100svh - var(--home-chrome-height,180px));min-height:520px;max-height:none;display:flex;flex-direction:column;position:relative}#mapArea .map{height:auto;min-height:260px;max-height:none;flex:1}#sheet{overflow:visible;border-right:0;max-width:900px;margin:auto;padding-bottom:90px}.map-navigation{flex:none;padding:10px 16px}.map-navigation h2{margin:0}.map-navigation .preparation-links{display:flex;margin-top:8px}.home-search{display:block;width:100%;text-align:left;font-size:1rem;margin:8px 0;min-height:48px}.map-navigation #homeSection{max-width:380px}.home-search:focus-visible{outline-offset:0}.quick-categories{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:16px 0}.quick-categories button{white-space:normal;overflow-wrap:anywhere;min-height:64px;font-size:.95rem}.section-heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}.section-heading h1,.section-heading h2,.section-heading h3{margin:0}.section-info{position:relative;margin:0;padding:0;border:0}.section-info>summary{min-width:44px;min-height:44px;display:grid;place-items:center;list-style:none;color:var(--text);font-size:1rem;cursor:pointer}.section-info>summary::-webkit-details-marker{display:none}.section-info[open]{flex-basis:100%}.section-info[open]>summary{width:44px}.section-info .note{font-size:.875rem}.station-preferences>summary,#stationTemporary>summary,#quickFavorites>summary,#quickRecents>summary{font-size:1rem;color:var(--gold);min-height:48px}.quick-place{width:100%;text-align:left;margin:6px 0;white-space:normal;overflow-wrap:anywhere}.quick-place strong,.quick-place span{display:block}.quick-place span{font-size:.875rem;color:var(--muted);margin-top:4px}#quickSearchDialog{width:min(640px,96vw)}#quickSearchStatus:empty{display:none}.station-preferences .row-actions{display:flex;flex-wrap:wrap;gap:8px}#stationTemporaryForm{padding:10px 0}#stationTemporaryForm label{margin-top:10px}
@@ -1140,20 +1150,30 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
   #guidanceScreenAlert{order:2;max-width:none;flex-basis:100%}
   #guidanceClose{width:46px;padding-inline:0}
  }
- #guidanceDialog .guidance-instruction{grid-area:2/1;margin-block:0;padding:8px;gap:8px}
+ #guidanceDialog .guidance-instruction{grid-area:2/1;margin-block:0;padding:5px 8px;gap:4px 8px}
  #guidanceDialog .guidance-arrow{font-size:2.4rem}
  #guidanceDialog #guidanceNetwork{grid-area:3/1}
  #guidanceDialog #guidanceStatus{grid-area:4/1}
  #guidanceDialog #guidanceRangeAlert{grid-area:5/1;margin-block:4px 0}
  #guidanceDialog:has(#guidanceRangeAlert:not([hidden])) .guidance-primary{grid-area:6/1/8/2}
- #guidanceDialog .guidance-primary{grid-area:5/1/8/2;align-self:start;grid-template-columns:repeat(4,minmax(0,1fr))}
+ #guidanceDialog .guidance-primary{grid-area:5/1/8/2;align-self:start;margin-top:4px;grid-template-columns:repeat(4,minmax(0,1fr))}
  #guidanceDialog .guidance-primary:has(#guidanceFuelOpen[hidden]){grid-template-columns:repeat(3,minmax(0,1fr))}
- #guidanceDialog .guidance-map-wrap{grid-area:1/2/6/3}
- #guidanceDialog .guidance-map{height:clamp(190px,56dvh,280px);margin:0}
- #guidanceDialog #guidanceMapNotice{grid-area:6/2;margin-top:3px}
- #guidanceDialog #guidanceTimeBand{grid-area:7/2;margin-block:3px;line-height:1.18}
- #guidanceDialog:has(#guidanceOverviewBar:not([hidden])):has(#guidanceMapNotice:not([hidden])){padding-block:4px}
- #guidanceDialog:has(#guidanceOverviewBar:not([hidden])):has(#guidanceMapNotice:not([hidden])) .dialog-heading{top:auto}
+ /* Les lignes de gauche peuvent grandir sans écarter la carte de ses horaires. */
+ #guidanceDialog .guidance-map-column:has(.guidance-map:not([hidden])){
+  grid-area:1/2/8/3;display:flex;flex-direction:column;min-height:calc(100dvh - 10px);
+ }
+ #guidanceDialog .guidance-map-wrap{display:flex;flex-direction:column;flex:1 0 auto}
+ #guidanceDialog .guidance-map{flex:1 0 auto;min-height:clamp(156px,9.75rem,260px);height:auto;margin:0}
+ #guidanceDialog #guidanceMapNotice{margin-top:3px}
+ #guidanceDialog #guidanceAudioAlert:not([hidden]){margin:2px 0 0;line-height:1.2}
+ #guidanceDialog #guidanceTimeBand{margin-block:3px;line-height:1.18}
+ #guidanceDialog[open]:has(.guidance-map:not([hidden])){padding-block:4px}
+ #guidanceDialog:has(.guidance-map:not([hidden])) .dialog-heading{top:-4px;padding-block:0}
+ #guidanceDialog #guidanceSign{align-items:baseline}
+ #guidanceDialog #guidanceSign details[open]{flex:1 1 12rem}
+ #guidanceDialog #guidanceSign details[open] summary{margin:0}
+ #guidanceDialog #guidanceThen:not([hidden]){padding-top:3px}
+ #guidanceDialog .guidance-primary :is(button,.guidance-voice){min-height:46px;padding-block:2px}
  #guidanceDialog #guidanceTripStats{column-gap:10px}
  #guidanceDialog #guidanceTripStats strong{font-size:1.28rem}
  #guidanceDialog #guidanceTripStats>span{font-size:1rem}
@@ -1408,5 +1428,6 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 }
 #guidanceOverviewReturn:is(:focus-visible,:hover){background:#173c60}
 @media(max-width:600px){
- .guidance-dialog .guidance-map-wrap:has(#guidanceOverviewBar:not([hidden])) .guidance-map{min-height:208px}
+ .guidance-dialog .guidance-map-wrap:has(#guidanceOverviewBar:not([hidden])){min-height:min-content;flex-basis:auto}
+ .guidance-dialog .guidance-map-wrap:has(#guidanceOverviewBar:not([hidden])) .guidance-map{min-height:208px;flex-basis:auto}
 }
