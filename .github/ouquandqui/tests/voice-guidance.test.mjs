@@ -345,3 +345,30 @@ test('réécoute • aucun ancien virage et aucune instruction sur une branche i
   assert.equal(m.guidanceCue(model,{...state,...changes},null,800,true),null);
  assert.equal(m.guidanceCue(model,state,null,2801,true),null);
 });
+
+test('transition • seule une sortie adjacente, cohérente et encore devant peut rester numérotée',()=>{
+ for(const type of ['rotary','roundabout']){
+  const first={type,exit:3},second={type:'exit '+type,exit:3};
+  const {model,state}=display({first,second,change:{progress:104},distance:0});
+  assert.equal(m.guidanceExitNumber(model,state),3);
+  assert.equal(m.guidanceCue(model,state,null),null);
+  assert.equal(m.guidanceCue(model,state,null,10000,true),null);
+  for(const patch of [{type:'turn'},{type:type==='rotary'?'exit roundabout':'exit rotary'},{leg:1},
+    {exit:2},{exit:undefined},{at:500},{at:104},{at:103},{at:NaN}]){
+   const {model:bad}=display({first,second:{...second,...patch}});
+   assert.equal(m.guidanceExitNumber(bad,state),null);
+  }
+  assert.equal(m.guidanceExitNumber({...model,steps:[model.steps[0]]},state),null);
+ }
+});
+test('transition • une sortie franchie reste effacée pendant un court recul de la projection GPS',()=>{
+ const {model,state}=display({first:{type:'roundabout',exit:2},second:{type:'exit roundabout',exit:2}});
+ const exit={...state,next:{index:1,distance:0},progress:150};
+ assert.equal(m.guidanceExitNumber(model,exit),2);
+ for(const projectedAt of [151,150,147,143]){
+  const passed={...exit,progress:151,projectedAt};
+  assert.equal(m.guidanceExitNumber(model,passed),null);
+  assert.equal(m.guidanceCue(model,passed,null),null);
+  assert.equal(m.guidanceCue(model,passed,null,10000,true),null);
+ }
+});
