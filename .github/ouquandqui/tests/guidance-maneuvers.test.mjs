@@ -531,3 +531,88 @@ test('aperçu des étapes • sur une boucle, deux passages identiques gardent l
  const rows=m.stagedItinerary(model,0);assert.equal(rows[2].leg,0);assert.equal(rows[8].leg,2);
  assert.notEqual(rows[2].index,rows[8].index);
 });
+
+// The diagram follows the rows, including successive visits to a junction.
+for(const provider of ['ign','osrm']){
+ test('repère de feuille • '+provider+' • trajet direct, tout le tracé et seule manœuvre',()=>{
+  const model=route(provider),rows=m.guidanceItinerary(model),before=JSON.stringify([model,rows]);
+  const index=m.sheetDiagramIndex(model,rows);
+  assert.equal(index.entries.length,rows.length);
+  assert.equal(index.entries[0].endpoint.kind,'start');
+  const turn=m.sheetDiagram(index,1),all=m.sheetDiagram(index,1,true);
+  assert.equal(turn.plots[0].path.length,3);assert.equal(turn.plots[0].number,2);
+  assert.equal(all.plots[0].path.length,model.points.length);
+  assert(turn.meters<all.meters);assert.equal(all.plots[0].arrow,null);
+  assert.equal(JSON.stringify([model,rows]),before);
+  assert.equal(m.sheetDiagram(index,-1),null);assert.equal(m.sheetDiagram(index,1.3),null);
+ });
+ test('repère de feuille • '+provider+' • même arrêt mais tracés séparés à l’arrivée et au départ',()=>{
+  const points=[start,point(100,50),point(240,260),end];
+  const model=m.guidanceModel(road(points,provider),provider,nodes(points));
+  const rows=m.stagedItinerary(model,0),index=m.sheetDiagramIndex(model,rows);
+  const a=index.entries[2],b=index.entries[3];
+  assert.equal(a.mark.vertex,b.mark.vertex);assert.equal(a.group.leg,0);assert.equal(b.group.leg,1);
+  assert(a.endpoint.arrival);assert(!b.endpoint.arrival);
+  assert.equal(a.endpoint.kind,'station');assert.equal(b.endpoint.kind,'station');
+  for(const i of [2,3,5,6]){
+   const detail=m.sheetDiagram(index,i),whole=m.sheetDiagram(index,i,true);
+   const p=detail.plots[0];assert(p.arrow.every(Number.isFinite));
+   assert.equal(p.path.length,2);assert.equal(whole.plots[0].path.length,3);
+   const arrival=index.entries[i].endpoint.arrival;
+   close(p.path[arrival?1:0][0],p.pin[0]);close(p.path[arrival?1:0][1],p.pin[1]);
+   const heading=Math.atan2(p.path[1][1]-p.path[0][1],p.path[1][0]-p.path[0][0]);
+   close(Math.cos(p.arrow[2]*Math.PI/180),Math.cos(heading));
+   close(Math.sin(p.arrow[2]*Math.PI/180),Math.sin(heading));
+  }
+ });
+ test('repère de feuille • '+provider+' • accès distinct de la pompe sans liaison inventée',()=>{
+  const station=point(100,50),pts=[start,station,end],ns=nodes(pts);
+  ns[1].point=point(100,98).reverse();
+  const model=m.guidanceModel(road(pts,provider),provider,ns);
+  const rows=m.stagedItinerary(model,0),data=m.sheetDiagramIndex(model,rows);
+  for(const i of [2,3]){
+   assert.equal(Math.round(data.entries[i].endpoint.offset),48);
+   assert.equal(JSON.stringify(data.entries[i].mark.point),JSON.stringify(station));
+  }
+  assert(!data.points.some(p=>p[1]===ns[1].point[0]));
+ });
+}
+test('repère de feuille • retour au même croisement, orientation propre à chaque passage',()=>{
+ const path=trace([[0,0],[100,0],[100,100],[0,100],[0,0],[0,-80]]);
+ const model=m.guidanceModel(path,'osrm',nodes([start,end]));
+ const data=m.sheetDiagramIndex(model,m.guidanceItinerary(model));
+ const one=m.sheetDiagram(data,0).plots[0],two=m.sheetDiagram(data,4).plots[0];
+ close(one.arrow[2],0);close(two.arrow[2],90);assert.equal(two.path.length,3);
+ assert.equal(one.number,1);assert.equal(two.number,5);
+});
+test('repère de feuille • un tracé sans correspondance garde seulement son texte',()=>{
+ const model=route(),rows=m.guidanceItinerary(model);
+ model.traceOffsets=null;
+ assert.equal(m.sheetDiagramIndex(model,rows),null);assert.equal(m.indexSheet(model,rows),null);
+ assert(rows[1].text.length>0);
+});
+test('repère de feuille • repère déplacé et point hors projection',()=>{
+ const model=route(),rows=m.guidanceItinerary(model);
+ const marks=m.itineraryMarkers(model,rows);
+ model.points[marks[1].vertex]=point(160,0);
+ assert.equal(m.sheetDiagramIndex(model,rows,marks),null);
+ model.points[0]=[5,86];assert.equal(m.sheetDiagramIndex(model,rows),null);
+});
+test('repère de feuille • les étapes incomplètes ou inversées ne se dessinent pas',()=>{
+ const points=[start,point(100,50),end],model=m.guidanceModel(road(points),'osrm',nodes(points));
+ const rows=m.stagedItinerary(model,0);
+ assert.equal(m.sheetDiagramIndex(model,rows.slice(0,-1)),null);
+ assert.equal(m.sheetDiagramIndex(model,rows.reverse()),null);
+});
+test('repère de feuille • géométrie avec sommets répétés et routes très proches',()=>{
+ const path=trace(),pts=path.geometry.coordinates;pts.splice(1,0,start,start);
+ const model=m.guidanceModel(path,'osrm',nodes([start,end]));
+ const data=m.sheetDiagramIndex(model,m.guidanceItinerary(model));
+ assert.equal(data.entries[1].mark.vertex,3);assert.equal(data.entries[2].mark.vertex,4);
+ assert.equal(m.sheetDiagram(data,1).plots[0].arrow,null);
+});
+test('repère de feuille • la vue à un tracé ne se confond pas avec la comparaison',()=>{
+ const line=passage(route());
+ assert.equal(m.itineraryPlan([line],'both'),null);assert.equal(m.itineraryPlan([line],'all'),null);
+ assert.equal(m.itineraryPlan([line,line],'leg'),null);assert.equal(m.itineraryPlan([line,line],'turn'),null);
+});

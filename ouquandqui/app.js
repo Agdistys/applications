@@ -4137,7 +4137,7 @@ function prepareDirections(r,provider,points,valid){
    const rows=guidanceItinerary(model);
    preparedDirections.set(r.geometry,{
     provider,distance:r.distance,duration:r.duration,
-    example:guidanceExample(model),rows,marks:itineraryMarkers(model,rows)
+    example:guidanceExample(model),rows,marks:indexSheet(model,rows)
    });
   }
  }catch{
@@ -8107,7 +8107,11 @@ function routeVariantAnchor(route,index){
 // END ROUTE VARIANTS MODEL
 let routeChoiceProposal=null;
 function routeChoiceText(r,i){return `Trajet ${i+1} · ${fmt(r.distance/1000,1)} km · ${fmt(r.duration/60,1)} min de conduite estimée`}
-function routeChoiceSignature(){return JSON.stringify([roadContextSignature(),trip?.choices,selectedStop?.via,tableTolls.segments,tollState.quote,...[...$('sheet').querySelectorAll('input,select')].map(el=>[el.id,el.value,el.checked])])}
+function routeChoiceSignature(){
+ const base=trip?.base,active=trip?.choices?.[trip.choice];
+ // The selected route can be a copy with its own totals and geometry.
+ return JSON.stringify([roadContextSignature(),base?.distance,base?.duration,
+  base?.geometry===active?.geometry?null:base?.geometry,trip?.choices,selectedStop?.via,tableTolls.segments,tollState.quote,...[...$('sheet').querySelectorAll('input,select')].map(el=>[el.id,el.value,el.checked])])}
 function renderRouteChoices(){
  const choices=trip?.choices||[];$('routeChoices').hidden=choices.length<2;
  $('variantRequest').hidden=!(trip?.choice>0);
@@ -8171,10 +8175,7 @@ function closeRoutePlan(){
  for(const id of ['routePlanViews','routePlanPicture','routePlanKey','routePlanNote'])$(id).replaceChildren();
  if(plan&&routeChoiceCurrent(op))plan.open.focus({preventScroll:true});
 }
-function drawRoutePlan(pair,view){
- const data=itineraryPlan(pair,view);
- if(!data)return false;
- const svg=$('routePlanPicture');
+function paintRoutePlan(svg,data,sheet=false){
  svg.replaceChildren();
  const add=(name,attrs,text)=>{
   const node=document.createElementNS(svg.namespaceURI,name);
@@ -8182,10 +8183,8 @@ function drawRoutePlan(pair,view){
   if(text)node.textContent=text;
   svg.append(node);
  };
- for(const b of $('routePlanViews').children)b.setAttribute('aria-pressed',String(b.dataset.view===String(view)));
  const fill=['#155bd7','#9ee3ff'],ink=['#fff','#04182e'];
  const single=data.plots.length===1;
- $('routePlanKey').classList.toggle('isolated',single);
  for(const {side,path,number,arrow} of data.plots){
   const points=path.map(p=>p.map(x=>+x.toFixed(2)).join(',')).join(' ');
   const dashed=side&&!single;
@@ -8199,20 +8198,35 @@ function drawRoutePlan(pair,view){
     fill:'none',stroke:ink[side],'stroke-width':4,'stroke-linejoin':'round'});
   }
  }
- for(const {pin:[x,y],label:[u,v]} of data.plots){
-  add('line',{x1:x,y1:y,x2:u,y2:v,stroke:'#10182a','stroke-width':5});
-  add('line',{x1:x,y1:y,x2:u,y2:v,stroke:'white','stroke-width':2});
- }
- for(const {pin:[x,y],label:[u,v],number,side} of data.plots){
-  add('circle',{cx:x,cy:y,r:6,fill:'#071426',stroke:'white','stroke-width':2.5,'data-mark':number});
-  add('rect',{x:u-19,y:v-14,width:38,height:28,rx:9,fill:fill[side],stroke:ink[side],'stroke-width':1.5});
-  add('text',{x:u,y:v+5.5,fill:ink[side],'text-anchor':'middle','font-weight':750,'font-size':16},'T'+number);
+ if(sheet){
+  const {pin:[cx,cy],number}=data.plots[0];
+  add('circle',{cx,cy,r:11,fill:'#071426',stroke:'white','stroke-width':2.5,'data-mark':number});
+  add('circle',{cx,cy,r:6,fill:'#ffd16e'});
+ }else{
+  for(const {pin:[x,y],label:[u,v]} of data.plots){
+   add('line',{x1:x,y1:y,x2:u,y2:v,stroke:'#10182a','stroke-width':5});
+   add('line',{x1:x,y1:y,x2:u,y2:v,stroke:'white','stroke-width':2});
+  }
+  for(const {pin:[x,y],label:[u,v],number,side} of data.plots){
+   add('circle',{cx:x,cy:y,r:6,fill:'#071426',stroke:'white','stroke-width':2.5,'data-mark':number});
+   add('rect',{x:u-19,y:v-14,width:38,height:28,rx:9,fill:fill[side],stroke:ink[side],'stroke-width':1.5});
+   add('text',{x:u,y:v+5.5,fill:ink[side],'text-anchor':'middle','font-weight':750,'font-size':16},'T'+number);
+  }
  }
  const unit=data.meters>=1000?(data.meters/1000)+' km':data.meters+' m';
  add('rect',{x:0,y:210,width:360,height:30,fill:'#101a2b','fill-opacity':.94});
  add('path',{d:'M 14 222 v 6 h '+data.bar+' v -6',fill:'none',stroke:'white','stroke-width':2});
  add('text',{x:24+data.bar,y:230,fill:'white','font-size':14},'≈ '+unit);
  add('text',{x:346,y:230,'text-anchor':'end',fill:'white','font-size':14},'↑ Nord');
+}
+function drawRoutePlan(pair,view){
+ const data=itineraryPlan(pair,view);
+ if(!data)return false;
+ const svg=$('routePlanPicture');
+ for(const b of $('routePlanViews').children)b.setAttribute('aria-pressed',String(b.dataset.view===String(view)));
+ const single=data.plots.length===1;
+ $('routePlanKey').classList.toggle('isolated',single);
+ paintRoutePlan(svg,data);
  const scope=single?'Détail T'+data.plots[0].number:view==='both'?'Zoom':'Trajets entiers';
  const note=data.same?'Même position pour les deux consignes.':data.colocated?'Repères proches à cette échelle.':single?'Extrait autour de la consigne.':'Position de chaque consigne.';
  $('routePlanNote').textContent=scope+' · '+note;
@@ -13177,11 +13191,73 @@ function itineraryMarkers(model,rows){
  }
  return marks.length===rows.length?marks:null;
 }
+// Reading aids follow the exact array of instructions and disappear with it.
+// Keep the original trace order, including repeated visits to a junction.
+const sheetDiagrams=new WeakMap();
+function sheetDiagramIndex(model,rows,marks=itineraryMarkers(model,rows)){
+ if(!marks||!rows?.length||marks.length!==rows.length)return null;
+ const points=model.points;
+ if(points.some(p=>!Number.isFinite(p?.[0])||!Number.isFinite(p?.[1])||
+    Math.abs(p[0])>180||Math.abs(p[1])>85))return null;
+ const steps=model.steps.filter(s=>guidanceStepVisible(model,s));
+ const entries=[];
+ let group;
+ for(const [i,step] of steps.entries()){
+  const {leg,type}=step,mark=marks[i],row=rows[i];
+  if(!mark||!row||row.index!==undefined&&model.steps[row.index]!==step||
+     row.leg!==undefined&&row.leg!==leg||!Number.isFinite(mark.vertex)||
+     !(guidanceMeters(points[mark.vertex],mark.point)<=2))return null;
+  if(type==='depart')group={leg,start:mark.vertex,first:i};
+  if(!group||group.leg!==leg||group.last!==undefined||i&&mark.vertex<marks[i-1].vertex)return null;
+  const entry={group,mark};
+  if(type==='arrive'){
+   group.last=i;group.end=mark.vertex;
+   if(group.end<=group.start||model.ends[leg].at!==step.at)return null;
+  }
+  if(type==='depart'||type==='arrive'){
+   const node=model.nodes[type==='depart'?leg:leg+1];
+   const offset=guidanceMeters(mark.point,[node.point[1],node.point[0]]);
+   if(!Number.isFinite(offset)||offset>100)return null;
+   entry.endpoint={kind:node.kind,offset,arrival:type==='arrive'};
+  }
+  entries.push(entry);
+ }
+ if(entries.length!==rows.length||group?.last!==entries.length-1||group.leg!==model.ends.length-1)return null;
+ return {points,entries};
+}
+function indexSheet(model,rows){
+ try{
+  const marks=itineraryMarkers(model,rows);
+  const data=sheetDiagramIndex(model,rows,marks);
+  if(data)sheetDiagrams.set(rows,data);
+  return marks;
+ }catch{return null}
+}
+function sheetDiagram(data,index,whole=false){
+ const entry=Number.isInteger(index)&&data?.entries[index];
+ if(!entry)return null;
+ const {group,mark}=entry;
+ // Bound the enlargement by the preceding and following instructions
+ // from this leg only. Never include a second pass through the same turn.
+ let first=group.first,last=group.last;
+ if(!whole){
+  first=Math.max(first,index-1);
+  last=Math.min(last,index+1);
+  while(first>group.first&&data.entries[first].mark.vertex===mark.vertex)first--;
+  while(last<group.last&&data.entries[last].mark.vertex===mark.vertex)last++;
+ }
+ const a=data.entries[first].mark.vertex,b=data.entries[last].mark.vertex;
+ if(a>=b||mark.vertex<a||mark.vertex>b)return null;
+ const line={points:data.points.slice(a,b+1),number:index+1,side:0,
+  mark:{vertex:mark.vertex-a,point:mark.point}};
+ return itineraryPlan([line],whole?'leg':'turn');
+}
 // 360 × 240, north up. Frame both instruction points or the complete
 // shapes. In a detail keep only the relevant passage through a loop.
 function itineraryPlan(pair,view){
- if(!['both','all',0,1].includes(view)||pair?.length!==2)return null;
- const full=view==='all',solo=typeof view==='number';
+ const sheet=view==='turn'||view==='leg';
+ if(sheet?pair?.length!==1:!['both','all',0,1].includes(view)||pair?.length!==2)return null;
+ const full=view==='all'||view==='leg',solo=typeof view==='number';
  const lines=solo?[pair[view]]:pair;
  let west=180,east=-180,south=90,north=-90;
  const include=([lon,lat])=>{
@@ -13196,7 +13272,7 @@ function itineraryPlan(pair,view){
  }
  if(east-west>180||north>85||south< -85)return null;
  const lon=(west+east)/2,lat=(north+south)/2,dy=111195,dx=dy*Math.cos(lat*Math.PI/180);
- const scale=Math.min(solo?1.8:1.15,228/Math.max(1,(east-west)*dx),106/Math.max(1,(north-south)*dy));
+ const scale=Math.min(solo||sheet?1.8:1.15,(sheet?312:228)/Math.max(1,(east-west)*dx),(sheet?164:106)/Math.max(1,(north-south)*dy));
  const project=p=>[180+(p[0]-lon)*dx*scale,105-(p[1]-lat)*dy*scale];
  const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
  if(!(scale>0))return null;
@@ -13217,14 +13293,15 @@ function itineraryPlan(pair,view){
   }
   const after=part(1),path=part(-1).reverse().concat([origin],after);
   let arrow=null;
-  if(solo){
+  if(solo||view==='turn'){
+   const inbound=sheet&&!after.length;
    let a=origin;
-   for(const b of after){
+   for(const b of inbound?path.slice(0,-1).reverse():after){
     const length=distance(a,b);
     if(length>0&&distance(pin,b)>=40){
      const t=Math.max(0,Math.min(1,(40-distance(pin,a))/length));
      const x=a[0]+t*(b[0]-a[0]),y=a[1]+t*(b[1]-a[1]);
-     if(distance(pin,[x,y])>=23)arrow=[x,y,Math.atan2(b[1]-a[1],b[0]-a[0])*180/Math.PI];
+     if(distance(pin,[x,y])>=23)arrow=[x,y,Math.atan2(b[1]-a[1],b[0]-a[0])*180/Math.PI+(inbound?180:0)];
      break;
     }
     a=b;
@@ -13235,7 +13312,7 @@ function itineraryPlan(pair,view){
  // Labels go on opposite sides even at a shared junction. Keep both
  // anchors on their original coordinates, including coincident points.
  const reverse=plots.length>1&&plots[0].pin[0]>plots[1].pin[0];
- plots.forEach((plot,i)=>{
+ if(!sheet)plots.forEach((plot,i)=>{
   const dir=(i?1:-1)*(reverse?-1:1);
   const x=plot.pin[0]+dir*39;
   const score=y=>{
@@ -13253,7 +13330,7 @@ function itineraryPlan(pair,view){
   const top=plot.pin[1]-32,bottom=plot.pin[1]+32;
   plot.label=[x,score(top)>=score(bottom)?top:bottom];
  });
- const colocated=!solo&&distance(plots[0].pin,plots[1].pin)<13;
+ const colocated=!sheet&&!solo&&distance(plots[0].pin,plots[1].pin)<13;
  const same=colocated&&guidanceMeters(pair[0].mark.point,pair[1].mark.point)===0;
  const unit=10**Math.floor(Math.log10(80/scale));
  const meters=[5,2,1].find(n=>n*unit*scale<=80)*unit;
@@ -16670,6 +16747,7 @@ function stageSheetStampValid(g){
  return Number.isFinite(age)&&age>=0&&age<=300000;
 }
 function stageSheetMessage(text){
+ closeSheetMap(false);
  $('itineraryRows').replaceChildren();
  $('itineraryPager').hidden=true;
  $('itineraryCounter').textContent='';
@@ -16721,6 +16799,7 @@ async function readPreviewSheet(){
   }
   const rows=stagedItinerary(data.model,0,data.tollSections?.paid);
   if(!rows)throw Error('Étapes incomplètes.');
+  indexSheet(data.model,rows);
   g.itinerary=rows;
   previewSheetButton(g);
   itineraryPage(0,true);
@@ -16730,7 +16809,86 @@ async function readPreviewSheet(){
    'Feuille de route indisponible. Trajet conservé et GPS inactif.');
  }finally{if(g.stageJob===job)g.stageJob=null}
 }
+let sheetMapView=null;
+function closeSheetMap(restore=true){
+ const saved=sheetMapView;
+ sheetMapView=null;
+ const modal=$('sheetMap');
+ if(modal.open)modal.close();
+ $('sheetMapPicture').replaceChildren();$('sheetMapPicture').removeAttribute('aria-label');
+ for(const id of ['sheetMapDistance','sheetMapCue','sheetMapPanel','sheetMapNote'])$(id).textContent='';
+ if(restore&&saved&&!document.hidden&&$('itineraryDialog').open&&saved.button.isConnected){
+  const area=$('itineraryContent');
+  area.scrollTop=saved.scroll;
+  saved.button.focus({preventScroll:true});
+  const rect=saved.button.getBoundingClientRect(),box=area.getBoundingClientRect();
+  if(rect.bottom>box.bottom||rect.top<box.top)saved.button.scrollIntoView({block:'nearest'});
+ }
+}
+function checkSheetMap(view){
+ if(document.hidden||!$('itineraryDialog').open||!view.button.isConnected)return false;
+ const op=routeChoiceProposal,g=guidance;
+ if(view.owner===op?.reading)return routeChoiceCurrent(op);
+ if(view.owner!==g||!guidanceCurrent(g)||g.loading||!g.paused||g.model||g.watch!==null||
+    g.itinerary!==view.rows||$('guidancePreview').hidden)return false;
+ if(!stageSheetStampValid(g)){expireStageSheet(g);return false}
+ return true;
+}
+function drawSheetMap(view,full){
+ if(!checkSheetMap(view)){closeSheetMap(false);return false}
+ const {rows,index}=view,data=sheetDiagram(sheetDiagrams.get(rows),index,full);
+ if(!data)return false;
+ $('sheetMapNear').setAttribute('aria-pressed',String(!full));
+ $('sheetMapFull').setAttribute('aria-pressed',String(full));
+ const svg=$('sheetMapPicture');
+ paintRoutePlan(svg,data,true);
+ svg.setAttribute('aria-label',(full?$('sheetMapFull').textContent:'Détail')+
+  ' · '+rows[index].text+'. Point sur le tracé routier, nord en haut.');
+ return true;
+}
+function showSheetMap(view){
+ if(sheetMapView||$('sheetMap').open||!drawSheetMap(view,false))return;
+ const {index,rows,legs,number}=view,row=rows[index];
+ const entry=sheetDiagrams.get(rows).entries[index],group=entry.group;
+ const label=legs>1?'Étape '+(group.leg+1)+'/'+legs+' · ':number?'Trajet T'+number+' · ':'';
+ $('sheetMapDistance').textContent=label+itineraryDistance(row.meters)+' · Indication '+
+  (index-group.first+1)+'/'+(group.last-group.first+1);
+ $('sheetMapCue').textContent=row.text;
+ const panel=[row.sign?guidanceSignParts(row.sign).map(([,value])=>value).join(' · '):'',
+  row.paid?'🪙 Portion payante':''].filter(Boolean).join(' · ');
+ $('sheetMapPanel').hidden=!panel;$('sheetMapPanel').textContent=panel;
+ $('sheetMapFull').textContent=legs>1?'Étape entière':'Trajet entier';
+ let note=legs>1?'Distance depuis le début de l’étape.':'Distance depuis le départ routier.';
+ const end=entry.endpoint;
+ if(end){
+  const station=end.kind==='station';
+  note=(end.arrival?'Arrivée':'Départ')+' sur la route.';
+  if(end.offset>25)note+=' Environ '+Math.round(end.offset)+' m à vol d’oiseau jusqu’au lieu indiqué.';
+  if(station)note+=' Accès aux pompes à vérifier.';
+ }
+ $('sheetMapNote').textContent=note;
+ view.scroll=$('itineraryContent').scrollTop;
+ sheetMapView=view;$('sheetMap').showModal();
+ $('sheetMapBody').scrollTop=0;$('sheetMapBody').focus({preventScroll:true});
+}
+function sheetMapButton(owner,rows,index,legs,number){
+ const button=document.createElement('button');
+ button.type='button';button.className='sheet-locate';
+ button.setAttribute('aria-haspopup','dialog');button.setAttribute('aria-controls','sheetMap');
+ const row=rows[index],label='Situer '+(legs>1?'étape '+(row.leg+1)+', ':'')+itineraryDistance(row.meters)+' · '+row.text;
+ button.title='Situer sur le tracé';button.setAttribute('aria-label',label);
+ button.innerHTML='<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z M9 3v15 M15 6v15"/></svg>';
+ button.addEventListener('click',()=>showSheetMap({owner,rows,index,button,legs,number}));
+ return button;
+}
+$('sheetMapClose').addEventListener('click',()=>closeSheetMap());
+$('sheetMap').addEventListener('cancel',e=>{e.preventDefault();closeSheetMap()});
+$('sheetMap').addEventListener('close',()=>{if(!$('sheetMap').open)closeSheetMap()});
+for(const full of [false,true])$(full?'sheetMapFull':'sheetMapNear').addEventListener('click',()=>{
+ if(sheetMapView&&$('sheetMap').open)drawSheetMap(sheetMapView,full);
+});
 function itineraryClose(){
+ closeSheetMap(false);
  cancelStageSheet(guidance);
  const dialog=$('itineraryDialog'),op=routeChoiceProposal,reading=op?.reading;
  const stopped=guidance?.pauseSheet?.reading;
@@ -16749,6 +16907,7 @@ function guidanceDiscardItinerary(g){
  previewSheetButton(null);
 }
 function itineraryPage(delta,loaded=false){
+ if(sheetMapView)return;
  const dialog=$('itineraryDialog'),g=guidance,op=routeChoiceProposal,reading=op?.reading;
  const pause=g?.pauseSheet?.reading?g.pauseSheet:null;
  if(delta===0&&!loaded?dialog.open:!dialog.open)return;
@@ -16795,7 +16954,9 @@ function itineraryPage(delta,loaded=false){
    const paid=document.createElement('span');paid.className='guidance-paid-badge';paid.textContent='🪙 Portion payante';
    label.append(paid);
   }
-  item.append(symbol,label);return item;
+  item.append(symbol,label);
+  if(!pause&&sheetDiagrams.has(rows))item.append(sheetMapButton(owner,rows,start+offset,legs,number));
+  return item;
  }));
  $('itineraryPager').hidden=pages===1;
  $('itineraryPrev').disabled=page===0;

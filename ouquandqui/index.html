@@ -836,6 +836,24 @@
  </div>
 </dialog>
 
+<dialog id="sheetMap" aria-labelledby="sheetMapTitle">
+ <div class="dialog-heading">
+  <h2 id="sheetMapTitle">Sur le tracé</h2>
+  <button type="button" class="icon-btn" id="sheetMapClose" aria-label="Retour à la feuille de route">×</button>
+ </div>
+ <div id="sheetMapBody" tabindex="0" role="region" aria-label="Repère routier">
+  <p id="sheetMapDistance"></p>
+  <h3 id="sheetMapCue"></h3>
+  <p id="sheetMapPanel" hidden></p>
+  <div id="sheetMapViews" role="group" aria-label="Cadrage du tracé">
+   <button type="button" class="ghost" aria-controls="sheetMapPicture" id="sheetMapNear">Détail</button>
+   <button type="button" class="ghost" aria-controls="sheetMapPicture" id="sheetMapFull">Ensemble</button>
+  </div>
+  <svg id="sheetMapPicture" viewBox="0 0 360 240" role="img"></svg>
+  <p id="sheetMapNote"></p>
+ </div>
+</dialog>
+
 <dialog id="quickSearchDialog" aria-labelledby="quickSearchTitle">
  <div class="dialog-heading"><h2 id="quickSearchTitle">🔍 Où aller ?</h2><button class="icon-btn close-dialog" type="button" aria-label="Fermer la recherche">×</button></div>
  <form id="quickSearchForm"><label for="quickSearchInput">Adresse, ville ou lieu</label><div class="field-row"><input id="quickSearchInput" type="search" maxlength="250" autocomplete="off" placeholder="Une adresse, un lieu…" required><button class="ghost" type="submit">Rechercher</button></div></form>
