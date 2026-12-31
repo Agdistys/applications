@@ -50,6 +50,10 @@ async function closed(p){
 }
 test('consignes au même point • vue commune, deux détails, ensemble et retour',async({page:p},t)=>{
  const h=await map(p);
+ const legend=()=>p.locator('#routePlanKey strong').evaluateAll(nodes=>nodes.map(e=>{
+  const style=getComputedStyle(e,'::before');return [style.borderTopColor,style.borderTopStyle];
+ }));
+ expect(await legend()).toEqual([['rgb(72, 140, 255)','solid'],['rgb(158, 227, 255)','dashed']]);
  await expect(button(p,'both')).toHaveAttribute('aria-pressed','true');
  expect(await marks(p)).toEqual([['1',180,105],['2',180,105]]);
  await expect(note(p)).toContainText('Même position');
@@ -60,6 +64,7 @@ test('consignes au même point • vue commune, deux détails, ensemble et retou
  await checkOverflow(p);await shot(p,t,'ensemble');await checkAccessibility(p,t,'plan-ouvert');
  for(const n of [0,1]){
   await target44(button(p,n));await button(p,n).click();
+  expect(await legend()).toEqual([['rgb(72, 140, 255)','solid'],['rgb(158, 227, 255)','solid']]);
   expect(await marks(p)).toEqual([[String(n+1),180,105]]);
   await expect(note(p)).toContainText('Détail T'+(n+1));
   await expect(picture(p).locator('[data-line]')).toHaveCount(1);

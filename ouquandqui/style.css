@@ -187,7 +187,8 @@ dialog input,dialog select,dialog button{scroll-margin-block:12px}
 #routePlanKey li{margin-top:8px;line-height:1.35;font-size:.94rem;border-top:1px solid var(--line);padding-top:10px;overflow-wrap:anywhere}
 #routePlanKey strong{display:block;color:#ffcf74;font-size:.9rem;margin-bottom:3px}
 #routePlanKey strong:before{content:"";display:inline-block;width:25px;border-top:5px solid #488cff;margin:0 10px 3px 0}
-#routePlanKey:not(.isolated) li+li strong:before{border-top:4px dashed #9ee3ff}
+#routePlanKey li+li strong:before{border-top:4px dashed #9ee3ff}
+#routePlanKey.isolated li+li strong:before{border-top-style:solid}
 #routePlanDialog summary{min-height:44px;padding-block:12px}
 @media(max-height:500px){#routePlanDialog .dialog-heading{position:static}#routePlanPicture{max-width:430px;margin-inline:auto}}
 #routeChoiceInfo summary{display:flex;align-items:center;min-height:44px}
