@@ -380,3 +380,85 @@ test('pause • le panneau et le nom du lieu sont conservés sans instruction de
  assert.match(view.rows[2].text,/Arrivée prévue · Place publique/);
  assert(!JSON.stringify(view).includes('Position actuelle'));
 });
+
+// An automatic halt keeps state.leg on the completed leg. Reading the
+// remaining instructions must never advance the visit or consume a fix.
+function halted(provider='osrm'){
+ const coords=[start,point(120,130),point(220,230),point(270,320),end],places=nodes(coords);
+ Object.assign(places[1],{kind:'pickup',name:'Place A'});
+ Object.assign(places[2],{name:'Station publique'});
+ Object.assign(places[3],{kind:'dropoff',name:'Place B'});
+ const r=road(coords,provider);
+ if(provider==='ors-selected')Object.assign(r,{provider:'openrouteservice',qualification:'INSTRUCTIONS_JOINED_NOT_PHYSICAL_VALIDATION'});
+ return m.guidanceModel(r,provider,places);
+}
+const halt=leg=>({status:'stop',leg});
+for(const provider of ['osrm','ign','ors-selected'])test('halte • seules les étapes à venir, sans avancer le départ · '+provider,()=>{
+ const model=halted(provider),state=halt(0),saved=JSON.stringify({model,state});
+ const view=m.afterStopItinerary(model,state);
+ assert.equal(view.leg,0);assert.equal(view.legs,4);assert.equal(view.mark,-1);
+ assert.equal(view.rows.length,9);assert.equal(view.afterStop,true);
+ assert.match(view.rows[0].text,/Repartir du point de prise en charge/);
+ assert.equal(view.rows[2].text,'Station · Station publique');
+ assert.equal(view.rows[5].text,'Dépose · Place B');
+ assert.equal(view.rows[8].text,'Arrivée prévue');
+ assert(!JSON.stringify(view).includes('Place A'));
+ for(const leg of [1,2,3]){
+  const rows=view.rows.filter(r=>r.leg===leg);
+  assert.equal(rows[0].meters,0);close(rows[2].meters,model.ends[leg].roadMeters);
+  close(rows[1].meters,model.steps[3*leg].roadMeters);
+ }
+ assert.equal(JSON.stringify({model,state}),saved);
+});
+test('halte • prise en charge, station et dépose successives',()=>{
+ const model=halted(),initial=m.afterStopItinerary(model,halt(0));
+ const s={...halt(1),stationVisit:{leg:1,phase:'stopped'}},before=JSON.stringify(s);
+ const pump=m.afterStopItinerary(model,s),last=m.afterStopItinerary(model,halt(2));
+ assert.deepEqual(pump.rows,initial.rows.slice(3));assert.deepEqual(last.rows,pump.rows.slice(3));
+ assert.equal(before,JSON.stringify(s));
+ assert.match(pump.rows[0].text,/Repartir de la station/);assert.match(last.rows[0].text,/Repartir du point de dépose/);
+});
+test('halte • aucune lecture anticipée, après arrivée ou hors limites',()=>{
+ const model=halted();
+ for(const status of ['active','paused','uncertain','arrived','waiting','offroute'])
+  assert.equal(m.afterStopItinerary(model,{status,leg:0}),null);
+ for(const leg of [-1,1.1,null,3,4,NaN])assert.equal(m.afterStopItinerary(model,halt(leg)),null);
+ assert.equal(m.afterStopItinerary(null,halt(0)),null);
+ assert.equal(m.afterStopItinerary(model,null),null);
+});
+for(const [leg,label] of [[0,'du point de prise en charge'],[1,'de la station'],[2,'du point de dépose']])
+ test('halte • départ de l’accès routier '+label,()=>{
+  const model=halted();
+  model.ends[leg].node.point[0]+=.00045;
+  const first=m.afterStopItinerary(model,halt(leg)).rows[0];
+  assert.equal(first.text,'Départ routier à environ 50 m '+label+' · Rue publique A');
+  assert.equal(first.meters,0);
+ });
+test('halte • panneau et péage du prochain tronçon sans report des anciens',()=>{
+ const model=halted('ors-selected'),step=model.steps[4];
+ step.sign={refs:['D 1090'],number:'12a'};
+ const view=m.afterStopItinerary(model,halt(0),{from:step.at,to:step.end});
+ assert.equal(view.rows[1].sign.number,'12a');
+ assert.deepEqual(Array.from(view.rows.filter(x=>x.paid),x=>x.index),[4]);
+ assert(!m.afterStopItinerary(model,halt(1),{from:step.at,to:step.end}).rows.some(x=>x.paid));
+});
+test('halte • toutes les distances sont vérifiées avant affichage',()=>{
+ const model=halted();
+ model.ends[3].roadMeters+=6;
+ assert.equal(m.afterStopItinerary(model,halt(0)),null);
+ model.ends[3].roadMeters-=6;
+ model.steps[5].roadMeters=1;
+ assert.equal(m.afterStopItinerary(model,halt(0)),null);
+});
+test('halte • correction d’arrondi par étape, aucun cumul entre les arrêts',()=>{
+ const model=halted();
+ model.ends[1].roadMeters+=1;
+ const r=m.afterStopItinerary(model,halt(0)).rows;
+ close(r[1].meters,model.steps[3].roadMeters*(model.ends[1].roadMeters/(model.ends[1].roadMeters-1)));
+ close(r[2].meters,model.ends[1].roadMeters);close(r[3].meters,0);close(r[4].meters,model.steps[6].roadMeters);
+});
+test('halte • une arrivée en retrait conserve son libellé et son adresse',()=>{
+ const model=halted();
+ model.ends[3].node.point[0]+=.00045;model.ends[3].node.name='Place publique';
+ assert.equal(m.afterStopItinerary(model,halt(2)).rows.at(-1).text,'Accès routier à la destination · Place publique');
+});

@@ -13093,18 +13093,43 @@ function guidanceItinerary(model){
  const rows=itineraryLeg(model,0);
  return rows?.length>2?rows:null;
 }
-// In pause show the complete leg, not a computed remaining distance.
-// Only a fresh matched instruction can serve as a historical bookmark.
-function pausedItinerary(model,state,raw,now,paid){
- const leg=state?.leg;
- if(!model||!Number.isInteger(leg)||leg<0||!model.ends[leg]||
-    ['arrived','stop'].includes(state.status))return null;
+// The loaded route owns both reading modes. Only the explicit restart
+// changes state.leg. Reading a stop starts on the next road leg instead.
+function itineraryFromLeg(model,leg,paid){
  const rows=[];
  for(let i=leg;i<model.ends.length;i++){
   const group=itineraryLeg(model,i,true,paid);
   if(!group?.length)return null;
   rows.push(...group);
  }
+ return rows;
+}
+function afterStopItinerary(model,state,paid){
+ const leg=state?.leg;
+ if(!model||state?.status!=='stop'||!Number.isInteger(leg)||leg<0||!model.ends[leg+1])return null;
+ const rows=itineraryFromLeg(model,leg+1,paid);
+ if(!rows)return null;
+ for(const row of rows){
+  if(model.steps[row.index].type!=='depart')continue;
+  const from=guidanceTarget(model,row.leg-1);
+  if(!from||!Number.isFinite(from.offset))return null;
+  if(from.offset>25){
+   const role=guidanceMeeting(model.ends[row.leg-1].node.kind);
+   const place=role?'du '+role.point:from.kind==='station'?'de la station':'du lieu indiqué';
+   row.text='Départ routier à environ '+Math.round(from.offset)+' m '+place+
+    (model.steps[row.index].road.trim()?' · '+model.steps[row.index].road.trim().slice(0,160):'');
+  }
+ }
+ return {rows,leg,legs:model.ends.length,afterStop:true,mark:-1};
+}
+// In pause show the complete leg, not a computed remaining distance.
+// Only a fresh matched instruction can serve as a historical bookmark.
+function pausedItinerary(model,state,raw,now,paid){
+ const leg=state?.leg;
+ if(!model||!Number.isInteger(leg)||leg<0||!model.ends[leg]||
+    ['arrived','stop'].includes(state.status))return null;
+ const rows=itineraryFromLeg(model,leg,paid);
+ if(!rows)return null;
  const next=state.next?.index;
  const mark=Number.isInteger(next)&&model.steps[next]?.leg===leg&&state.status==='active'&&
   guidanceLocation(state,raw,now)?.mode==='route'&&Number.isFinite(state.progress)&&
@@ -16282,7 +16307,13 @@ function guidanceRender(g){
  guidanceRangeRender(g);selectedTollGuidanceRender(g);guidanceSourceRender(g,now);const s=g.state;
  const network=guidanceNetworkNotice(g);
  if(g.pauseSheet&&!pausedSheetAvailable(g))discardPausedSheet(g);
- $('pausedItinerary').hidden=!pausedSheetAvailable(g);
+ if(s?.status==='stop'&&!g.pauseSheet&&sheetAtRest(g)){
+  const sheet=afterStopItinerary(g.model,s,g.tollSections?.paid);
+  if(sheet)g.pauseSheet={...sheet,model:g.model,epoch:g.epoch};
+ }
+ const readable=pausedSheetAvailable(g);
+ $('pausedItinerary').hidden=!readable||g.pauseSheet.afterStop===true;
+ $('afterStopItinerary').hidden=!readable||!g.pauseSheet.afterStop;
  $('guidanceSetup').hidden=!!g.model;
  $('guidancePreview').hidden=!!g.model||g.loading||g.invalid;
  $('guidanceStart').disabled=g.loading||g.invalid;
@@ -16564,20 +16595,28 @@ function itineraryDistance(meters){
  const rounded=Math.round(meters);
  return rounded<1000?rounded+' m':(rounded/1000).toLocaleString('fr-FR',{maximumFractionDigits:3})+' km';
 }
+function sheetAtRest(g){
+ return !!g.model&&g.paused&&!g.loading&&g.watch===null&&!g.changed&&!g.invalid&&!g.recalculation&&!g.stationHold;
+}
 function pausedSheetAvailable(g){
  const s=g?.pauseSheet;
- return !!s&&s.model===g.model&&s.epoch===g.epoch&&s.leg===g.state?.leg&&g.state.status==='paused'&&
-  g.paused&&!g.loading&&g.watch===null&&!g.changed&&!g.invalid&&!g.recalculation&&!g.stationHold;
+ return !!s&&s.model===g.model&&s.epoch===g.epoch&&s.leg===g.state?.leg&&
+  g.state.status===(s.afterStop?'stop':'paused')&&sheetAtRest(g);
+}
+function stoppedSheetButton(g){
+ return $(g.pauseSheet.afterStop?'afterStopItinerary':'pausedItinerary');
 }
 function discardPausedSheet(g){
  if(g?.pauseSheet?.reading)itineraryClose();
  if(g)g.pauseSheet=null;
- $('pausedItinerary').hidden=true;
+ $('pausedItinerary').hidden=$('afterStopItinerary').hidden=true;
 }
-function readPausedSheet(){
+function readPausedSheet(event){
  const g=guidance;
- if(document.hidden||$('itineraryDialog').open||$('guidanceMore').hidden||$('pausedItinerary').hidden||
-    !pausedSheetAvailable(g)||!guidanceCurrent(g)||g.fuel||g.bookPanel||g.sheet||g.skip||$('guidanceRangeDialog').open)return;
+ if(document.hidden||$('itineraryDialog').open||$('guidanceMore').hidden||event.currentTarget.hidden||
+    !pausedSheetAvailable(g)||event.currentTarget!==stoppedSheetButton(g)||
+    (g.pauseSheet.afterStop&&!$('guidanceInfo').open)||!guidanceCurrent(g)||
+    g.fuel||g.bookPanel||g.sheet||g.skip||g.rangeJob||$('guidanceRangeDialog').open)return;
  g.pauseSheet.reading=true;
  itineraryPage(0);
 }
@@ -16588,7 +16627,7 @@ function itineraryClose(){
  if(reading)op.reading=null;
  if(dialog.open)dialog.close();
  if(reading&&routeChoiceCurrent(op))reading.button.focus({preventScroll:true});
- if(stopped&&pausedSheetAvailable(guidance)&&!document.hidden)$('pausedItinerary').focus({preventScroll:true});
+ if(stopped&&pausedSheetAvailable(guidance)&&!document.hidden)stoppedSheetButton(guidance).focus({preventScroll:true});
  $('itineraryTitle').textContent='Feuille de route';
  $('itineraryRows').replaceChildren();
  $('itineraryCaption').textContent=$('itineraryCounter').textContent='';
@@ -16616,8 +16655,9 @@ function itineraryPage(delta){
  const start=page*itineraryPageSize,list=$('itineraryRows');
  const number=pause?0:reading?.number??(trip.choices?.length>1?trip.choice+1:0);
  const variant=number?'Trajet T'+number+' · ':'';
- $('itineraryTitle').textContent=pause?'Feuille en pause':'Feuille de route'+(reading?' T'+number:'');
- $('itineraryCaption').textContent=pause?
+ $('itineraryTitle').textContent=pause?.afterStop?'Après l’arrêt':pause?'Feuille en pause':'Feuille de route'+(reading?' T'+number:'');
+ $('itineraryCaption').textContent=pause?.afterStop?
+  'GPS en pause. Distances depuis le début de chaque étape à venir.':pause?
   'Tracé chargé · GPS en pause. Distances depuis le début '+(pause.legs>1?'de chaque étape.':'du tracé.') :
   variant+'Distances depuis le départ routier';
  list.start=start+1;
@@ -17079,6 +17119,7 @@ function bindGuidance(){
  $('guidanceOpen').addEventListener('click',guidanceOpen);$('guidanceClose').addEventListener('click',guidanceClose);$('guidanceStop').addEventListener('click',guidanceClose);
  $('previewItinerary').addEventListener('click',()=>itineraryPage(0));
  $('pausedItinerary').addEventListener('click',readPausedSheet);
+ $('afterStopItinerary').addEventListener('click',readPausedSheet);
  $('itineraryPrev').addEventListener('click',()=>itineraryPage(-1));
  $('itineraryNext').addEventListener('click',()=>itineraryPage(1));
  $('itineraryClose').addEventListener('click',itineraryClose);
@@ -17094,7 +17135,7 @@ function bindGuidance(){
  $('guidanceDialog').addEventListener('close',()=>{if(!$('guidanceDialog').open)guidanceClose()});
  $('guidanceRetryGps').addEventListener('click',guidanceRetryGps);
  $('guidanceStart').addEventListener('click',guidanceStart);$('guidancePause').addEventListener('click',()=>guidancePause(undefined,true));$('guidanceRecalculate').addEventListener('click',guidanceRecalculate);
- $('guidanceContinue').addEventListener('click',()=>{const g=guidance;if(!g||g.state?.status!=='stop'||!g.paused||g.loading||g.fuel||g.rangeJob||$('guidanceRangeDialog').open||document.hidden||!guidanceCurrent(g))return;guidanceRangeInvalidate(g,'Reprise après une étape : quantité restante à réactualiser.');g.state=guidanceNextLeg(g.model,g.state);guidanceWatch(g)});
+ $('guidanceContinue').addEventListener('click',()=>{const g=guidance;if(!g||g.pauseSheet?.reading||g.state?.status!=='stop'||!g.paused||g.loading||g.fuel||g.rangeJob||$('guidanceRangeDialog').open||document.hidden||!guidanceCurrent(g))return;guidanceRangeInvalidate(g,'Reprise après une étape : quantité restante à réactualiser.');g.state=guidanceNextLeg(g.model,g.state);guidanceWatch(g)});
  $('guidanceSketch').addEventListener('click',()=>{
   const g=guidance;if(!g||!g.map||!guidanceCurrent(g))return;
   guidanceShowSketch(g,true);guidanceMapDraw(g);
