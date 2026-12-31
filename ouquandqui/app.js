@@ -11870,6 +11870,85 @@ function guidanceSignpost(step,provider){
  const directions=/\p{L}/u.test(label)&&!/^(?:null|undefined|n\/a|unknown)$/i.test(label)&&!duplicate?label:'';
  return number||refs.length||directions?{number,refs,directions}:null;
 }
+// OSRM numbers intersections in route order. Only the first belongs to
+// this maneuver. Find the final crossing on the approach in geometry order,
+// so a hint cannot be shown over another junction on the same road.
+function guidanceLaneApproach(previous,at){
+ const points=previous.geometry.coordinates,via=previous.intersections;
+ if(!Array.isArray(via)||!via.length||via.length>points.length)return null;
+ let index=0,from=0,length=0;
+ for(let i=0;i<points.length;i++){
+  const p=points[i];
+  if(i)length+=guidanceMeters(points[i-1],p);
+  const x=via[index]?.location;
+  if(Array.isArray(x)&&x.length===2&&x[0]===p[0]&&x[1]===p[1]){
+   index++;from=length;
+  }
+  if(!index)return null;
+ }
+ if(index!==via.length||length-from<8)return null;
+ return at-(length-from);
+}
+function guidanceLanePlan(step,previous,at,provider){
+ if(provider!=='osrm'||!previous||!Array.isArray(step.intersections))return null;
+ const [cross]=step.intersections,m=step.maneuver,lanes=cross?.lanes;
+ if(!Array.isArray(lanes)||lanes.length<2||lanes.length>6||
+    !['turn','fork','continue','new name','off ramp','on ramp','end of road'].includes(m.type)||
+    typeof m.modifier!=='string'||!Object.hasOwn(GUIDANCE_MODIFIERS,m.modifier)||m.modifier==='uturn'||step.mode!=='driving'||previous.mode!=='driving'||
+    step.driving_side!=='right'||previous.driving_side!=='right')return null;
+ const {location,bearings,entry,in:incoming,out:outgoing}=cross;
+ const point=p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)&&Math.abs(p[0])<=180&&Math.abs(p[1])<=90;
+ if(!point(location)||guidanceMeters(location,m.location)>2||guidanceMeters(location,step.geometry.coordinates[0])>2)return null;
+ // Two descriptions for this junction, even if they agree, are ambiguous.
+ if(step.intersections.length>step.geometry.coordinates.length||
+    step.intersections.slice(1).some(other=>!point(other?.location)||guidanceMeters(location,other.location)<=3))return null;
+ const degrees=n=>Number.isInteger(n)&&n>=0&&n<360;
+ if(!Array.isArray(bearings)||bearings.length<2||bearings.length>32||!bearings.every(degrees)||
+    new Set(bearings).size!==bearings.length||!Array.isArray(entry)||entry.length!==bearings.length||
+    !entry.every(v=>typeof v==='boolean')||incoming===outgoing||!entry[outgoing]||
+    ![incoming,outgoing].every(i=>Number.isInteger(i)&&i>=0&&i<bearings.length)||
+    !degrees(m.bearing_before)||!degrees(m.bearing_after))return null;
+ const before=previous.geometry.coordinates.findLast(p=>guidanceMeters(location,p)>=4);
+ const after=step.geometry.coordinates.find(p=>guidanceMeters(location,p)>=4);
+ if(!before||!after||guidanceMotionDelta((bearings[incoming]+180)%360,m.bearing_before)>20||
+    guidanceMotionDelta(bearings[outgoing],m.bearing_after)>20||
+    guidanceMotionDelta(guidanceMotionBearing(before,location),m.bearing_before)>30||
+    guidanceMotionDelta(guidanceMotionBearing(location,after),m.bearing_after)>30)return null;
+ const change=(m.bearing_after-m.bearing_before+540)%360-180;
+ const side=m.modifier==='straight'?0:m.modifier.endsWith('left')?-1:1;
+ if(side===0?Math.abs(change)>25:change*side<5||change*side>165)return null;
+ let first=-1,count=0;
+ for(const [i,lane] of lanes.entries()){
+  const arrows=lane?.indications;
+  if(typeof lane?.valid!=='boolean'||!Array.isArray(arrows)||!arrows.length||arrows.length>3||
+     new Set(arrows).size!==arrows.length||!arrows.every(a=>typeof a==='string'&&Object.hasOwn(GUIDANCE_MODIFIERS,a))||
+     lane.valid!==arrows.includes(m.modifier))return null;
+  if(!lane.valid)continue;
+  if(first<0)first=i;
+  if(i!==first+count)return null;
+  count++;
+ }
+ if(!count||count===lanes.length)return null;
+ const from=guidanceLaneApproach(previous,at);
+ if(from===null)return null;
+ const total=lanes.length,end=first+count;
+ const edge=first===0?'gauche':end===total?'droite':'';
+ const label=edge?(count===1?'Voie':count+' voies')+' de '+edge:
+  count===1?(total===3?'Voie centrale':'Voie '+(first+1)+' sur '+total):
+  'Voies '+(first+1)+(count===2?' et ':' à ')+end+' sur '+total;
+ return {first,count,total,label,side,modifier:m.modifier,from,intermediate:previous.intersections.length>1};
+}
+// This describes the junction, never the lane occupied by the vehicle.
+function guidanceLaneHint(step,state,now){
+ const plan=step?.lanes,fix=state?.last;
+ if(!plan||state?.status!=='active'||state.leg!==step.leg||state.fork||state.offUnstable||
+    !fix||![state.progress,state.projectedAt,state.next?.distance,now,fix.at,fix.accuracy].every(Number.isFinite)||
+    now<fix.at||now-fix.at>=5000||fix.accuracy<0||fix.accuracy>20||
+    !state.snapped||guidanceMeters(fix.point,state.snapped)>20||
+    state.progress>=step.at||state.projectedAt>=step.at||state.next.distance<=0||state.next.distance>200||
+    state.projectedAt+0.05<plan.from+(plan.intermediate?fix.accuracy:0))return null;
+ return plan;
+}
 function guidanceModel(route,provider,nodes){
  if(!['ign','osrm','ors-selected'].includes(provider)||provider==='ors-selected'&&(route?.provider!=='openrouteservice'||route?.qualification!=='INSTRUCTIONS_JOINED_NOT_PHYSICAL_VALIDATION')||!route||!Array.isArray(nodes)||nodes.length<2||nodes.length>12)throw Error('Parcours non pris en charge pour le guidage intégré.');
  const geometry=guidanceCoordinates(route.geometry),legs=route.legs;
@@ -11899,7 +11978,8 @@ function guidanceModel(route,provider,nodes){
     else if(node.kind==='station')text='Station à proximité';
    }
    const sign=guidanceSignpost(s,provider);
-   steps.push({...(sign?{sign}:{}),type:m.type,modifier:m.modifier,exit:m.exit,road:typeof road==='string'?road:'',text,at,end:meters,roadMeters:s.distance,duration:s.duration,leg:li,point:p[0]});for(const point of p)all.push(point);previous=p.at(-1);legMeters+=s.distance;legSeconds+=s.duration;
+   const lanes=guidanceLanePlan(s,leg.steps[si-1],at,provider);
+   steps.push({...(sign?{sign}:{}),...(lanes?{lanes}:{}),type:m.type,modifier:m.modifier,exit:m.exit,road:typeof road==='string'?road:'',text,at,end:meters,roadMeters:s.distance,duration:s.duration,leg:li,point:p[0]});for(const point of p)all.push(point);previous=p.at(-1);legMeters+=s.distance;legSeconds+=s.duration;
   }
   if(guidanceMeters(previous,[nodes[li+1].point[1],nodes[li+1].point[0]])>100)throw Error('Accès à une étape non vérifié pour le guidage.');
   if([leg.distance,leg.duration].some(n=>!Number.isFinite(n)||n<0)||Math.abs(legMeters-leg.distance)>Math.max(2,leg.steps.length*.15)||Math.abs(legSeconds-leg.duration)>Math.max(2,leg.steps.length*.15))throw Error('Totaux des manœuvres incohérents.');
@@ -14066,6 +14146,34 @@ function guidanceSignRender(g,sign){
   details.append(summary,span(kind,text));row.append(details);
  }
 }
+function guidanceLanesRender(g,plan){
+ const host=$('guidanceLanes'),li=g.stepList?.current?.li;
+ if(g.laneHint===plan&&(!plan||g.laneLabel?.parentElement===li))return;
+ g.laneLabel?.remove();g.laneLabel=null;g.laneHint=plan;
+ host.replaceChildren();host.hidden=!plan;
+ if(!plan)return;
+ const arrow=!plan.side?'M12 20V4M5 11L12 4L19 11':
+  plan.modifier.startsWith('slight ')?'M18 20V16L6 4M6 14V4H16':
+  plan.modifier.startsWith('sharp ')?'M19 20V8Q19 2 14 7L5 16M5 7V16H14':
+  'M18 20V13Q18 8 13 8H5M10 3L5 8L10 13';
+ const diagram=document.createElement('span');
+ diagram.className='lane-diagram';diagram.setAttribute('aria-hidden','true');
+ for(let i=0;i<plan.total;i++){
+  const item=document.createElement('span'),active=i>=plan.first&&i<plan.first+plan.count;
+  item.dataset.lane=active?'selected':'other';
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');
+  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('focusable','false');
+  path.setAttribute('d',active?arrow:'M8 12H16');
+  if(active&&plan.side===1)path.setAttribute('transform','translate(24 0) scale(-1 1)');
+  svg.append(path);item.append(svg);diagram.append(item);
+ }
+ const label=document.createElement('span');
+ label.textContent=plan.label;host.append(diagram,label);
+ if(li){
+  g.laneLabel=label.cloneNode(true);g.laneLabel.className='lanes-current';
+  li.append(g.laneLabel);
+ }
+}
 function guidanceStepsRender(g){
  const sections=g.tollSections,paid=sections?.paid;
  const rows=[],leg=g.state?.leg??0;
@@ -14142,7 +14250,7 @@ function guidanceStepProgress(g,next,now){
  const title=waiting?'Après l’arrêt':'Suite du trajet';
  if(heading.textContent!==title)heading.textContent=title;
  list.hidden=heading.hidden=view.first>=view.rows.length;
- return view.current?.step.sign;
+ return view.current?.step;
 }
 function selectedTollFix(g,fix){
  const raw={coords:{longitude:fix.point[0],latitude:fix.point[1],accuracy:fix.accuracy},timestamp:fix.at},state=guidanceTrack(g.model,g.state,raw,Date.now());selectedTollObserve(g,state);
@@ -15764,7 +15872,7 @@ function guidanceRender(g){
  const passing=!!tracked&&guidancePastTurn(g.model,s);
  const next=passing?null:tracked;
  guidanceTargetRender(g);guidanceTiming(g,tracked,now);
- const sign=guidanceStepProgress(g,tracked,now);
+ const activeStep=guidanceStepProgress(g,tracked,now);
  const exit=guidanceLandmarks(g,tracked,passing);
  const step=next?g.model.steps[next.index]:null;
  const stationApproach=step?.type==='arrive'&&g.model.ends[s.leg].node.kind==='station'&&s.leg<g.model.ends.length-1;
@@ -15784,7 +15892,8 @@ function guidanceRender(g){
  }
  const detached=network.away&&!network.ready&&!g.paused;
  if(detached)$('guidanceInstruction').textContent='Hors trajet';
- guidanceSignRender(g,detached?undefined:sign);
+ guidanceSignRender(g,detached?undefined:activeStep?.sign);
+ guidanceLanesRender(g,detached?null:guidanceLaneHint(activeStep,s,now));
  const message=detached?'Indications suspendues.':g.recalculation?'Suivi GPS maintenu pendant le calcul.':
   g.loading?'Recherche des instructions du trajet…':offsetEnd?'Accès final à vérifier.':s?.message||'Le GPS n’est pas activé.';
  if($('guidanceStatus').textContent!==message)$('guidanceStatus').textContent=message;
@@ -16002,7 +16111,7 @@ function guidanceClosePanels(){
 }
 function guidanceClose(){
  guidanceClosePanels();
- const g=guidance;if(!g)return;guidanceSignRender(g);guidance=null;guidanceMore(false);guidanceSourceRender(null);g.epoch++;g.controller?.abort();guidanceReleaseWatch(g);clearInterval(g.timer);guidanceRemoveMap(g);guidanceMapNotice('ready');
+ const g=guidance;if(!g)return;guidanceSignRender(g);guidanceLanesRender(g,null);guidance=null;guidanceMore(false);guidanceSourceRender(null);g.epoch++;g.controller?.abort();guidanceReleaseWatch(g);clearInterval(g.timer);guidanceRemoveMap(g);guidanceMapNotice('ready');
  $('guidanceAccess').hidden=true;$('guidanceAccess').replaceChildren();
  renderPendingGpsStop(null);
  gpsPreview(null);$('guidancePreview').hidden=true;$('previewPlaces').replaceChildren();$('previewTrace').querySelector('polyline').removeAttribute('points');
@@ -16090,6 +16199,7 @@ function guidanceOpen(){
   if(g.fuel&&g.fuel.origin&&(Date.now()<g.fuel.origin.at||Date.now()-g.fuel.origin.at>300000)&&!g.fuel.expiryShown){g.fuel.expiryShown=true;g.fuel.controller?.abort();g.fuel.busy=false;guidanceFuelRender(g,g.fuel);}
   if(!guidanceCurrent(g))return;
   guidanceScreenTick(g);guidanceReplayControl(g);
+  if(g.laneHint&&!guidanceLaneHint(g.stepList?.current?.step,g.state,Date.now()))guidanceLanesRender(g,null);
   if(g.paused||g.state?.status!=='active'||g.loading)guidanceClock(g,Date.now());
   if(g.firstPosition&&!document.hidden&&!guidanceCheckWait(g))return;
   guidanceSignalTick(g);

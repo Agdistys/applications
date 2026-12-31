@@ -431,3 +431,120 @@ test('panneau • la réécoute et les annonces enchaînées restent identiques'
   assert.ok(read(plain,manual));assert.equal(read(plain,manual),read(signed,manual));
  }
 });
+
+// The simulated route is eastbound, then northbound. Its first intersection
+// controls the turn, independently of any lane data farther along the step.
+function laneFixture(){
+ const route=road(),[previous,step]=route.legs[0].steps;
+ for(const s of [previous,step])Object.assign(s,{mode:'driving',driving_side:'right'});
+ previous.intersections=[{location:start}];
+ Object.assign(step.maneuver,{bearing_before:90,bearing_after:0});
+ const crossing={location:step.maneuver.location,in:3,out:0,entry:[true,true,true,false],bearings:[0,90,180,270],
+  lanes:[{valid:true,indications:['left']},{valid:false,indications:['straight','right']}]};
+ step.intersections=[crossing];
+ const build=()=>m.guidanceModel(route,'osrm',[start,end].map(([x,y])=>({point:[y,x]})));
+ return {previous,step,crossing,build,hint:()=>build().steps[1].lanes};
+}
+test('voies • le virage qualifié reste indépendant de la voix',()=>{
+ const {hint,build,step}=laneFixture();
+ assert.equal(hint().label,'Voie de gauche');
+ const signed=build().steps[1];delete step.intersections;
+ const plain=build().steps[1];assert.equal(plain.lanes,undefined);
+ assert.equal(plain.text,signed.text);assert.equal(cue({step:plain}).text,cue({step:signed}).text);
+});
+test('voies • aucun secours par une intersection ultérieure ou ambiguë',()=>{
+ for(const delta of [0,.00001]){
+  const {step,crossing,hint}=laneFixture();
+  step.intersections.push({...crossing,location:[5.005,45+delta]});
+  assert.equal(hint(),undefined);
+ }
+ const {step,crossing,hint}=laneFixture();step.intersections=[{location:crossing.location},{...crossing,location:[5.005,45.002]}];
+ assert.equal(hint(),undefined);
+});
+test('voies • géométrie, cap et accès doivent tous être compatibles',()=>{
+ for(const bad of [{in:2},{in:0},{in:'3'},{out:-1},{out:1},{out:null},{entry:[false,true,true,false]},
+  {entry:['true',true,true,false]},{entry:[true]},{bearings:[0,90,90,270]},{bearings:[0,90,180,361]},
+  {location:[5.006,45]},{location:null},{location:[null,45]},{location:['5.005',45]}]){
+  const {crossing,hint}=laneFixture();Object.assign(crossing,bad);assert.equal(hint(),undefined);
+ }
+ for(const fields of [{bearing_after:50},{bearing_before:undefined},{bearing_after:null},{bearing_after:360},{bearing_before:330}]){
+  const {step,hint}=laneFixture();Object.assign(step.maneuver,fields);assert.equal(hint(),undefined);
+ }
+});
+test('voies • un cap inversé même cohérent avec les indices reste exclu',()=>{
+ const {step,crossing,hint}=laneFixture();
+ Object.assign(step.maneuver,{bearing_before:270,bearing_after:180});
+ Object.assign(crossing,{in:1,out:2});
+ assert.equal(hint(),undefined);
+});
+test('voies • sens de circulation, source, type et mode obligatoires',()=>{
+ for(const prop of [{driving_side:'left'},{mode:'ferry'},{driving_side:undefined},{mode:undefined}]){
+  const {step,hint}=laneFixture();Object.assign(step,prop);assert.equal(hint(),undefined);
+  const x=laneFixture();Object.assign(x.previous,prop);assert.equal(x.hint(),undefined);
+ }
+ const {step,previous,hint}=laneFixture();
+ for(const p of ['ign','ors-selected','autre'])assert.equal(m.guidanceLanePlan(step,previous,390,p),null);
+ Object.assign(step.maneuver,{type:'roundabout',exit:2});assert.equal(hint(),undefined);
+});
+test('voies • coordonnées et ordre du carrefour précédent vérifiés',()=>{
+ for(const xs of [[],null,[{location:[5.002,45]}],[{location:start},{location:[5.004,45]}],[{location:start},{}]]){
+  const {previous,hint}=laneFixture();previous.intersections=xs;assert.equal(hint(),undefined);
+ }
+});
+test('voies • marquage inconnu, lacunaire ou incohérent',()=>{
+ for(const bad of [null,{}, {valid:'true'},{valid:1},{valid:true,indications:['none']},{valid:true,indications:[]},
+  {valid:true,indications:['left','left']},{valid:true,indications:['left','other']},{valid:true,indications:['right']},
+  {valid:true,indications:'left'},{valid:false,indications:['left']}]){
+  const {crossing,hint}=laneFixture();crossing.lanes[0]=bad;assert.equal(hint(),undefined);
+ }
+});
+test('voies • une seule plage contiguë parmi deux à six voies',()=>{
+ const {crossing,hint}=laneFixture(),[yes,no]=crossing.lanes;
+ for(const lanes of [[yes],[yes,no,yes],[no,no],[yes,yes],[yes,yes,no,no,no,no,no]]){
+  crossing.lanes=lanes;assert.equal(hint(),undefined);
+ }
+ for(const [lanes,label] of [[[yes,yes,no],'2 voies de gauche'],[[no,yes,no],'Voie centrale'],
+  [[no,no,yes,no],'Voie 3 sur 4'],[[no,yes,yes,yes,no],'Voies 2 à 4 sur 5']]){
+  crossing.lanes=lanes;assert.equal(hint().label,label);
+ }
+});
+test('voies • un tout droit contredit par le tracé ne produit aucune voie',()=>{
+ const {step,crossing,hint}=laneFixture();
+ Object.assign(step.maneuver,{type:'new name',modifier:'straight'});
+ crossing.lanes.reverse();crossing.lanes[0].valid=true;crossing.lanes[1].valid=false;
+ assert.equal(hint(),undefined);
+});
+test('voies • aucun repère après le point ni pendant les incertitudes',()=>{
+ const model=laneFixture().build(),step=model.steps[1],point=[5.004,45];
+ const state={status:'active',leg:0,next:{index:1,distance:79},projectedAt:314,progress:314,snapped:point,last:{point,at:0,accuracy:4}};
+ assert.equal(m.guidanceLaneHint(step,state,4999).label,'Voie de gauche');
+ for(const now of [-1,5000,Infinity])assert.equal(m.guidanceLaneHint(step,state,now),null);
+ for(const fields of [{status:'paused'},{status:'uncertain'},{fork:{}},{leg:1},{offUnstable:true},{projectedAt:step.at},
+  {progress:step.at},{next:{distance:201}},{next:{distance:0}},{snapped:[5,45]},{last:{...state.last,accuracy:21}}])
+  assert.equal(m.guidanceLaneHint(step,{...state,...fields},100),null);
+});
+
+test('voies • flèches en ligne droite, carrefour réel lié à l’instruction',()=>{
+ const path=road(),[previous,step,last]=path.legs[0].steps;
+ for(const s of [previous,step])Object.assign(s,{mode:'driving',driving_side:'right'});
+ previous.intersections=[{location:start}];
+ const finish=[5.01,45],mid=step.maneuver.location;
+ step.geometry.coordinates[1]=finish;last.geometry.coordinates=[finish,finish];last.maneuver.location=finish;
+ path.geometry.coordinates[2]=finish;
+ step.distance=previous.distance;step.duration=previous.duration;
+ path.distance=path.legs[0].distance=step.distance*2;path.duration=path.legs[0].duration=step.duration*2;
+ Object.assign(step.maneuver,{type:'new name',modifier:'straight',bearing_before:90,bearing_after:90});
+ step.intersections=[{location:mid,in:2,out:1,bearings:[0,90,270],entry:[true,true,false],lanes:[
+  {valid:false,indications:['left']},{valid:true,indications:['straight','right']}]}];
+ const model=m.guidanceModel(path,'osrm',[start,finish].map(([x,y])=>({point:[y,x]})));
+ assert.equal(model.steps[1].lanes.label,'Voie de droite');assert.equal(model.steps[1].lanes.side,0);
+});
+test('voies • ne pas devancer le carrefour précédent quand la précision le recouvre',()=>{
+ const {previous,step}=laneFixture(),last=[5.004,45];
+ previous.geometry.coordinates.splice(1,0,last);previous.intersections.push({location:last});
+ const plan=m.guidanceLanePlan(step,previous,390,'osrm');
+ const s={status:'active',leg:0,next:{index:1,distance:76},projectedAt:plan.from+3,progress:plan.from+3,snapped:last,last:{point:last,at:0,accuracy:5}};
+ const target={lanes:plan,at:390,leg:0};
+ assert.equal(m.guidanceLaneHint(target,s,300),null);
+ assert.equal(m.guidanceLaneHint(target,{...s,projectedAt:plan.from+8,progress:plan.from+8},300),plan);
+});
