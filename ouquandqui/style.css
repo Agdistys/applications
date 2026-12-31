@@ -620,6 +620,9 @@ html[data-map-theme=night] .leaflet-container:not(:where(#guidanceMap)),
 .road-info-links{display:grid;gap:14px}.road-info-links a{display:block;padding:14px;border:1px solid var(--line);border-radius:8px;min-height:48px}
 /* Hors du paysage, la carte, son état et les horaires restent dans le flux du guidage. */
 .guidance-map-column{display:contents}
+/* Le viewBox dépend de la hauteur mesurée. La taille intrinsèque du SVG
+   ne doit pas à son tour faire grandir le schéma à chaque mise à jour. */
+#guidanceFallback{contain:size}
 #guidanceMapNotice,#guidanceTimeBand,#guidanceAudioAlert{flex-shrink:0}
 @media(max-width:600px){
  .guidance-dialog .guidance-map-wrap{
