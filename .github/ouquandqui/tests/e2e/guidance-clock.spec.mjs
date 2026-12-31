@@ -175,9 +175,10 @@ test('texte à 200 % • accès au bandeau, à la pause et aux informations',asy
  await stable(p,h);
 });
 test.describe('horloge indépendante du fuseau du téléphone',()=>{
- test.use({timezoneId:'America/Montreal'});
+ test.use({timezoneId:'America/Toronto'});
  test('heure de Paris en hiver',async({page:p})=>{
   const h=await drive(p,{at:'2026-12-25T10:00:00Z'});
+  expect(await p.evaluate(()=>new Date().getHours())).toBe(5);
   await clock(p,'11:00');await expect(ui(p,'Arrival')).toHaveText('Arrivée 12:05');
   await stable(p,h);
  });
