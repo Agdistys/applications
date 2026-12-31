@@ -952,7 +952,7 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 .preview-plan{flex:1 1 16rem;min-width:0}
 .preview-reading{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
 #previewItinerary{min-height:44px;max-width:100%;font-size:.875rem;white-space:normal;overflow-wrap:anywhere}
-#previewItinerary span{color:#88c6ff;margin-right:.25em}
+#previewItinerary span[aria-hidden]{color:#88c6ff;margin-right:.25em}
 #pausedItinerary,#afterStopItinerary{min-height:48px;width:100%;margin-bottom:10px;overflow-wrap:anywhere;white-space:normal}
 #itineraryRows div>span.guidance-paid-badge{color:#ffcf74}
 #itineraryDialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto;grid-template-columns:minmax(0,1fr);padding:12px;width:min(620px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:hidden}
@@ -1001,6 +1001,7 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
  #guidanceDialog:has(#previewPendingStop:not([hidden])) #previewPlaces{margin-block:7px}
  #guidanceDialog:has(#previewPendingStop:not([hidden])) #guidancePreview #previewTrace{height:64px}
  #guidanceDialog:has(#previewPendingStop:not([hidden])) #previewOrigin{padding-bottom:6px;gap:6px}
+ #guidanceDialog:has(#previewPendingStop:not([hidden])) .preview-reading{gap:4px}
  #previewPendingStop{gap:8px;padding:10px}
  #previewPendingStop>div{flex-basis:10rem}
  #previewPendingReturn{flex:1 1 8rem}
