@@ -172,6 +172,24 @@ dialog input,dialog select,dialog button{scroll-margin-block:12px}
 .choice-instruction strong{color:#ffcf74;font-variant-numeric:tabular-nums;font-size:.875rem}
 .choice-instruction small{margin-top:3px;color:var(--muted)}
 #routeChoiceMetrics button{min-height:44px;max-width:100%;margin-top:auto;white-space:normal;overflow-wrap:anywhere;font-size:.9rem}
+#routePlanAccess button{width:100%;margin-bottom:10px;display:flex;align-items:center;justify-content:center;gap:12px;min-height:44px;color:#c4e6ff;background:#122138;border-color:#416590;font-size:.95rem}
+#routePlanAccess button:before{content:"";width:21px;height:10px;border-top:3px dashed #9ee3ff;border-bottom:4px solid #488cff;transform:rotate(-18deg);flex:none}
+#routePlanDialog{padding:16px;width:min(536px,calc(100% - 24px))}
+#routePlanDialog .dialog-heading{margin:0 0 6px;top:-16px;align-items:center;padding:4px 0}
+#routePlanTitle{font-size:1.2rem}
+#routePlanViews{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+#routePlanDialog button{min-height:44px;min-width:44px}
+#routePlanViews button{flex:1 0 auto;padding:6px 9px;font-size:.88rem;white-space:normal;max-width:100%;overflow-wrap:anywhere}
+#routePlanViews [aria-pressed=true]{color:#091422;background:#b9e0ff;border-color:#b9e0ff;font-weight:700}
+#routePlanPicture{width:100%;height:auto;display:block;border:1px solid #32425a;border-radius:12px;overflow:hidden;background-color:#18263c;background-image:linear-gradient(#263750 1px,transparent 1px),linear-gradient(90deg,#263750 1px,transparent 1px);background-size:8.33333% 12.5%}
+#routePlanNote{min-height:2.8em;line-height:1.4;color:#c6dbec;font-size:.88rem;margin:10px 0}
+#routePlanKey{list-style:none;padding:0;margin:0}
+#routePlanKey li{margin-top:8px;line-height:1.35;font-size:.94rem;border-top:1px solid var(--line);padding-top:10px;overflow-wrap:anywhere}
+#routePlanKey strong{display:block;color:#ffcf74;font-size:.9rem;margin-bottom:3px}
+#routePlanKey strong:before{content:"";display:inline-block;width:25px;border-top:5px solid #488cff;margin:0 10px 3px 0}
+#routePlanKey:not(.isolated) li+li strong:before{border-top:4px dashed #9ee3ff}
+#routePlanDialog summary{min-height:44px;padding-block:12px}
+@media(max-height:500px){#routePlanDialog .dialog-heading{position:static}#routePlanPicture{max-width:430px;margin-inline:auto}}
 #routeChoiceInfo summary{display:flex;align-items:center;min-height:44px}
 #routeChoiceEffects{padding-inline-start:1.35em}
 #itineraryRows .choice-highlight{border-left:3px solid #ffcf74;padding-inline:8px;background:#102942;color:white}

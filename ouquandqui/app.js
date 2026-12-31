@@ -4134,9 +4134,10 @@ function prepareDirections(r,provider,points,valid){
   if(valid){
    const nodes=points.map((point,i)=>({point,kind:i?'end':'start'}));
    const model=guidanceModel(r,provider,nodes);
+   const rows=guidanceItinerary(model);
    preparedDirections.set(r.geometry,{
     provider,distance:r.distance,duration:r.duration,
-    example:guidanceExample(model),rows:guidanceItinerary(model)
+    example:guidanceExample(model),rows,marks:itineraryMarkers(model,rows)
    });
   }
  }catch{
@@ -8125,12 +8126,109 @@ function routeChoiceCurrent(op){
  }
  return true;
 }
+function routePlanControls(op,comparison){
+ const host=$('routePlanAccess');
+ host.replaceChildren();
+ if(!comparison||comparison.index<0)return;
+ const pair=[op.base,op.route].map((route,side)=>{
+  const prepared=preparedFor(route,op.trip.routing.provider);
+  const mark=prepared?.marks?.[comparison.index];
+  if(!mark)return null;
+  return {mark,side,number:1+(side?op.index:op.trip.choice),row:prepared.rows[comparison.index],points:route.geometry.coordinates};
+ });
+ if(pair.includes(null))return;
+ const open=document.createElement('button');
+ open.className='ghost';open.type='button';open.textContent='Voir les deux tracés';
+ open.setAttribute('aria-haspopup','dialog');open.setAttribute('aria-controls','routePlanDialog');
+ open.addEventListener('click',()=>{
+  if(document.hidden||busy||$('itineraryDialog').open||$('routePlanDialog').open||!routeChoiceCurrent(op))return;
+  const panel=$('routePlanDialog'),buttons=$('routePlanViews'),key=$('routePlanKey');
+  const plan={open,pair};op.plan=plan;
+  for(const [view,name] of [['both','Repères'],['all','Trajets entiers'],[0,'T'+pair[0].number],[1,'T'+pair[1].number]]){
+   const b=document.createElement('button');
+   b.type='button';b.className='ghost';b.dataset.view=String(view);b.textContent=name;
+   if(typeof view==='number')b.setAttribute('aria-label',name+' · isoler la manœuvre');
+   b.addEventListener('click',()=>{
+    if(op.plan===plan&&panel.open&&!document.hidden&&routeChoiceCurrent(op))drawRoutePlan(pair,view);
+   });
+   buttons.append(b);
+  }
+  for(const {row,number,side} of pair){
+   const li=document.createElement('li'),heading=document.createElement('strong');
+   heading.textContent='T'+number+(side?' · Proposition':' · Actuel')+' · '+itineraryDistance(row.meters);
+   li.append(heading,document.createTextNode(row.text));key.append(li);
+  }
+  if(!drawRoutePlan(pair,'both')){closeRoutePlan();return}
+  panel.showModal();panel.scrollTop=0;$('routePlanTitle').focus({preventScroll:true});
+ });
+ host.append(open);
+}
+function closeRoutePlan(){
+ const op=routeChoiceProposal,plan=op?.plan;
+ $('routePlanInfo').open=false;$('routePlanPicture').removeAttribute('aria-label');
+ if(plan)op.plan=null;
+ if($('routePlanDialog').open)$('routePlanDialog').close();
+ for(const id of ['routePlanViews','routePlanPicture','routePlanKey','routePlanNote'])$(id).replaceChildren();
+ if(plan&&routeChoiceCurrent(op))plan.open.focus({preventScroll:true});
+}
+function drawRoutePlan(pair,view){
+ const data=itineraryPlan(pair,view);
+ if(!data)return false;
+ const svg=$('routePlanPicture');
+ svg.replaceChildren();
+ const add=(name,attrs,text)=>{
+  const node=document.createElementNS(svg.namespaceURI,name);
+  for(const [k,v] of Object.entries(attrs))node.setAttribute(k,v);
+  if(text)node.textContent=text;
+  svg.append(node);
+ };
+ for(const b of $('routePlanViews').children)b.setAttribute('aria-pressed',String(b.dataset.view===String(view)));
+ const fill=['#155bd7','#9ee3ff'],ink=['#fff','#04182e'];
+ const single=data.plots.length===1;
+ $('routePlanKey').classList.toggle('isolated',single);
+ for(const {side,path,number,arrow} of data.plots){
+  const points=path.map(p=>p.map(x=>+x.toFixed(2)).join(',')).join(' ');
+  const dashed=side&&!single;
+  const props={points,fill:'none','stroke-linejoin':'round','stroke-linecap':'round'};
+  if(!dashed)add('polyline',{...props,stroke:side?'#152036':'#e0edff','stroke-width':12});
+  add('polyline',{...props,stroke:fill[side],'stroke-width':dashed?4:8,'data-line':number,
+   'stroke-dasharray':dashed?'8 8':'none'});
+  if(arrow){
+   const [x,y,a]=arrow;
+   add('path',{d:'M -6 -6 L 2 0 L -6 6',transform:'translate('+x+' '+y+') rotate('+a+')',
+    fill:'none',stroke:ink[side],'stroke-width':4,'stroke-linejoin':'round'});
+  }
+ }
+ for(const {pin:[x,y],label:[u,v]} of data.plots){
+  add('line',{x1:x,y1:y,x2:u,y2:v,stroke:'#10182a','stroke-width':5});
+  add('line',{x1:x,y1:y,x2:u,y2:v,stroke:'white','stroke-width':2});
+ }
+ for(const {pin:[x,y],label:[u,v],number,side} of data.plots){
+  add('circle',{cx:x,cy:y,r:6,fill:'#071426',stroke:'white','stroke-width':2.5,'data-mark':number});
+  add('rect',{x:u-19,y:v-14,width:38,height:28,rx:9,fill:fill[side],stroke:ink[side],'stroke-width':1.5});
+  add('text',{x:u,y:v+5.5,fill:ink[side],'text-anchor':'middle','font-weight':750,'font-size':16},'T'+number);
+ }
+ const unit=data.meters>=1000?(data.meters/1000)+' km':data.meters+' m';
+ add('rect',{x:0,y:210,width:360,height:30,fill:'#101a2b','fill-opacity':.94});
+ add('path',{d:'M 14 222 v 6 h '+data.bar+' v -6',fill:'none',stroke:'white','stroke-width':2});
+ add('text',{x:24+data.bar,y:230,fill:'white','font-size':14},'≈ '+unit);
+ add('text',{x:346,y:230,'text-anchor':'end',fill:'white','font-size':14},'↑ Nord');
+ const scope=single?'Détail T'+data.plots[0].number:view==='both'?'Zoom':'Trajets entiers';
+ const note=data.same?'Même position pour les deux consignes.':data.colocated?'Repères proches à cette échelle.':single?'Extrait autour de la consigne.':'Position de chaque consigne.';
+ $('routePlanNote').textContent=scope+' · '+note;
+ svg.setAttribute('aria-label',scope+'. '+note+' Nord en haut. '+data.plots.map(p=>'T'+p.number+' '+pair[p.side].row.text).join('. '));
+ return true;
+}
+$('routePlanClose').addEventListener('click',closeRoutePlan);
+$('routePlanDialog').addEventListener('cancel',e=>{e.preventDefault();closeRoutePlan()});
+$('routePlanDialog').addEventListener('close',()=>{if(!$('routePlanDialog').open)closeRoutePlan()});
 function routeChoiceSheets(op){
  const {trip,index,route}=op,active=trip.choice,provider=trip.routing.provider;
  const stage=op.stop||op.multi||trip.meetings||selectedTollActive();
  const current=stage?null:preparedFor(trip.base,provider)?.rows;
  const proposed=preparedFor(route,provider)?.rows;
  const comparison=itineraryDifference(current,proposed);
+ routePlanControls(op,comparison);
  const label=$('routeChoiceClue');
  const headings={instruction:'Première consigne différente',panel:'Mêmes consignes, panneaux renseignés différemment',
   distance:'Mêmes consignes, distances différentes',same:'Mêmes indications sur les deux feuilles'};
@@ -8160,7 +8258,7 @@ function routeChoiceSheets(op){
   button.setAttribute('aria-haspopup','dialog');button.setAttribute('aria-controls','itineraryDialog');
   button.textContent='Feuille de route T'+number;
   button.addEventListener('click',()=>{
-   if(document.hidden||busy||$('itineraryDialog').open||!routeChoiceCurrent(op))return;
+   if(document.hidden||busy||op.plan||$('itineraryDialog').open||!routeChoiceCurrent(op))return;
    op.reading={rows,number,mark,button};
    itineraryPage(0);
   });
@@ -8170,6 +8268,8 @@ function routeChoiceSheets(op){
 function closeRouteChoice(message=''){
  const op=routeChoiceProposal;routeChoiceProposal=null;
  if(op?.reading)itineraryClose();
+ if(op?.plan)closeRoutePlan();
+ $('routePlanAccess').replaceChildren();
  if($('routeChoiceDialog').open)$('routeChoiceDialog').close();
  $('routeChoiceInfo').open=false;
  $('routeChoiceMetrics').replaceChildren();$('routeChoiceClue').textContent='';
@@ -8196,7 +8296,7 @@ function chooseRoute(index,focus=document.activeElement){
  $('routeChoiceConfirm').textContent=`Confirmer le trajet ${index+1}`;$('routeChoiceDialog').showModal();$('routeChoiceTitle').focus();
 }
 function adoptRouteChoice(){
- const op=routeChoiceProposal;if(busy||$('itineraryDialog').open||!routeChoiceCurrent(op))return;
+ const op=routeChoiceProposal;if(busy||op?.plan||$('itineraryDialog').open||!routeChoiceCurrent(op))return;
  const index=op.index;closeRouteChoice();clearRoadChoices();clearComparison();clearMeetingDraft();clearNavigation();
  tollState.enabled=false;tollState.key='';resetTollQuote();clearTableTolls('Nouveau trajet : péages à vérifier.');
  trip.choice=index;trip.base={...trip.choices[index],alternatives:trip.choices.filter((_,i)=>i!==index)};delete trip.meetings;
@@ -12975,6 +13075,104 @@ function guidanceItinerary(model){
  }
  return rows.length>2?rows:null;
 }
+// Match each visible instruction to its ordered vertex on the validated
+// shape. Road distances are rounded by the provider and cannot locate a turn.
+// Neither the points nor the vertex numbers go in a saved trip.
+function itineraryMarkers(model,rows){
+ const offsets=model.traceOffsets;
+ if(!rows||!offsets||offsets.length!==model.points.length)return null;
+ const marks=[];
+ let vertex=0;
+ for(const step of model.steps){
+  if(!guidanceStepVisible(model,step))continue;
+  while(vertex<offsets.length&&offsets[vertex]<step.at)vertex++;
+  if(offsets[vertex]!==step.at||guidanceMeters(model.points[vertex],step.point)>2)return null;
+  marks.push({vertex,point:step.point});
+ }
+ return marks.length===rows.length?marks:null;
+}
+// 360 × 240, north up. Frame both instruction points or the complete
+// shapes. In a detail keep only the relevant passage through a loop.
+function itineraryPlan(pair,view){
+ if(!['both','all',0,1].includes(view)||pair?.length!==2)return null;
+ const full=view==='all',solo=typeof view==='number';
+ const lines=solo?[pair[view]]:pair;
+ let west=180,east=-180,south=90,north=-90;
+ const include=([lon,lat])=>{
+  west=Math.min(west,lon);east=Math.max(east,lon);
+  south=Math.min(south,lat);north=Math.max(north,lat);
+ };
+ for(const {points,mark} of lines){
+  if(!points?.[mark?.vertex]||!Array.isArray(mark.point)||!mark.point.every(Number.isFinite)||
+     !(guidanceMeters(points[mark.vertex],mark.point)<=2))return null;
+  include(mark.point);
+  if(full)for(const p of points)include(p);
+ }
+ if(east-west>180||north>85||south< -85)return null;
+ const lon=(west+east)/2,lat=(north+south)/2,dy=111195,dx=dy*Math.cos(lat*Math.PI/180);
+ const scale=Math.min(solo?1.8:1.15,228/Math.max(1,(east-west)*dx),106/Math.max(1,(north-south)*dy));
+ const project=p=>[180+(p[0]-lon)*dx*scale,105-(p[1]-lat)*dy*scale];
+ const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+ if(!(scale>0))return null;
+ const plots=lines.map(({mark,points,number,side})=>{
+  const pin=project(mark.point),origin=project(points[mark.vertex]);
+  // Extend in each direction past the viewport. Never join separate
+  // passages through a crossing with a synthetic straight segment.
+  function part(dir){
+   const path=[];
+   let last=origin,length=0;
+   for(let i=mark.vertex+dir;i>=0&&i<points.length;i+=dir){
+    const xy=project(points[i]);
+    if(distance(last,xy)<.45&&i>0&&i<points.length-1)continue;
+    path.push(xy);length+=distance(last,xy);last=xy;
+    if(!full&&length>520)break;
+   }
+   return path;
+  }
+  const after=part(1),path=part(-1).reverse().concat([origin],after);
+  let arrow=null;
+  if(solo){
+   let a=origin;
+   for(const b of after){
+    const length=distance(a,b);
+    if(length>0&&distance(pin,b)>=40){
+     const t=Math.max(0,Math.min(1,(40-distance(pin,a))/length));
+     const x=a[0]+t*(b[0]-a[0]),y=a[1]+t*(b[1]-a[1]);
+     if(distance(pin,[x,y])>=23)arrow=[x,y,Math.atan2(b[1]-a[1],b[0]-a[0])*180/Math.PI];
+     break;
+    }
+    a=b;
+   }
+  }
+  return {pin,path,number,side,arrow};
+ });
+ // Labels go on opposite sides even at a shared junction. Keep both
+ // anchors on their original coordinates, including coincident points.
+ const reverse=plots.length>1&&plots[0].pin[0]>plots[1].pin[0];
+ plots.forEach((plot,i)=>{
+  const dir=(i?1:-1)*(reverse?-1:1);
+  const x=plot.pin[0]+dir*39;
+  const score=y=>{
+   let d=80;
+   for(const line of plots){
+    if(line.arrow)d=Math.min(d,distance([x,y],line.arrow));
+    for(let n=1;n<line.path.length;n++){
+     const a=line.path[n-1],b=line.path[n],u=b[0]-a[0],v=b[1]-a[1];
+     const t=Math.max(0,Math.min(1,((x-a[0])*u+(y-a[1])*v)/(u*u+v*v||1)));
+     d=Math.min(d,Math.hypot(x-a[0]-t*u,y-a[1]-t*v));
+    }
+   }
+   return d;
+  };
+  const top=plot.pin[1]-32,bottom=plot.pin[1]+32;
+  plot.label=[x,score(top)>=score(bottom)?top:bottom];
+ });
+ const colocated=!solo&&distance(plots[0].pin,plots[1].pin)<13;
+ const same=colocated&&guidanceMeters(pair[0].mark.point,pair[1].mark.point)===0;
+ const unit=10**Math.floor(Math.log10(80/scale));
+ const meters=[5,2,1].find(n=>n*unit*scale<=80)*unit;
+ return {plots,colocated,same,meters,bar:meters*scale};
+}
 // Compare ordered instructions, not coordinates. A differing row need not
 // be a physical junction: providers can split the same road differently.
 function itineraryDifference(left,right){
@@ -15088,6 +15286,7 @@ function guidanceWake(g){
 function guidanceVisibility(){
  if(document.hidden&&gpsJob?.guide)cancelGps();
  if(document.hidden&&$('itineraryDialog').open)itineraryClose();
+ if(document.hidden&&$('routePlanDialog').open)closeRoutePlan();
  if(voiceSetup&&document.hidden)guidanceSilence(voiceSetup);
  const g=guidance;if(!g)return;
  if(document.hidden){

@@ -1097,6 +1097,7 @@
   <div class="dialog-heading"><h2 id="routeChoiceTitle" tabindex="-1">Comparer avant de changer de trajet</h2><button id="routeChoiceClose" class="icon-btn" type="button" aria-label="Fermer sans changer de trajet">×</button></div>
   <p id="routeChoiceDifference"></p>
   <p id="routeChoiceClue" hidden></p>
+  <div id="routePlanAccess"></div>
   <div id="routeChoiceMetrics"></div>
   <details id="routeChoiceInfo"><summary>ⓘ Détails du calcul</summary>
    <p id="routeChoiceContext" class="note"></p>
@@ -1104,6 +1105,16 @@
   </details>
   <h3>Après confirmation</h3><ul id="routeChoiceEffects"></ul>
   <div class="dialog-actions route-choice-actions"><button id="routeChoiceCancel" class="ghost" type="button">Conserver le trajet actuel</button><button id="routeChoiceConfirm" class="primary" type="button">Confirmer le trajet</button></div>
+</dialog>
+<dialog id="routePlanDialog" aria-labelledby="routePlanTitle">
+  <div class="dialog-heading"><h2 id="routePlanTitle" tabindex="-1">Les deux tracés</h2><button id="routePlanClose" class="icon-btn" type="button" aria-label="Retour à la comparaison">×</button></div>
+  <div id="routePlanViews" role="group" aria-label="Cadrage du schéma"></div>
+  <svg id="routePlanPicture" role="img" viewBox="0 0 360 240"></svg>
+  <p id="routePlanNote" role="status"></p>
+  <ul id="routePlanKey"></ul>
+  <details id="routePlanInfo"><summary>ⓘ Lire le schéma</summary>
+   <p class="note">Les points situent les consignes sur chaque tracé. La séparation des routes peut se trouver ailleurs. Les distances se lisent depuis le départ de chaque trajet. Les boutons numérotés isolent un passage sans modifier le choix.</p>
+  </details>
 </dialog>
 <dialog id="gpsRangeDialog" aria-labelledby="gpsRangeTitle" aria-describedby="gpsRangeContext">
   <div class="dialog-heading">

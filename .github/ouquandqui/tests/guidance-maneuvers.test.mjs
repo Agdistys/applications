@@ -206,3 +206,96 @@ test('comparaison • deux feuilles complètes sont nécessaires',()=>{
  const a=sheet();
  for(const b of [null,undefined,[],a.slice(0,2),a.map(r=>({...r,text:' '}))])assert.equal(m.itineraryDifference(a,b),null);
 });
+
+// Instruction coordinates are carried separately from the text of each sheet.
+function passage(model,index=2,side=0){
+ const rows=m.guidanceItinerary(model);
+ const mark=m.itineraryMarkers(model,rows)[index];
+ return {mark,side,number:side+1,points:model.points};
+}
+for(const provider of ['ign','osrm'])test('plan • '+provider+' • sommets validés indépendants des distances routières',()=>{
+ const model=route(provider),before=JSON.stringify(model),rows=m.guidanceItinerary(model);
+ const marks=m.itineraryMarkers(model,rows);
+ assert.equal(marks.length,rows.length);
+ assert.equal(Math.round(rows[2].meters),164);
+ assert.equal(marks[2].vertex,2);
+ assert.equal(marks[2].point,model.steps[2].point);
+ assert.equal(JSON.stringify(marks[2].point),JSON.stringify(point(100,50)));
+ assert.equal(JSON.stringify(model),before);
+ assert(!JSON.stringify(rows).includes('point'));
+});
+test('plan • les doublons de géométrie ne déplacent pas la manœuvre',()=>{
+ const r=trace([[0,0],[100,0],[100,50],[150,50]]);
+ r.geometry.coordinates.splice(1,0,start,start);
+ const model=m.guidanceModel(r,'osrm',nodes([start,end]));
+ assert.equal(passage(model).mark.vertex,4);
+});
+test('plan • boucle, même sommet et sorties différentes selon le passage',()=>{
+ const model=m.guidanceModel(trace([[0,0],[100,0],[100,100],[0,100],[0,0],[0,-80]]),'osrm',nodes([start,end]));
+ const pair=[passage(model,0),passage(model,4,1)],saved=JSON.stringify(pair);
+ assert.equal(pair[1].mark.vertex,4);assert(m.itineraryPlan(pair,'both').same);
+ close(m.itineraryPlan(pair,0).plots[0].arrow[2],0);
+ close(m.itineraryPlan(pair,1).plots[0].arrow[2],90);
+ assert.equal(JSON.stringify(pair),saved);
+});
+test('plan • absence de lien ou de correspondance exacte, seule la feuille reste disponible',()=>{
+ const model=route(),rows=m.guidanceItinerary(model);
+ assert.equal(m.itineraryMarkers(model,null),null);
+ assert.equal(m.itineraryMarkers(model,rows.slice(1)),null);
+ model.traceOffsets[2]+=1;assert.equal(m.itineraryMarkers(model,rows),null);
+ model.traceOffsets=null;assert.equal(m.itineraryMarkers(model,rows),null);
+ assert.equal(m.guidanceItinerary(model).length,5);
+});
+test('plan • ne pas raccrocher un point déplacé à un autre virage',()=>{
+ const a=route(),b=route(),pair=[passage(a),passage(b,2,1)];
+ pair[1].mark.point=point(120,50);
+ assert.equal(m.itineraryPlan(pair,'both'),null);
+ b.steps[2].point=point(115,50);assert.equal(m.itineraryMarkers(b,m.guidanceItinerary(b)),null);
+});
+test('plan • deux positions très proches restent distinctes et les étiquettes sont lisibles',()=>{
+ const pair=[passage(route()),passage(route(),2,1)];
+ pair[1].mark.point=point(101,50);
+ const grid=m.itineraryPlan(pair,'both'),[a,b]=grid.plots;
+ assert(!grid.same);assert(grid.colocated);assert(a.pin[0]<b.pin[0]);
+ assert(b.label[0]-a.label[0]>38);
+});
+test('plan • des repères éloignés, des légendes dans le cadre et le nord en haut',()=>{
+ for(const delta of [[20000,13000],[0,-50000],[-80000,0],[-1000,80000]]){
+  const distant=m.guidanceModel(trace([[0,0],[300,100],delta]),'osrm',nodes([start,end]));
+  const pair=[passage(route()),passage(distant,2,1)];
+  for(const view of ['both','all']){
+   const {plots,meters,bar}=m.itineraryPlan(pair,view);
+   assert(bar>15&&bar<=80&&meters>=1000);
+   for(const {pin,label:[x,y]} of plots){
+    assert(x>=19&&x<=341&&y>=14&&y<=196);
+    const tolerance=1e-7; // subpixel error when subtracting longitudes near the frame boundary
+    assert(Math.abs(pin[0]-180)<=114+tolerance&&Math.abs(pin[1]-105)<=53+tolerance,JSON.stringify(pin));
+   }
+   assert.equal(plots[1].pin[1]<plots[0].pin[1],delta[1]>50);
+   assert.equal(plots[1].pin[0]<plots[0].pin[0],delta[0]<100);
+  }
+ }
+});
+test('plan • accès routier final sans flèche au-delà de l’arrivée',()=>{
+ const line=passage(route(),4);
+ const plot=m.itineraryPlan([line,passage(route(),1,1)],0).plots[0];
+ assert.equal(plot.arrow,null);close(plot.path.at(-1)[0],180);close(plot.path.at(-1)[1],105);
+});
+test('plan • la vue complète inclut les extrémités des deux traces',()=>{
+ const pair=[passage(route()),passage(route(),1,1)];
+ const data=m.itineraryPlan(pair,'all');
+ for(const {path} of data.plots)for(const [x,y] of path)assert(x>60&&x<300&&y>50&&y<160);
+ assert.equal(data.plots[0].path.length,5);
+});
+test('plan • extrait local sans tronçon étranger après le retour d’une grande boucle',()=>{
+ const model=m.guidanceModel(trace([[0,0],[600,0],[600,600],[0,600],[0,0],[0,-600]]),'osrm',nodes([start,end]));
+ const pair=[passage(model,0),passage(model,4,1)];
+ assert.equal(m.itineraryPlan(pair,0).plots[0].path.length,2);
+ assert.equal(m.itineraryPlan(pair,1).plots[0].path.length,3);
+ assert.equal(m.itineraryPlan(pair,'all').plots[0].path.length,7);
+});
+test('plan • mode, points ou paire manquants',()=>{
+ const a=passage(route()),b=passage(route(),3,1);
+ for(const x of [undefined,null,2,'0','instruction'])assert.equal(m.itineraryPlan([a,b],x),null);
+ for(const pair of [null,[],[a],[a,b,b],[a,{points:[]}],[a,{points:a.points,mark:{vertex:2,point:[0,NaN]}}]])assert.equal(m.itineraryPlan(pair,'both'),null);
+});
