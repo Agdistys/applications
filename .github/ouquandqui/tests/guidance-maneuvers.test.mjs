@@ -679,3 +679,83 @@ for(const provider of ['osrm','ign']){
   assert.equal(rows.length,6);
  });
 }
+
+// Only the access to this candidate and the departure immediately after it.
+function accessFixture(provider='osrm',offset=0,insertion=1){
+ const pts=[start,point(100,50),point(240,260),end],ns=nodes(pts);
+ const [x,y]=insertion===1?[100,50]:[240,260];
+ const [lon,lat]=point(x,y+offset);
+ Object.assign(ns[insertion],{stationId:'42',point:[lat,lon]});
+ const station={id:'42',lat,lon,insertion},data=road(pts,provider);
+ for(const [i,leg] of data.legs.entries()){
+  const [a,b]=leg.steps;
+  for(const s of [a,b])(provider==='ign'?s.attributes:s).name='Rue '+(i+1)+(s===a?'A':'B');
+ }
+ const model=m.guidanceModel(data,provider,ns);
+ return {station,model,route:data};
+}
+for(const provider of ['ign','osrm']){
+ test('accès proposé • '+provider+' • distances par rapport à l’accès et au départ routier',()=>{
+  const data=accessFixture(provider),snap=JSON.stringify(data);
+  const a=m.fuelAccessCues(data,data.station);
+  assert.equal(a.offset,0);assert.equal(a.before.road,'Rue 1B');assert.equal(a.after.road,'Rue 2A');
+  assert.equal(Math.round(a.before.turns[0].distance),50);
+  assert.equal(Math.round(a.after.turns[0].distance),140);
+  assert.match(a.before.turns[0].text,/Rue 1B/);assert.match(a.after.turns[0].text,/Rue 2B/);
+  assert.equal(JSON.stringify(data),snap);
+  assert(!JSON.stringify(a).includes('point'));assert(!JSON.stringify(a).includes('Rue 3'));
+ });
+ test('accès proposé • '+provider+' • deuxième étape après rendez-vous, pompe décalée de 48 m',()=>{
+  const d=accessFixture(provider,48,2);d.model.ends[0].node.kind='pickup';
+  const a=m.fuelAccessCues(d,d.station);
+  assert.equal(a.offset,48);assert.equal(a.before.road,'Rue 2B');assert.equal(a.after.road,'Rue 3A');
+  assert.equal(Math.round(a.before.turns[0].distance),210);
+  assert(!JSON.stringify(a).includes('Rue 1'));assert(!JSON.stringify(a).includes('Prise en charge'));
+ });
+ test('accès proposé • '+provider+' • identité, coordonnées et ordre non interchangeables',()=>{
+  const d=accessFixture(provider);
+  for(const change of [{id:'24'},{insertion:2},{insertion:0},{insertion:1.2},{lat:45},{lon:NaN}]){
+   assert.equal(m.fuelAccessCues(d,{...d.station,...change}),null);
+  }
+  d.model.ends[0].node.kind='dropoff';assert.equal(m.fuelAccessCues(d,d.station),null);
+ });
+ test('accès proposé • '+provider+' • lecture refusée si les indications ne se rejoignent pas',()=>{
+  const d=accessFixture(provider);
+  const stored=d.model.steps[3].point;
+  d.model.steps[3].point=point(100,80);assert.equal(m.fuelAccessCues(d,d.station),null);
+  d.model.steps[3].point=stored;d.model.steps.splice(5,1);
+  assert.equal(m.fuelAccessCues(d,d.station),null);
+ });
+}
+test('accès proposé • la portion payante reste sur la bonne branche',()=>{
+ const d=accessFixture(),s=d.model.steps[1];d.tollSections={paid:{from:s.at,to:s.end}};
+ const a=m.fuelAccessCues(d,d.station);
+ assert(a.before.paid&&a.before.turns[0].paid);assert(!a.after.paid&&!a.after.turns[0].paid);
+ assert(!JSON.stringify(a).includes('€'));
+});
+test('accès proposé • les trois dernières manœuvres locales dans leur ordre, sans perte d’un demi-tour',()=>{
+ const d=accessFixture(),a=d.model.steps[0];
+ const parts=Array.from({length:6},(_,i)=>({...a,type:i?'turn':'depart',at:a.end*i/6,
+  end:i===5?a.end:a.end*(i+1)/6,roadMeters:a.roadMeters/6,text:'Passage '+i,modifier:i===1?'uturn':'left'}));
+ d.model.steps.splice(0,1,...parts);
+ const {before,after}=m.fuelAccessCues(d,d.station);
+ assert.equal(before.turns.length,3);assert.equal(before.omitted,3);assert(before.otherUTurn);
+ assert.equal(before.turns[0].text,'Passage 4');assert.equal(before.turns[1].text,'Passage 5');
+ assert(before.turns[0].distance>before.turns[1].distance);assert.equal(after.omitted,0);
+});
+test('accès proposé • les virages éloignés restent hors de l’extrait',()=>{
+ const pts=[start,point(200,1400),point(2000,1500)],ns=nodes(pts);
+ ns[1].stationId='42';const model=m.guidanceModel(road(pts),'osrm',ns);
+ const a=m.fuelAccessCues({model},{id:'42',lon:pts[1][0],lat:pts[1][1],insertion:1});
+ assert.equal(a.before.turns.length,0);assert.equal(a.after.turns.length,0);
+ assert.equal(a.before.road,'Rue publique B');assert.equal(a.after.road,'Rue publique A');
+});
+test('accès proposé • une consigne, un panneau, un péage ou un accès modifié impose une nouvelle lecture',()=>{
+ const d=accessFixture(),a=m.fuelAccessCues(d,d.station);
+ assert(!m.fuelAccessChanged(a,structuredClone(a)));assert(!m.fuelAccessChanged(null,null));assert(m.fuelAccessChanged(a,null));
+ for(const field of [{text:'Tourner à droite'},{sign:{number:'7'}},{distance:56},{paid:true},{uturn:true}]){
+  const b=structuredClone(a);Object.assign(b.before.turns[0],field);assert(m.fuelAccessChanged(a,b));
+ }
+ const c=structuredClone(a);c.after.turns[0].distance+=1;assert(!m.fuelAccessChanged(a,c));
+ c.offset=30;assert(m.fuelAccessChanged(a,c));
+});

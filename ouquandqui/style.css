@@ -1218,6 +1218,22 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 .fuel-route-totals div+div dt::before{border-top:3px dashed var(--muted)}
 .fuel-route-totals dd{margin:4px 0 0;font-weight:700;line-height:1.45;white-space:pre-line;font-variant-numeric:tabular-nums}
 .fuel-route-body .note{margin:6px 0 0}
+#fuelAccess summary{padding:10px 0;min-height:44px;cursor:pointer;font-weight:700}
+#fuelAccess summary:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+#fuelAccessContent{line-height:1.4}
+#fuelAccessContent p{margin:6px 0}
+.fuel-access-name{font-weight:700}
+.fuel-access-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:12px}
+.fuel-access-grid>div{min-width:0;border-left:3px solid var(--blue);padding-inline-start:10px}
+.fuel-access-grid>div+div{border-color:var(--gold)}
+.fuel-access-grid h5{font-size:1rem;margin:0 0 4px}
+.fuel-access-road{font-weight:600}
+.fuel-access-grid ol{list-style:none;padding:0;margin:0}
+.fuel-access-grid li{display:grid;grid-template-columns:1.6em minmax(0,1fr);padding-block:6px}
+.fuel-access-grid strong{color:var(--muted);font-size:.875rem;display:block;font-variant-numeric:tabular-nums}
+.fuel-access-grid .note{display:block}
+.fuel-access-grid .guidance-paid-badge{display:table;margin-top:3px}
+.fuel-access-symbol{font-size:1.25em;line-height:1.1;color:var(--blue)}
 #fuelRouteSteps summary{padding:10px 0;min-height:44px;cursor:pointer}
 #fuelRouteSteps ol{padding-inline-start:1.5em;margin-block:0}
 #fuelRouteSteps li{padding-block:6px}
