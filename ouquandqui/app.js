@@ -2492,6 +2492,7 @@ function bindRouteBook(){
 
 function guidanceMore(open){
  $('guidanceMore').hidden=!open;
+ guidanceReplayControl(guidance);
  $('guidanceMoreButton').setAttribute('aria-expanded',String(open));
  const back=$('guidanceScreenBack');
  back.hidden=!open||!guidance?.model||guidance.invalid||guidance.changed;
@@ -12256,13 +12257,20 @@ function guidancePastTurn(model,state){
  const step=model.steps[state.next.index];
  return step&&step.type!=='arrive'&&state.progress>step.at;
 }
-function guidanceCue(model,state,previous,now=state?.last?.at){
+// A deliberate request can also describe a distant manoeuvre. It must not
+// create a new automatic announcement threshold.
+function guidanceSpokenDistance(distance){
+ if(distance<995)return Math.round(distance/10)*10+' mètres';
+ const tenths=Math.round(distance/100),km=Math.floor(tenths/10),m=tenths%10*100;
+ return km+(km===1?' kilomètre':' kilomètres')+(m?' et '+m+' mètres':'');
+}
+function guidanceCue(model,state,previous,now=state?.last?.at,manual=false){
  if(state?.status!=='active'||!state.next||!state.last||state.fork)return null;
  const {index,distance}=state.next,step=model.steps[index],at=state.last.at;
  if(!step||step.leg!==state.leg||step.type==='depart'||!guidanceStepVisible(model,step)||!Number.isFinite(distance)||distance<0)return null;
  if(!Number.isFinite(at)||Math.abs(now-at)>2000||guidancePastTurn(model,state))return null;
  const speed=state.pace?.speed;
- const band=guidanceSpeechBand(distance,speed);
+ const band=guidanceSpeechBand(distance,speed)||(manual?'manual':null);
  if(!band)return null;
  const same=previous?.index===index;
  if(same){
@@ -12272,7 +12280,7 @@ function guidanceCue(model,state,previous,now=state?.last?.at){
   // Do not cut off the previous sentence for a redundant last reminder.
   if(band==='now'&&speed&&(at-previous.at<3000||distance<speed*2))return null;
  }
- const meters=Math.round(distance/10)*10+' mètres';
+ const meters=manual?guidanceSpokenDistance(distance):Math.round(distance/10)*10+' mètres';
  let text;
  if(step.type==='arrive'){
   const last=step.leg===model.ends.length-1,station=!last&&model.ends[step.leg].node.kind==='station';
@@ -14270,6 +14278,7 @@ function guidanceVoiceControls(){
  if(!voiceSetup&&(!voice||!owner?.voiceRequest))guidanceAudioNotice(voice?issue?.label:'Voix indisponible · guidage visuel.',!!voice&&!!issue);
  $('guidanceVoice').disabled=!voice;$('guidanceVoiceTest').disabled=!voice;
  if(!voice){$('guidanceVoice').checked=false;guidanceSilence(owner)}
+ if(guidance)guidanceReplayControl(guidance);
  if(voice&&owner?.voiceRequest)return;
  if(voiceSetup){
   $('guidanceVoiceNote').textContent=voice?(issue?.detail||'Essai à l’arrêt, sans trajet ni GPS.'):
@@ -14318,16 +14327,17 @@ function guidanceVoiceProblem(g,job,reason){
  }
  const hint=retry?'Annonce annulée. La prochaine consigne reste activée.':'Annonces désactivées. Vérifier la voix à l’arrêt avant de réactiver « Son ».';
  g.voiceProblem={label:message+(retry?'':' · guidage visuel.'),detail:message+'. '+hint};
+ guidanceReplayControl(g);
  guidanceAudioNotice(g.voiceProblem.label,true);
  $('guidanceVoiceNote').textContent=g.voiceProblem.detail;
 }
-function guidanceSpeak(g,text,test=false,fuel=false){
+function guidanceSpeak(g,text,test=false,fuel=false,replay=null){
  if(!guidanceAudioCurrent(g,test)||document.hidden)return;const voice=guidanceVoice();if(!voice){guidanceVoiceControls();return}
  // Fuel never cancels a manoeuvre. A new manoeuvre still preempts fuel.
  if(fuel)g.voiceEpoch=(g.voiceEpoch||0)+1;
  else guidanceSilence(g);
  const kind=test?'test':fuel?'fuel':'direction',s=g.state;
- const job={kind,epoch:g.voiceEpoch,requested:performance.now(),started:null,timer:null,
+ const job={kind,replay,epoch:g.voiceEpoch,requested:performance.now(),started:null,timer:null,
   leg:s?.leg,index:s?.next?.index,distance:s?.next?.distance,
   startLimit:guidanceVoiceLimit(kind,s?.next?.distance,s?.last?.speed)};
  g.voiceRequest=job;g.voiceBusy=kind;
@@ -14337,6 +14347,9 @@ function guidanceSpeak(g,text,test=false,fuel=false){
  // loops can deliver the timer after the engine has signalled a late start.
  function check(){
   if(!current())return false;
+  if(replay&&job.started===null&&!guidanceReplayMatches(g,job)){
+   guidanceSilence(g);guidanceReplayControl(g);return false;
+  }
   const phase=guidanceVoicePhase(job,performance.now());
   if(phase==='late'||phase==='stalled'){guidanceVoiceProblem(g,job,phase);return false}
   if(!test&&(g.paused||g.loading||!$('guidanceVoice').checked||
@@ -14352,6 +14365,7 @@ function guidanceSpeak(g,text,test=false,fuel=false){
  }
  function started(){
   if(!check()||job.started!==null)return;
+  if(replay)guidanceReplayHeard(g,replay.cue);
   job.started=performance.now();clearTimeout(job.timer);watch();
   if(test)$('guidanceVoiceNote').textContent='Début de lecture signalé. Vérifier le son à l’écoute.';
  }
@@ -14360,7 +14374,9 @@ function guidanceSpeak(g,text,test=false,fuel=false){
   u.onerror=failed;u.onstart=started;u.onboundary=started;
   u.onend=()=>{
    if(!check())return;
-   clearTimeout(job.timer);g.voiceBusy=null;g.voiceRequest=null;g.voiceEndedAt=Date.now();
+   if(replay&&job.started===null)guidanceReplayHeard(g,replay.cue);
+   clearTimeout(job.timer);g.voiceBusy=null;g.voiceRequest=null;g.voiceEndedAt=Date.now();g.voiceEndedClock=performance.now();
+   if(g===guidance)guidanceReplayControl(g);
    g.voiceMisses=0;g.voiceProblem=null;
    if(g===voiceSetup)voiceSetupButton(false);else guidanceAudioNotice();
    $('guidanceVoiceTest').disabled=!guidanceVoice();
@@ -14392,8 +14408,74 @@ function guidanceSayRange(g,state){
   g.rangeHeard.set(cue.key,cue.level);
  }
 }
+// Reuse the current watch. Require fresh, consistent measurements for the
+// same leg and instruction. A speed that is missing needs a longer hold.
+function guidanceReplayObserve(g,s,now){
+ const fix=s.last,v=g.lastRaw?.coords?.speed;
+ let rest=g.replayRest;
+ g.replayRest=null;
+ if(s.status!=='active'||!s.next||!fix||s.fork||s.offUnstable||fix.accuracy<=0||
+    (v!=null&&(!Number.isFinite(v)||v<0||v>.5)))return;
+ if(rest&&(rest.model!==g.model||rest.leg!==s.leg||rest.index!==s.next.index||
+    guidanceMeters(fix.point,rest.point)>3))rest=null;
+ const sample=guidanceRangeRest(rest,fix,now);
+ if(!sample)return;
+ const missing=v==null||(sample.since===rest?.since&&rest.missing);
+ g.replayRest={...sample,missing,model:g.model,leg:s.leg,index:s.next.index,
+  stopped:sample.stopped&&(!missing||fix.at-sample.since>=5000)};
+}
+function guidanceReplayCue(g){
+ const s=g?.state,rest=g?.replayRest,now=Date.now(),sound=$('guidanceVoice');
+ if(!rest?.stopped||g!==guidance||g.paused||g.invalid||g.changed||g.loading||g.recalculation||
+    g.watch===null||document.hidden||!$('guidanceDialog').open||!$('guidanceMore').hidden||
+    !sound.checked||sound.disabled||s?.status!=='active'||rest.model!==g.model||
+    rest.leg!==s.leg||rest.index!==s.next?.index||rest.lastAt!==s.last?.at||
+    g.reception?.at!==rest.lastAt||now<rest.lastAt||
+    guidanceSignalAge(g.reception,now,performance.now()).ms>2000||
+    guidanceLocation(s,g.lastRaw,now)?.mode!=='route'||!guidanceVoice())return null;
+ return guidanceCue(g.model,s,null,now,true);
+}
+function guidanceReplayMatches(g,job){
+ const cue=guidanceReplayCue(g);
+ return cue&&job.replay.model===g.model&&job.leg===g.state.leg&&
+  cue.index===job.index&&cue.text===job.replay.cue.text;
+}
+function guidanceReplayControl(g){
+ if(g!==guidance)return null;
+ const button=$('guidanceReplay'),cue=guidanceReplayCue(g);
+ if(!cue&&!button.hidden&&document.activeElement===button&&$('guidanceDialog').open)
+  $('guidanceInstruction').focus({preventScroll:true});
+ button.hidden=!cue;
+ if(!cue)return null;
+ const synth=window.speechSynthesis,clock=performance.now();
+ const busy=!!g.voiceBusy||!synth||synth.pending||synth.speaking||synth.paused||
+  clock-g.voiceEndedClock<2000||clock-g.replayClock<2000;
+ button.setAttribute('aria-disabled',String(!!busy));
+ return busy?null:cue;
+}
+// A replay may cover a reminder still in its automatic hold-off period.
+// Only credit a signalled reading, never a request cancelled before it starts.
+// Do not move back to an earlier band or consume the next one.
+function guidanceReplayHeard(g,cue){
+ const bands=['far','near','now'];
+ if(bands.indexOf(cue.band)>bands.indexOf(g.spoken?.band))g.spoken=cue;
+}
+function guidanceReplay(){
+ const g=guidance;
+ if(!g||!guidanceCurrent(g)||$('guidanceReplay').hidden||
+    document.querySelector('dialog[open]:not(#guidanceDialog)'))return;
+ const cue=guidanceReplayControl(g);
+ if(!cue)return;
+ g.replayClock=performance.now();
+ guidanceSpeak(g,cue.text,false,false,{model:g.model,cue});
+ guidanceReplayControl(g);
+}
 function guidanceSay(g){
  if(!guidanceCurrent(g)||!$('guidanceVoice').checked||document.hidden)return;
+ const repeat=g.voiceRequest;
+ if(repeat?.replay&&(repeat.replay.model!==g.model||repeat.leg!==g.state.leg||
+    repeat.index!==g.state.next.index||guidancePastTurn(g.model,g.state)||
+    (repeat.started===null&&!guidanceReplayMatches(g,repeat))))guidanceSilence(g);
  if(guidancePastTurn(g.model,g.state)){
   if(g.spoken){g.spoken=null;guidanceSilence(g)}
   return;
@@ -14401,6 +14483,7 @@ function guidanceSay(g){
  const pending=g.voiceRequest;
  if(pending&&pending.kind!=='test'&&pending.started===null&&!guidanceVoiceRelevant(pending,g.state,Date.now()))
   guidanceSilence(g);
+ if(g.voiceRequest?.replay&&g.voiceRequest.started===null)return;
  const cue=guidanceCue(g.model,g.state,g.spoken,Date.now());
  if(cue){g.spoken=cue;guidanceSpeak(g,cue.text)}
  else if(g.spoken&&g.state.next.index!==g.spoken.index){
@@ -14571,6 +14654,7 @@ function guidanceGpsFailure(g,code){
  guidanceRender(g);
 }
 function guidanceReleaseWatch(g){
+ g.replayRest=null;
  guidanceMotionReset(g);
  g.watchEpoch++;
  guidanceEndWait(g);guidanceGapClear(g);g.reception=null;
@@ -15639,7 +15723,8 @@ function guidanceRender(g){
  $('guidanceStatus').dataset.quiet=String(!!(s?.status==='active'||searching||timedGap)&&!g.paused&&!g.loading);
  $('guidanceGps').textContent=s?.last?'Dernière position : '+new Date(s.last.at).toLocaleTimeString('fr-FR')+' · précision annoncée ±'+Math.ceil(s.last.accuracy)+' m.':'';
  if(next&&guidanceLocation(s,g.lastRaw,Date.now())?.mode==='route')guidanceSay(g);
- else{g.spoken=null;guidanceSilence(g);}guidanceMapDraw(g);
+ else{g.spoken=null;guidanceSilence(g);}
+ guidanceReplayControl(g);guidanceMapDraw(g);
 }
 function guidanceCancelRecalculation(g){
  if(!g.recalculation)return;
@@ -15651,6 +15736,7 @@ function guidanceRecalculationError(g,message){
  g.state={...guidanceUncertain(g.state,'Recalcul impossible. '+message+' Réessayer à l’arrêt.'),status:'recalculation-error'};
 }
 function guidanceLostFix(g){
+ g.replayRest=null;
  if(g.reach)g.reach.rest=null;
  guidanceMotionReset(g);
  g.lastRaw=null;
@@ -15722,9 +15808,11 @@ function guidanceWatch(g,requireFresh=false){
    guidanceCancelRecalculation(g);
   }else if(s.status==='uncertain'&&!s.offCount&&!s.stationVisit)guidanceLostFix(g);
   if(g.reach)g.reach.rest=stationRangePending(g)&&stationRangeFix(s,now)?guidanceRangeRest(g.reach.rest,s.last,now):null;
+  guidanceReplayObserve(g,s,now);
   guidanceMotionUpdate(g,s,now);
   guidanceRender(g);
   guidanceSayRange(g,s);
+  if(g.voiceBusy==='fuel')guidanceReplayControl(g);
   if(guidanceAutoRouteDue(g,performance.now()))guidanceRecalculate();
  },error=>{if(current())guidanceGpsFailure(g,error?.code)},
  {enableHighAccuracy:true,maximumAge:0,timeout:10000});
@@ -15922,7 +16010,7 @@ function guidanceOpen(){
   }
   if(g.fuel&&g.fuel.origin&&(Date.now()<g.fuel.origin.at||Date.now()-g.fuel.origin.at>300000)&&!g.fuel.expiryShown){g.fuel.expiryShown=true;g.fuel.controller?.abort();g.fuel.busy=false;guidanceFuelRender(g,g.fuel);}
   if(!guidanceCurrent(g))return;
-  guidanceScreenTick(g);
+  guidanceScreenTick(g);guidanceReplayControl(g);
   if(g.paused||g.state?.status!=='active'||g.loading)guidanceClock(g,Date.now());
   if(g.firstPosition&&!document.hidden&&!guidanceCheckWait(g))return;
   guidanceSignalTick(g);
@@ -16292,7 +16380,10 @@ function bindGuidance(){
  $('guidanceFollow').addEventListener('click',()=>{
   if(guidance)guidanceResumeCamera(guidance);
  });
- $('guidanceVoice').addEventListener('change',()=>{guidanceSilence();if(guidance)guidance.spoken=null;});
+ $('guidanceReplay').addEventListener('click',guidanceReplay);
+ $('guidanceVoice').addEventListener('change',()=>{
+  guidanceSilence();if(guidance){guidance.spoken=null;guidanceReplayControl(guidance)}
+ });
  $('guidanceAudioHelp').addEventListener('click',()=>{
   const g=guidance;
   if(!g||!guidanceCurrent(g)||document.hidden||!g.voiceProblem||!guidanceVoice())return;

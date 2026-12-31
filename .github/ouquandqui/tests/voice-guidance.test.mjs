@@ -327,3 +327,21 @@ test('voix • la distance en attente ne doit pas masquer une grande avancée',(
  assert.equal(m.guidanceVoiceRelevant({...queued,kind:'fuel'},at(199),8000),true);
  assert.equal(m.guidanceVoiceRelevant({...queued,kind:'test'},null,8000),true);
 });
+
+test('réécoute • même arrondi que la distance affichée, sans modifier la portée automatique',()=>{
+ const model={steps:[turn],ends:[{at:6000,node:{}}]};
+ for(const [distance,label] of [[994,'990 mètres'],[995,'1 kilomètre'],[1156,'1 kilomètre et 200 mètres'],[1999,'2 kilomètres'],[2410,'2 kilomètres et 400 mètres']]){
+  const state={status:'active',leg:0,next:{index:0,distance},last:{at:800}};
+  assert.equal(m.guidanceCue(model,state,null,800),null);
+  const c=m.guidanceCue(model,state,null,800,true);
+  assert.equal(c.band,'manual');
+  assert.equal(c.text,'Dans '+label+', tournez à gauche, rue des Oliviers.');
+ }
+});
+test('réécoute • aucun ancien virage et aucune instruction sur une branche incertaine',()=>{
+ const model={steps:[turn],ends:[{at:6000,node:{}}]};
+ const state={status:'active',leg:0,next:{index:0,distance:85},last:{at:800}};
+ for(const changes of [{leg:1},{status:'uncertain'},{status:'paused'},{status:'stop'},{fork:{}},{progress:101},{last:null},{next:null}])
+  assert.equal(m.guidanceCue(model,{...state,...changes},null,800,true),null);
+ assert.equal(m.guidanceCue(model,state,null,2801,true),null);
+});

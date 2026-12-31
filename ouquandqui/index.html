@@ -623,6 +623,10 @@
     <progress id="guidanceGpsMeter" aria-hidden="true" max="30" value="30"></progress>
     <span id="guidanceGpsSeconds" role="timer" aria-live="off"></span>
    </div><span class="sr-only" id="guidanceExitLabel"></span></div>
+  <button type="button" class="ghost" id="guidanceReplay" aria-label="Réécouter la consigne à l’arrêt" aria-describedby="guidanceDistance guidanceInstruction" hidden>
+   <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/></svg>
+   <span>Réécouter</span>
+  </button>
   <div id="guidanceGap" hidden>
    <div><strong>Reprise automatique</strong><span id="guidanceGapAge" role="timer" aria-live="off"></span></div>
    <button id="guidanceRetryGps" type="button" class="ghost" hidden><span aria-hidden="true">↻ </span>Relancer le GPS à l’arrêt</button>
@@ -763,6 +767,7 @@
   <progress id="guidanceScreenWait" hidden aria-hidden="true"></progress>
   <button id="guidanceScreenRetry" type="button" class="ghost" aria-describedby="guidanceScreenNote" hidden>Réessayer à l’arrêt</button>
  </div>
+ <p class="note">Avec le son activé, « Réécouter » apparaît dans le bandeau quand le GPS indique un arrêt. La distance est actualisée à chaque écoute.</p>
  <div id="voiceEditor">
  <div class="two-fields"><div><label for="guidanceVoiceSelect">Voix française sur cet appareil</label><div class="voice-value"><select id="guidanceVoiceSelect"></select><span aria-hidden="true"></span></div></div><div><label for="guidanceVoiceRate">Débit de la voix</label><div class="voice-value"><select id="guidanceVoiceRate"><option value="0.9">Plus posé</option><option value="1" selected>Normal</option><option value="1.1">Plus rapide</option></select><span aria-hidden="true"></span></div></div></div>
  <label for="guidanceVoiceSample">Phrase d’essai</label>
