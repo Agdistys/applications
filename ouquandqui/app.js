@@ -8915,7 +8915,7 @@ function disposeStationPreviewMap(){
  stationPreviewMap?.remove();stationPreviewMap=null;stationPreviewLayers=null;
 }
 function closeStationPreview(message='Arrêt non confirmé. Le trajet précédent est conservé.'){
- const op=stationPreview;stationPreview=null;
+ const op=stationPreview;stationPreview=null;clearStationDirections(op);
  if(op?.running){op.controller.abort();if(activeAbort===op.controller)activeAbort=null;lock(false)}
  disposeStationPreviewMap();
  $('stationPreviewMap').replaceChildren();$('stationPreviewSvg').replaceChildren();
@@ -9031,6 +9031,7 @@ function adoptStationQuote(op){
 }
 
 function stationPreviewConsent(op){
+ if(op.directions&&!stationDirectionsCurrent(op,op.directions))expireStationDirections(op);
  const old=!stationFreshness(op.station).eligible,range=rangeEstimate(),far=range?.valid&&op.access?.km!==null&&op.access.km>range.useful;
  if(old!==op.oldPrice){$('stationPreviewAcceptPrice').checked=false;op.oldPrice=old}
  if(Boolean(far)!==op.outOfRange){$('stationPreviewAcceptRange').checked=false;op.outOfRange=Boolean(far)}
@@ -9079,6 +9080,111 @@ function drawStationPreview(){
  const xy=([lat,lon])=>[300+(lon*Math.cos(points[0][0]*Math.PI/180)-xmin-dx/2)*scale,180-(lat-ymin-dy/2)*scale],path=ps=>ps.map(p=>xy(p).map(v=>v.toFixed(2)).join(',')).join(' ');
  $('stationPreviewSvg').innerHTML=(reference?'<polyline points="'+path(current)+'" fill="none" stroke="#82baff" stroke-width="10" stroke-dasharray="9 9"/>':'')+'<polyline points="'+path(proposed)+'" fill="none" stroke="#fff" stroke-width="7"/><polyline points="'+path(proposed)+'" fill="none" stroke="#0758d9" stroke-width="4"/>'+op.nodes.map((n,i)=>{const [x,y]=xy(n.point);return '<g><circle cx="'+x+'" cy="'+y+'" r="13" fill="#fff" stroke="#111"/><text x="'+x+'" y="'+(y+5)+'" text-anchor="middle" fill="#111">'+(i+1)+'</text></g>'}).join('');
 }
+// An optional reading of the proposed stop owns its own request. It cannot
+// replace the proposal, accept a warning, or create a guidance session.
+function clearStationDirections(op){
+ const view=op?.directions;
+ if(view){
+  op.directions=null;
+  view.job?.abort();
+ }
+ const panel=$('stationDirections');
+ panel.open=false;
+ $('stationDirectionsBody').replaceChildren();
+ $('stationDirectionsStatus').textContent='';
+ $('stationDirectionsLoad').hidden=$('stationDirectionsReturn').hidden=true;
+}
+function stationDirectionsCurrent(op,view){
+ if(!view||op?.directions!==view||stationPreview!==op||op.via!==view.route||
+    op.base!==trip?.base||view.filters!==gpsStopFilters()||view.departure!==$('stationDeparture').value||
+    !$('stationPreviewDialog').open||!stationPreviewCurrent(op))return false;
+ const s=op.station,p=view.plan.station;
+ return s.id===p.id&&s.lat===p.lat&&s.lon===p.lon&&
+  (view.plan.mode!=='toll'||selectedTollFresh(op.via)&&op.via.selectedTollKey===trip.selectedToll?.id);
+}
+function stationDirectionsMessage(message,button=''){
+ $('stationDirectionsStatus').textContent=message;
+ const load=$('stationDirectionsLoad');
+ load.hidden=!button;load.textContent=button;
+}
+function expireStationDirections(op){
+ if(op!==stationPreview||!op?.directions)return;
+ clearStationDirections(op);
+ stationDirectionsMessage('Proposition périmée. Revoir la station.');
+}
+function prepareStationDirections(op){
+ clearStationDirections(op);
+ const plan=stationDirectionsPlan(op.via,op.nodes,op.station,op.trip.routing);
+ if(!plan){
+  stationDirectionsMessage('Indications indisponibles pour cette proposition.');return;
+ }
+ op.directions={route:op.via,plan,filters:gpsStopFilters(),departure:$('stationDeparture').value};
+ if(plan.mode==='request'){
+  const name=op.trip.routing.provider==='ign'?'IGN':'OSRM';
+  stationDirectionsMessage('Le calcul '+name+' utilisera les mêmes étapes et options.','Charger les manœuvres');
+ }
+}
+function stopStationDirections(op){
+ const view=op?.directions;
+ if(!view?.job)return;
+ const job=view.job;view.job=null;job.abort();
+ stationDirectionsMessage('Demande interrompue. Trajet conservé.','Réessayer');
+}
+async function readStationDirections(request){
+ const op=stationPreview,view=op?.directions,panel=$('stationDirections');
+ if(!view||document.hidden||!panel.open)return;
+ if(!stationDirectionsCurrent(op,view)){expireStationDirections(op);return}
+ const {plan,route}=view,{mode,nodes}=plan;
+ if(view.done||(mode==='request')!==request)return;
+ if(view.job){stopStationDirections(op);return}
+ const job=view.job=new AbortController();
+ const current=()=>view.job===job&&!job.signal.aborted&&panel.open&&!document.hidden&&stationDirectionsCurrent(op,view);
+ try{
+  const settings=op.trip.routing;
+  ensureRouting(settings);
+  let data;
+  if(request){
+   if(navigator.onLine===false){
+    stationDirectionsMessage('Sans réseau. Le trajet reste disponible.','Réessayer');return;
+   }
+   stationDirectionsMessage('Vérification des manœuvres…','Interrompre');
+   data=await roadDirections(nodes,route,settings,current,job.signal);
+  }else if(mode==='toll'){
+   const entry=selectedTollEntry(settings);
+   data={route,model:selectedTollRouteModel(route,nodes),
+    tollSections:selectedTollsCore.selectedGuidanceSections(entry.selection,route)};
+  }else data={route,model:guidanceModel(route,settings.provider,nodes)};
+  if(!current())return;
+  const cues=stationDirectionsCues(route,plan,data);
+  if(!cues)throw Error('Indications incohérentes.');
+  if(panel.contains(document.activeElement))panel.querySelector('summary').focus({preventScroll:true});
+  renderFuelAccessCues($('stationDirectionsBody'),op.station.address,cues);
+  stationDirectionsMessage('Manœuvres du trajet proposé.');
+  $('stationDirectionsReturn').hidden=false;
+  view.done=true;
+ }catch{
+  if(current())stationDirectionsMessage('Manœuvres non vérifiables pour ce tracé. Trajet conservé.',request?'Réessayer':'');
+ }finally{
+  if(view.job===job){
+   view.job=null;
+   if(op===stationPreview&&op.directions===view&&!stationDirectionsCurrent(op,view))expireStationDirections(op);
+  }
+ }
+}
+function foldStationDirections(){
+ const panel=$('stationDirections'),summary=panel.querySelector('summary');
+ stopStationDirections(stationPreview);panel.open=false;
+ summary.focus({preventScroll:true});summary.scrollIntoView({block:'center',behavior:'instant'});
+}
+$('stationDirections').addEventListener('toggle',e=>{
+ if(e.currentTarget.open)readStationDirections(false);
+ else stopStationDirections(stationPreview);
+});
+$('stationDirectionsLoad').addEventListener('click',()=>readStationDirections(true));
+$('stationDirectionsReturn').addEventListener('click',foldStationDirections);
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden)stopStationDirections(stationPreview);
+});
 function renderStationPreview(op){
  if(!stationPreviewCurrent(op)){closeStationPreview('Aperçu périmé : le contexte a changé. Rechercher à nouveau cet arrêt.');return}
  const f=escapeHtml,delta=stationPreviewDelta(op.reference,op.via),signed=v=>(v>0?'+':'')+fmt(v,1);
@@ -9099,7 +9205,7 @@ function renderStationPreview(op){
   $('stationPreviewStatus').textContent='Arrêt déjà confirmé. Pour actualiser le prix et les horaires, utiliser « Vérifier la station ».';
   $('variantWarning').hidden=true;
  }
- stationPreviewConsent(op);drawStationPreview();
+ prepareStationDirections(op);stationPreviewConsent(op);drawStationPreview();
 }
 // An address-sized reminder belongs only to the new preparation. It carries
 // no former price, fuel choice, access, detour, hours, ranking or budget.
@@ -9361,7 +9467,12 @@ function confirmStationPreview(){
 }
 $('stationPreviewCancel').addEventListener('click',()=>closeStationPreview());
 $('stationPreviewClose').addEventListener('click',()=>closeStationPreview());
-$('stationPreviewDialog').addEventListener('cancel',e=>{e.preventDefault();closeStationPreview()});
+$('stationPreviewDialog').addEventListener('cancel',e=>{
+ e.preventDefault();
+ const panel=$('stationDirections');
+ if(panel.open&&panel.contains(document.activeElement))foldStationDirections();
+ else closeStationPreview();
+});
 $('stationPreviewConfirm').addEventListener('click',confirmStationPreview);
 $('stationPreviewReference').addEventListener('change',drawStationPreview);
 $('variantStations').addEventListener('click',e=>{
@@ -13155,6 +13266,31 @@ function fuelAccessChanged(a,b){
    });
  });
 }
+// The preview is read-only. Only a station between two identified road
+// legs can supply a pair of instructions. Keep the provider and stop order.
+function stationDirectionsPlan(route,nodes,station,routing){
+ if(routing?.vehicle?.type!=='car'||!['ign','osrm','ors-selected'].includes(routing.provider)||
+    !Array.isArray(nodes)||![3,5].includes(nodes.length)||nodes[0]?.kind!=='start'||nodes.at(-1)?.kind!=='end'||
+    nodes.filter(n=>n?.kind==='station').length!==1||!station?.id||
+    !nodes.every(n=>Array.isArray(n?.point)&&n.point.length===2&&n.point.every(Number.isFinite)&&
+     Math.abs(n.point[0])<=90&&Math.abs(n.point[1])<=180)||
+    !itineraryMatchesStops(route,route,nodes))return null;
+ const insertion=nodes.findIndex(n=>n.kind==='station'),point=nodes[insertion].point;
+ if(point[0]!==station.lat||point[1]!==station.lon||
+    nodes.length===5&&nodes.filter(n=>n.kind!=='station').map(n=>n.kind).join('/')!=='start/pickup/dropoff/end')return null;
+ const toll=routing.provider==='ors-selected';
+ if(toll&&(nodes.length!==3||!route.selectedTollKey||route.selectedTollKey!==routing.selectedTollKey||
+    route.selectedTollStop?.point?.[0]!==station.lon||route.selectedTollStop?.point?.[1]!==station.lat))return null;
+ const complete=route.legs.every(l=>Array.isArray(l.steps)&&l.steps.length);
+ if(!complete&&toll)return null;
+ return {mode:toll?'toll':complete?'local':'request',
+  nodes:nodes.map(n=>({kind:n.kind,point:n.point.slice(),...(n.kind==='station'?{stationId:station.id}:{})})),
+  station:{id:station.id,lat:station.lat,lon:station.lon,insertion}};
+}
+function stationDirectionsCues(reference,plan,data){
+ if(!itineraryMatchesStops(reference,data.route,plan.nodes))return null;
+ return fuelAccessCues(data,plan.station);
+}
 function guidanceItinerary(model){
  if(model.ends.length!==1||model.steps.length<3)return null;
  const rows=itineraryLeg(model,0);
@@ -14955,7 +15091,14 @@ async function guidanceFetch(g,nodes,reference,signal,selectedFix=null,progress=
   const data=await selectedTollGuidance(g,nodes,reference,signal,selectedFix,progress);
   return guidanceWithSource(g,data,Date.now());
  }
- const current=()=>guidanceCurrent(g)&&!signal.aborted,settings=g.owner.routing,points=nodes.map(n=>n.point);
+ const current=()=>guidanceCurrent(g)&&!signal.aborted;
+ const data=await roadDirections(nodes,reference,g.owner.routing,current,signal);
+ checkRouteRequest(current,signal);
+ return guidanceWithSource(g,data,Date.now());
+}
+async function roadDirections(nodes,reference,settings,current,signal){
+ checkRouteRequest(current,signal);
+ const points=nodes.map(n=>n.point);
  if(settings.vehicle.type!=='car'||!['ign','osrm'].includes(settings.provider))throw Error('Guidage intégré disponible pour les trajets voiture IGN ou OSRM. Ce véhicule ou moteur n’est pas encore qualifié.');
  let routes;
  if(settings.provider==='ign')routes=[await ignRoute(points,settings,current,signal,true,true)];
@@ -14969,7 +15112,7 @@ async function guidanceFetch(g,nodes,reference,signal,selectedFix=null,progress=
  }
  checkRouteRequest(current,signal);const chosen=reference?routes.find(r=>guidanceSameTrace(r,reference)):routes[0];
  if(!chosen)throw Error('Le tracé a changé depuis la préparation. Recalculer et choisir le trajet avant de démarrer le guidage.');
- return guidanceWithSource(g,{route:chosen,model:guidanceModel(chosen,settings.provider,nodes)},Date.now());
+ return {route:chosen,model:guidanceModel(chosen,settings.provider,nodes)};
 }
 // A sample has its own lifetime. It never acquires a route, a GPS watch
 // or permission to speak directions. Only the editor moves between dialogs.
@@ -18469,8 +18612,11 @@ function fuelAccessClear(){
 function fuelAccessRender(f){
  fuelAccessClear();
  if(!fuelCheckCurrent(guidance,f))return;
- const cues=f.selected.path.access,content=$('fuelAccessContent');
  $('fuelAccess').hidden=false;
+ renderFuelAccessCues($('fuelAccessContent'),f.selected.address,f.selected.path.access);
+}
+function renderFuelAccessCues(content,address,cues){
+ content.replaceChildren();
  function add(parent,tag,text,cls){
   const el=document.createElement(tag);
   if(cls)el.className=cls;
@@ -18480,7 +18626,7 @@ function fuelAccessRender(f){
  if(!cues){
   add(content,'p','Manœuvres non vérifiables pour cet accès.','note');return;
  }
- add(content,'p',f.selected.address,'fuel-access-name');
+ add(content,'p',address,'fuel-access-name');
  const grid=add(content,'div','','fuel-access-grid');
  for(const incoming of [true,false]){
   const side=incoming?cues.before:cues.after,box=add(grid,'div');

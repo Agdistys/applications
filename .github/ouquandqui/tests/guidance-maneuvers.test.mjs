@@ -759,3 +759,62 @@ test('accès proposé • une consigne, un panneau, un péage ou un accès modif
  const c=structuredClone(a);c.after.turns[0].distance+=1;assert(!m.fuelAccessChanged(a,c));
  c.offset=30;assert(m.fuelAccessChanged(a,c));
 });
+
+function previewAccess(provider='osrm',place=1,meeting=false){
+ const coords=meeting?[start,point(80,40),point(160,115),point(230,235),end]:[start,point(120,50),end];
+ const ns=nodes(coords),[lon,lat]=coords[place],station={id:'s',lat,lon};
+ if(meeting){
+  const kinds=['pickup','dropoff'];ns.slice(1,-1).forEach((n,i)=>n.kind=i+1===place?'station':kinds.shift());
+ }
+ const service={vehicle:{type:'car'},provider},ref=road(coords,provider);
+ const plan=()=>m.stationDirectionsPlan(ref,ns,station,service);
+ const read=(r=ref,p=plan())=>m.stationDirectionsCues(ref,p,{route:r,model:m.guidanceModel(r,provider,p.nodes)});
+ return {plan,read,ref,service,ns,station};
+}
+for(const provider of ['osrm','ign']){
+ test('avant le départ • '+provider+' • aucune modification du trajet ou des étapes',()=>{
+  const f=previewAccess(provider),prior=JSON.stringify(f);
+  assert.equal(f.plan().mode,'local');assert.equal(f.read().offset,0);
+  assert.equal(JSON.stringify(f),prior);
+  const x=f.plan();x.nodes[1].point[0]=10;x.station.id='autre';
+  assert.equal(JSON.stringify(f),prior);
+ });
+ test('avant le départ • '+provider+' • lecture à la demande et mêmes deux tronçons',()=>{
+  const f=previewAccess(provider),roadCopy=structuredClone(f.ref);
+  delete f.ref.legs[0].steps;assert.equal(f.plan().mode,'request');
+  assert.ok(f.read(roadCopy).before.turns.length);
+  for(const field of ['distance','duration']){
+   const other=structuredClone(roadCopy);
+   other.legs[0][field]+=4;other.legs[1][field]-=4;
+   assert.equal(m.stationDirectionsCues(f.ref,f.plan(),{route:other,model:m.guidanceModel(roadCopy,provider,f.plan().nodes)}),null);
+  }
+  roadCopy.geometry.coordinates[1][0]+=.001;
+  assert.equal(m.stationDirectionsCues(f.ref,f.plan(),{route:roadCopy}),null);
+ });
+ test('avant le départ • '+provider+' • données manquantes ou mauvais point',()=>{
+  const f=previewAccess(provider);f.station.lat+=0.0001;assert.equal(f.plan(),null);
+  f.station.lat=f.ns[1].point[0];f.ref.legs[0].duration=null;assert.equal(f.plan(),null);
+  const g=previewAccess(provider);g.ns[1].point=[NaN,5];assert.equal(g.plan(),null);
+  const h=previewAccess(provider);h.ns[0].kind='pickup';assert.equal(h.plan(),null);
+ });
+ for(const place of [1,2,3])test('avant le départ • '+provider+' • rendez-vous et station en position '+place,()=>{
+  const f=previewAccess(provider,place,true);
+  assert.equal(f.plan().station.insertion,place);assert.equal(f.plan().nodes[place].stationId,'s');
+  assert.ok(f.read().after.turns[0]);
+  f.ns.find(n=>n.kind==='pickup').kind='dropoff';assert.equal(f.plan(),null);
+ });
+}
+test('avant le départ • aucun transfert vers un véhicule ou un moteur différent',()=>{
+ const f=previewAccess();f.service.vehicle.type='truck';assert.equal(f.plan(),null);
+ f.service.vehicle.type='car';f.service.provider='ors';assert.equal(f.plan(),null);
+});
+test('avant le départ • section payante choisie, même accès et indications locales nécessaires',()=>{
+ const f=previewAccess(),{ref,service,station}=f;
+ service.provider='ors-selected';service.selectedTollKey='section';
+ assert.equal(f.plan(),null);
+ Object.assign(ref,{selectedTollKey:'section',selectedTollStop:{point:[station.lon,station.lat]}});
+ assert.equal(f.plan().mode,'toll');
+ ref.selectedTollKey='autre';assert.equal(f.plan(),null);ref.selectedTollKey='section';
+ ref.selectedTollStop.point.reverse();assert.equal(f.plan(),null);ref.selectedTollStop.point.reverse();
+ ref.legs[1].steps=[];assert.equal(f.plan(),null);
+});

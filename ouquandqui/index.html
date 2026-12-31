@@ -1172,6 +1172,13 @@
           <button type="button" class="ghost" id="previewMapRetry" aria-label="Réessayer le fond de carte du détour" title="Réessayer le fond de carte"><span aria-hidden="true">↻</span><span class="retry-label"> Réessayer</span></button>
         </div>
     <p id="stationPreviewMapNote" class="note"></p>
+    <details id="stationDirections">
+      <summary><span aria-hidden="true">🧭</span> Accès et sortie</summary>
+      <p class="note" role="status" id="stationDirectionsStatus"></p>
+      <button id="stationDirectionsLoad" class="ghost" type="button" aria-controls="stationDirectionsBody" hidden>Charger les manœuvres</button>
+      <div id="stationDirectionsBody"></div>
+      <button id="stationDirectionsReturn" class="ghost" type="button" hidden>Retour à l’aperçu</button>
+    </details>
     <details><summary>Étapes du trajet proposé</summary><ol id="stationPreviewSteps"></ol></details>
     <div id="stationPreviewMetrics"></div><p id="stationPreviewCosts" class="note"></p>
     <div id="stationPreviewAccess">
