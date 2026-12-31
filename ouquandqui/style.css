@@ -1348,3 +1348,19 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #guidanceTheme input:focus-visible+span{outline:3px solid var(--gold);outline-offset:2px}
 #guidanceDialog[data-map-theme=day] #guidanceFallback{background:#344f68}
 #guidanceDialog[data-map-theme=night] #guidanceFallback{background:#070e19}
+
+
+/* NAV-UX-97 · Le retour ne masque ni le tracé ni les crédits de carte. */
+#guidanceOverviewBar{
+ display:flex;align-items:center;justify-content:space-between;gap:4px 10px;
+ flex:none;flex-wrap:wrap;margin-top:5px;color:var(--blue);font-size:.92rem;
+}
+#guidanceOverviewBar strong{flex:1 1 7rem;overflow-wrap:anywhere;line-height:1.2}
+#guidanceOverviewReturn{
+ min-height:46px;max-width:100%;margin:0;padding:7px 14px;overflow-wrap:anywhere;
+ background:#102942;border:1px solid #94caff;border-radius:10px;color:#c5e4ff;font-weight:700;
+}
+#guidanceOverviewReturn:is(:focus-visible,:hover){background:#173c60}
+@media(max-width:600px){
+ .guidance-dialog .guidance-map-wrap:has(#guidanceOverviewBar:not([hidden])) .guidance-map{min-height:208px}
+}

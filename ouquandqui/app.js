@@ -14762,18 +14762,53 @@ function guidanceCamera(g,move){
  g.adjustingCamera=true;
  try{move()}finally{g.adjustingCamera=false}
 }
+// A chosen overview stays put while the fixes advance. The automatic
+// overview used without a fix still follows the first valid position.
+function guidanceWholeRoute(g){return g.overview===true&&!g.follow}
+function guidanceOverviewControls(g){
+ const available=!!(g?.map&&g.model&&!g.sketch&&!g.invalid&&!g.changed);
+ const whole=available&&guidanceWholeRoute(g);
+ $('guidanceOverview').hidden=!available||whole;
+ $('guidanceOverviewBar').hidden=!whole;
+ if(!whole)return;
+ const fix=guidanceCameraLocation(g,Date.now(),document.hidden);
+ const outside=fix&&!g.map.getBounds().contains([fix.point[1],fix.point[0]]);
+ const title=outside?'GPS hors cadre':'Vue d’ensemble';
+ const action=fix?'Recentrer':'Cadrage auto';
+ if($('guidanceOverviewLabel').textContent!==title)$('guidanceOverviewLabel').textContent=title;
+ if($('guidanceOverviewReturn').textContent!==action)$('guidanceOverviewReturn').textContent=action;
+}
+function guidanceShowOverview(){
+ const g=guidance;
+ if(!g?.map||!g.line||g.sketch||document.hidden||$('guidanceMore').hidden||$('guidanceOverview').hidden||!guidanceCurrent(g))return;
+ guidanceBackToMap();
+ const m=g.map;
+ m.stop();g.panning=false;
+ g.returnZoom=m.getZoom();g.follow=false;g.overview=true;
+ guidanceOverviewControls(g);
+ guidanceCamera(g,()=>m.invalidateSize());
+ guidanceFitOverview(g);
+ guidanceMapDraw(g);
+ if(g.map){
+  const button=$('guidanceOverviewReturn');
+  button.focus({preventScroll:true});
+  button.scrollIntoView({block:'nearest'});
+ }
+}
 function guidanceFitOverview(g){
  const m=g.map;
  if(!m||!g.line)return;
  const credits=m.attributionControl.getContainer().offsetHeight;
  guidanceCamera(g,()=>m.fitBounds(g.line.getBounds(),{
-  paddingTopLeft:[24,46],paddingBottomRight:[24,Math.min(credits+16,70)],maxZoom:16,animate:false
+  // Reserve the left edge for Leaflet controls, including on rotation.
+  paddingTopLeft:[guidanceWholeRoute(g)?60:24,46],paddingBottomRight:[24,Math.min(credits+16,70)],maxZoom:16,animate:false
  }));
 }
 function guidanceUpdateFollow(g){
+ guidanceOverviewControls(g);
  const button=$('guidanceFollow');
  button.setAttribute('aria-pressed',String(g.follow));
- button.hidden=!g.model||g.follow||!g.map||g.sketch;
+ button.hidden=!g.model||g.follow||guidanceWholeRoute(g)||!g.map||g.sketch;
  if(button.hidden||g.panning)return;
  const m=g.map,host=m.getContainer();
  const fix=guidanceCameraLocation(g,Date.now(),document.hidden);
@@ -14807,17 +14842,24 @@ function guidanceUpdateFollow(g){
  }
 }
 function guidanceResumeCamera(g){
- if(!g.map||g.sketch)return;
- const focus=document.activeElement===$('guidanceFollow');
- g.map.stop();g.panning=false;g.follow=true;
+ if(!g?.map||g.sketch||document.hidden||!guidanceCurrent(g))return;
+ const whole=guidanceWholeRoute(g),zoom=whole?g.returnZoom:undefined;
+ const focus=whole||document.activeElement===$('guidanceFollow');
+ if(whole)guidanceBackToMap();
+ g.map.stop();g.panning=false;g.follow=true;g.returnZoom=null;
+ if(whole){
+  guidanceOverviewControls(g);
+  guidanceCamera(g,()=>g.map.invalidateSize());
+ }
  // Recheck freshness at activation. A fix may expire between display and tap.
  g.overview=!guidanceCameraLocation(g,Date.now(),document.hidden);
  if(g.overview)guidanceFitOverview(g);
  // This action never restarts GPS or repeats a spoken instruction.
- guidanceMapDraw(g);
+ guidanceMapDraw(g,false,zoom);
+ if(whole)$('guidanceDialog').scrollTop=0;
  if(focus&&g.map)g.map.getContainer().focus({preventScroll:true});
 }
-function guidanceLocateOnMap(g,location){
+function guidanceLocateOnMap(g,location,returnZoom){
  const m=g.map;
  if(g.marker&&g.locationMode!==location?.mode){m.removeLayer(g.marker);g.marker=null}
  if(!location)return;
@@ -14835,7 +14877,7 @@ function guidanceLocateOnMap(g,location){
   }
  }else g.marker.setLatLng(p);
  if(!g.follow)return;
- let zoom=Math.max(15,m.getZoom());
+ let zoom=Math.max(15,returnZoom??m.getZoom());
  if(location.mode==='gps'&&location.reference){
   // Include nearby road context where possible, without drawing a route to it.
   const [x,y]=location.reference;
@@ -14998,6 +15040,7 @@ function guidanceDrawTarget(g,project){
  ring.hidden=false;
 }
 function guidanceRemoveMap(g){
+ guidanceOverviewControls(null);
  for(const host of [$('guidanceMap'),$('guidanceFallback')]){
   delete host.dataset.progress;host.removeAttribute('aria-describedby');
  }
@@ -15036,7 +15079,7 @@ function guidanceOpenMap(g){
  m.on('dragstart movestart zoomstart',()=>{
   if(g.adjustingCamera||g.map!==m)return;
   g.panning=true;$('guidanceMotion').hidden=true;$('guidanceTurnPoint').hidden=true;$('guidancePlacePin').hidden=true;
-  g.follow=false;g.overview=false;
+  g.follow=false;g.overview=false;g.returnZoom=null;
  });
  m.on('moveend',()=>{
   if(g.map!==m||g.adjustingCamera)return;
@@ -15048,7 +15091,7 @@ function guidanceOpenMap(g){
  g.observer=new ResizeObserver(()=>{
   if(g.map!==m)return;
   guidanceCamera(g,()=>m.invalidateSize());
-  if(g.follow&&g.overview)guidanceFitOverview(g);
+  if(g.overview)guidanceFitOverview(g);
   guidanceDrawPins(g);
  });
  g.observer.observe($('guidanceMap'));
@@ -15093,10 +15136,10 @@ function guidanceSketchTrace(svg,points){
   return draw;
  });
 }
-function guidanceMapDraw(g,fit=false){
+function guidanceMapDraw(g,fit=false,returnZoom){
  if(!g.model||g.invalid)return;
  const location=guidanceCameraLocation(g,Date.now(),document.hidden);
- if(location)g.overview=false;
+ if(location&&g.follow)g.overview=false;
  const gpsOnly=location?.mode==='gps';
  $('guidanceLocationKey').hidden=!gpsOnly;
  if(window.L&&!g.sketch){try{
@@ -15114,11 +15157,11 @@ function guidanceMapDraw(g,fit=false){
    guidanceCamera(g,()=>{
     g.map.invalidateSize();
    });
-   if(g.follow&&!location)guidanceFitOverview(g);
+   if(g.overview||g.follow&&!location)guidanceFitOverview(g);
   }
   guidanceTraceDisplay(g,location,$('guidanceMap'),g.mapTrace,p=>[p[1],p[0]]);
   guidanceWaypointLayer(g);
-  guidanceLocateOnMap(g,location);
+  guidanceLocateOnMap(g,location,returnZoom);
   if(g.follow&&!g.overview&&['stop','arrived'].includes(g.state?.status)){
    const [lon,lat]=g.model.ends[g.state.leg].point;
    guidanceCamera(g,()=>g.map.setView([lat,lon],Math.max(15,g.map.getZoom()),{animate:false}));
@@ -16075,7 +16118,8 @@ function adoptRemainingGuidance(g,data,nodes,progress,fix,reason,routeChange,sta
  selectedTollAdoptGuidance(trial,data,fix);
  const before={...g};
  stationRules=remainingStationRules(nodes,stationRules);
- Object.assign(g,data,{routeChange,nodes:nodes,state:null,spoken:null,recalculateFailed:false,lastRaw:null,follow:true,overview:false,
+ const whole=guidanceWholeRoute(g);
+ Object.assign(g,data,{routeChange,nodes:nodes,state:null,spoken:null,recalculateFailed:false,lastRaw:null,follow:!whole,overview:whole,
   tollRevision:trial.tollRevision,tollProgress:trial.tollProgress,stationHold:null,stationEstimate:null,acceptedWindow:null,
   stationRules,hasAddedStation:nodes.some(n=>stationRules.get(guidanceStationKey(n))?.source==='added')});
  guidanceRangeRouteChanged(g,reason);
@@ -16181,6 +16225,7 @@ function bindGuidance(){
   if(e.target!==$('guidanceDialog'))return;
   e.preventDefault();
   if(!$('guidanceScreenBack').hidden)guidanceBackToMap();
+  else if(!$('guidanceOverviewBar').hidden)guidanceResumeCamera(guidance);
   else guidanceClose();
  });
  $('guidanceDialog').addEventListener('close',()=>{if(!$('guidanceDialog').open)guidanceClose()});
@@ -16203,6 +16248,8 @@ function bindGuidance(){
  });
  $('guidancePlaceOpen').addEventListener('click',guidancePlaceOpen);
  $('guidancePlaceClose').addEventListener('click',()=>$('guidancePlaceDialog').close());
+ $('guidanceOverview').addEventListener('click',guidanceShowOverview);
+ $('guidanceOverviewReturn').addEventListener('click',()=>guidanceResumeCamera(guidance));
  $('guidanceFollow').addEventListener('click',()=>{
   if(guidance)guidanceResumeCamera(guidance);
  });

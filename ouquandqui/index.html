@@ -672,6 +672,10 @@
  </button>
  <div id="guidanceMap" class="guidance-map" aria-label="Carte du trajet guidé" hidden></div>
  <div id="guidanceFallback" class="guidance-map" hidden></div>
+ <div id="guidanceOverviewBar" hidden>
+  <strong id="guidanceOverviewLabel">Vue d’ensemble</strong>
+  <button id="guidanceOverviewReturn" class="ghost" type="button" aria-controls="guidanceMap" aria-describedby="guidanceOverviewLabel">Recentrer</button>
+ </div>
  </div>
  <div id="guidanceMapNotice" hidden>
   <span id="guidanceMapMessage" role="status"></span>
@@ -714,6 +718,7 @@
   </div>
  </fieldset>
  <div class="guidance-tools">
+  <button id="guidanceOverview" class="ghost" type="button" aria-controls="guidanceMap" hidden><span aria-hidden="true">🗺️</span> Trajet entier</button>
   <button id="guidanceRangeOpen" class="ghost" type="button" hidden>⛽ Autonomie</button>
   <button id="guidanceDestination" aria-haspopup="dialog" aria-controls="routeBookDialog" class="ghost" type="button">🔎 Destination</button>
   <button id="guidanceBook" aria-haspopup="dialog" aria-controls="routeBookDialog" class="ghost" type="button">📓 Adresses</button>
