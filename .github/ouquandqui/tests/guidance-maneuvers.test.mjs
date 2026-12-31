@@ -156,3 +156,53 @@ test('feuille et guidage • une manœuvre tout droit reste une continuation',()
  assert.equal(m.guidanceItinerary(model)[1].text,model.steps[1].text);
  assert.equal(m.guidanceSpokenAction(model.steps[1]),'continuez tout droit');
 });
+
+const sheet=()=>m.guidanceItinerary(route());
+function compareSheets(left,right,kind,index){
+ const snapshot=JSON.stringify([left,right]),result=m.itineraryDifference(left,right);
+ assert.equal(JSON.stringify(result),JSON.stringify({kind,index}));
+ assert.equal(JSON.stringify([left,right]),snapshot);
+}
+test('comparaison • deux premières consignes communes puis une autre rue',()=>{
+ const a=sheet(),b=sheet();b[2].text='Continuer tout droit · Boulevard Maréchal Foch';
+ compareSheets(a,b,'instruction',2);compareSheets(b,a,'instruction',2);
+});
+test('comparaison • une rue différente au départ reste une indication distincte',()=>{
+ const a=sheet(),b=sheet();b[0].text='Départ · Avenue de la Gare';
+ compareSheets(a,b,'instruction',0);
+});
+test('comparaison • une instruction supplémentaire reste comparée à l’arrivée correspondante',()=>{
+ const a=sheet(),b=sheet();b.splice(-2,1);
+ compareSheets(a,b,'instruction',3);compareSheets(b,a,'instruction',3);
+});
+test('comparaison • les arrondis au mètre, espaces et variantes de casse ne créent pas un écart',()=>{
+ const a=sheet(),b=sheet();b[1].meters+=.02;b[1].text=b[1].text.toUpperCase().replaceAll(' ','  ').normalize('NFD');
+ compareSheets(a,b,'same',-1);
+});
+test('comparaison • le tracé peut varier à indications égales',()=>{
+ const a=sheet(),b=sheet();b[2].meters+=20;
+ compareSheets(a,b,'distance',2);
+});
+test('comparaison • une mention de panneau isolée ne prouve aucune bifurcation',()=>{
+ const a=sheet(),b=sheet();b[2].sign={number:'12a',refs:['A 41'],directions:'Grenoble'};
+ compareSheets(a,b,'panel',2);
+});
+test('comparaison • la consigne passe avant les différences de distance et de panneau',()=>{
+ const a=sheet(),b=sheet();b[1].meters-=5;b[1].sign={number:'',refs:['D 1090'],directions:''};
+ b[3].symbol='↱';b[3].text='Tourner à droite · Rue des Alpes';
+ compareSheets(a,b,'instruction',3);
+});
+test('comparaison • un changement de sens reste visible, même nom de rue',()=>{
+ const a=sheet(),b=sheet();b[1].symbol='↱';b[1].text=a[1].text.replace('gauche','droite');
+ compareSheets(a,b,'instruction',1);
+});
+test('comparaison • jamais de rapprochement à partir de distances absentes ou décroissantes',()=>{
+ for(const bad of [NaN,Infinity,-5,null,0,3]){
+  const a=sheet(),b=sheet();b[2].meters=bad;
+  assert.equal(m.itineraryDifference(a,b),null);assert.equal(m.itineraryDifference(b,a),null);
+ }
+});
+test('comparaison • deux feuilles complètes sont nécessaires',()=>{
+ const a=sheet();
+ for(const b of [null,undefined,[],a.slice(0,2),a.map(r=>({...r,text:' '}))])assert.equal(m.itineraryDifference(a,b),null);
+});

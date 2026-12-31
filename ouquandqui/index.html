@@ -1095,7 +1095,13 @@
 </dialog>
 <dialog id="routeChoiceDialog" aria-labelledby="routeChoiceTitle">
   <div class="dialog-heading"><h2 id="routeChoiceTitle" tabindex="-1">Comparer avant de changer de trajet</h2><button id="routeChoiceClose" class="icon-btn" type="button" aria-label="Fermer sans changer de trajet">×</button></div>
-  <p id="routeChoiceContext" class="note"></p><div id="routeChoiceMetrics"></div><p id="routeChoiceDifference"></p>
+  <p id="routeChoiceDifference"></p>
+  <p id="routeChoiceClue" hidden></p>
+  <div id="routeChoiceMetrics"></div>
+  <details id="routeChoiceInfo"><summary>ⓘ Détails du calcul</summary>
+   <p id="routeChoiceContext" class="note"></p>
+   <p class="note">La comparaison suit l’ordre des consignes. Deux indications peuvent différer même sur une portion de route commune.</p>
+  </details>
   <h3>Après confirmation</h3><ul id="routeChoiceEffects"></ul>
   <div class="dialog-actions route-choice-actions"><button id="routeChoiceCancel" class="ghost" type="button">Conserver le trajet actuel</button><button id="routeChoiceConfirm" class="primary" type="button">Confirmer le trajet</button></div>
 </dialog>

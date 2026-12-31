@@ -8112,8 +8112,67 @@ function renderRouteChoices(){
  $('variantRequest').hidden=!(trip?.choice>0);
  $('routeChoices').innerHTML=choices.length<2?'':`<legend>Comparer les trajets reçus</legend><p class="note">Bleu foncé : trajet retenu. Bleu clair : autres propositions. Les repères T1, T2… correspondent à cette liste. Ouvrir un choix pour comparer avant confirmation.</p>${choices.map((r,i)=>`<button type="button" class="ghost route-choice" data-route-choice="${i}" aria-pressed="${i===trip.choice}" aria-haspopup="dialog"><span class="route-number">T${i+1}</span><span>${escapeHtml(routeChoiceText(r,i))}${i===trip.choice?' · référence actuelle':''}</span></button>`).join('')}`;
 }
+function preparedFor(route,provider){
+ const prepared=preparedDirections.get(route?.geometry);
+ return prepared&&prepared.provider===provider&&prepared.distance===route.distance&&prepared.duration===route.duration?prepared:null;
+}
+function routeChoiceCurrent(op){
+ if(!op||op!==routeChoiceProposal||!$('routeChoiceDialog').open)return false;
+ if(trip!==op.trip||trip.base!==op.base||selectedStop!==op.stop||multiActive!==op.multi||
+    trip.choices?.[op.index]!==op.route||routeChoiceSignature()!==op.signature){
+  closeRouteChoice('Choix périmé : le contexte a changé. Comparer à nouveau les trajets.');
+  return false;
+ }
+ return true;
+}
+function routeChoiceSheets(op){
+ const {trip,index,route}=op,active=trip.choice,provider=trip.routing.provider;
+ const stage=op.stop||op.multi||trip.meetings||selectedTollActive();
+ const current=stage?null:preparedFor(trip.base,provider)?.rows;
+ const proposed=preparedFor(route,provider)?.rows;
+ const comparison=itineraryDifference(current,proposed);
+ const label=$('routeChoiceClue');
+ const headings={instruction:'Première consigne différente',panel:'Mêmes consignes, panneaux renseignés différemment',
+  distance:'Mêmes consignes, distances différentes',same:'Mêmes indications sur les deux feuilles'};
+ label.hidden=!comparison;
+ label.textContent=comparison?headings[comparison.kind]+(comparison.index>=0?' · depuis le départ de chaque trajet':''):'';
+ for(const [side,rows] of [current,proposed].entries()){
+  const number=(side?index:active)+1,card=$('routeChoiceMetrics').children[side];
+  if(!rows){
+   const hint=document.createElement('p');hint.className='note';
+   hint.textContent=!side&&stage?'Feuille du trajet direct écartée pour ce parcours.':'Feuille de route indisponible.';
+   card.append(hint);continue;
+  }
+  const mark=comparison?.index??-1;
+  if(mark>=0){
+   const row=rows[mark],hint=document.createElement('div'),at=document.createElement('strong');
+   hint.className='choice-instruction';at.textContent=itineraryDistance(row.meters);
+   hint.append(at,document.createTextNode(row.text));
+   if(row.sign){
+    const panel=document.createElement('small');
+    panel.textContent=guidanceSignParts(row.sign).map(([,value])=>value).join(' · ');
+    hint.append(panel);
+   }
+   card.append(hint);
+  }
+  const button=document.createElement('button');
+  button.type='button';button.className='ghost';button.dataset.choiceSheet=String(number);
+  button.setAttribute('aria-haspopup','dialog');button.setAttribute('aria-controls','itineraryDialog');
+  button.textContent='Feuille de route T'+number;
+  button.addEventListener('click',()=>{
+   if(document.hidden||busy||$('itineraryDialog').open||!routeChoiceCurrent(op))return;
+   op.reading={rows,number,mark,button};
+   itineraryPage(0);
+  });
+  card.append(button);
+ }
+}
 function closeRouteChoice(message=''){
- const op=routeChoiceProposal;routeChoiceProposal=null;if($('routeChoiceDialog').open)$('routeChoiceDialog').close();
+ const op=routeChoiceProposal;routeChoiceProposal=null;
+ if(op?.reading)itineraryClose();
+ if($('routeChoiceDialog').open)$('routeChoiceDialog').close();
+ $('routeChoiceInfo').open=false;
+ $('routeChoiceMetrics').replaceChildren();$('routeChoiceClue').textContent='';
  if(op){
   const visible=el=>el?.isConnected&&el.getClientRects().length&&!el.closest('[hidden],[inert]')&&!el.disabled;
   const kind=['svg-route-variant','route-variant-marker','map-route-alternative'].find(c=>op.focus?.classList.contains(c));
@@ -8125,9 +8184,10 @@ function closeRouteChoice(message=''){
 function chooseRoute(index,focus=document.activeElement){
  if(busy||!trip||!Number.isInteger(index)||!trip.choices[index]||index===trip.choice)return;
  cancelGps();closeRouteChoice();const r=trip.choices[index],current=selectedStop?.via||trip.base,delta=stationPreviewDelta(current,r);
- routeChoiceProposal={trip,index,route:r,signature:routeChoiceSignature(),focus};
+ routeChoiceProposal={trip,index,route:r,signature:routeChoiceSignature(),focus,base:trip.base,stop:selectedStop,multi:multiActive};
  $('routeChoiceContext').textContent=routingLabel(trip.routing)+' · calcul obtenu le '+new Date(trip.calculatedAt).toLocaleString('fr-FR')+'. Le choix réutilise cette proposition reçue, sans nouveau calcul.';
- $('routeChoiceMetrics').innerHTML=`<section><h3>Trajet actuel${selectedStop?' · avec station':''}</h3><p>${fmt(current.distance/1000,1)} km · ${fmt(current.duration/60,1)} min de conduite</p></section><section><h3>Proposition T${index+1}</h3><p>${fmt(r.distance/1000,1)} km · ${fmt(r.duration/60,1)} min de conduite</p></section>`;
+ $('routeChoiceMetrics').innerHTML=`<section><h3>Trajet actuel · T${trip.choice+1}${selectedStop?' · avec station':''}</h3><p>${fmt(current.distance/1000,1)} km · ${fmt(current.duration/60,1)} min de conduite</p></section><section><h3>Proposition T${index+1}</h3><p>${fmt(r.distance/1000,1)} km · ${fmt(r.duration/60,1)} min de conduite</p></section>`;
+ routeChoiceSheets(routeChoiceProposal);
  const signed=v=>(v>0?'+':'')+fmt(v,1);$('routeChoiceDifference').textContent=`Écart : ${signed(delta.km)} km · ${signed(delta.minutes)} min de conduite. Hors pauses et trafic en direct.`;
  const effects=[];if(compared.length||selectedStop)effects.push('Les stations comparées et l’arrêt choisi seront retirés.');if(trip.meetings||$('meetingPickup').value.trim()||$('meetingDropoff').value.trim())effects.push('Les rencontres et leur brouillon seront retirés de ce trajet direct.');
  effects.push('Les péages liés au trajet précédent devront être vérifiés à nouveau. Leur montant n’est pas supposé nul.');
@@ -8136,8 +8196,7 @@ function chooseRoute(index,focus=document.activeElement){
  $('routeChoiceConfirm').textContent=`Confirmer le trajet ${index+1}`;$('routeChoiceDialog').showModal();$('routeChoiceTitle').focus();
 }
 function adoptRouteChoice(){
- const op=routeChoiceProposal;if(!op||busy)return;
- if(trip!==op.trip||routeChoiceSignature()!==op.signature||trip.choices[op.index]!==op.route){closeRouteChoice('Choix périmé : le contexte a changé. Comparer à nouveau les trajets.');return}
+ const op=routeChoiceProposal;if(busy||$('itineraryDialog').open||!routeChoiceCurrent(op))return;
  const index=op.index;closeRouteChoice();clearRoadChoices();clearComparison();clearMeetingDraft();clearNavigation();
  tollState.enabled=false;tollState.key='';resetTollQuote();clearTableTolls('Nouveau trajet : péages à vérifier.');
  trip.choice=index;trip.base={...trip.choices[index],alternatives:trip.choices.filter((_,i)=>i!==index)};delete trip.meetings;
@@ -12916,6 +12975,25 @@ function guidanceItinerary(model){
  }
  return rows.length>2?rows:null;
 }
+// Compare ordered instructions, not coordinates. A differing row need not
+// be a physical junction: providers can split the same road differently.
+function itineraryDifference(left,right){
+ if(![left,right].every(rows=>Array.isArray(rows)&&rows.length>=3&&rows.every((r,i)=>
+   typeof r?.text==='string'&&r.text.trim()&&Number.isFinite(r.meters)&&r.meters>=0&&(!i?r.meters===0:r.meters>=rows[i-1].meters))))return null;
+ const clean=value=>value.normalize('NFC').trim().replace(/\s+/gu,' ').toLocaleLowerCase('fr-FR');
+ const sign=row=>row.sign?JSON.stringify([row.sign.number,row.sign.refs,clean(row.sign.directions||'')]):'';
+ let panel=-1,distance=-1;
+ for(let i=0;i<Math.min(left.length,right.length);i++){
+  const a=left[i],b=right[i];
+  if(a.symbol!==b.symbol||clean(a.text)!==clean(b.text)||((i===left.length-1)!==(i===right.length-1)))
+   return {kind:'instruction',index:i};
+  if(panel<0&&sign(a)!==sign(b))panel=i;
+  if(distance<0&&Math.round(a.meters)!==Math.round(b.meters))distance=i;
+ }
+ if(panel>=0)return {kind:'panel',index:panel};
+ if(distance>=0)return {kind:'distance',index:distance};
+ return {kind:'same',index:-1};
+}
 function guidanceLegAccess(model,leg,at){
  const measure=guidanceLegMeasure(model,leg,at);
  return measure?measure.legMeters/1000:null;
@@ -16239,8 +16317,11 @@ function itineraryDistance(meters){
  return rounded<1000?rounded+' m':(rounded/1000).toLocaleString('fr-FR',{maximumFractionDigits:3})+' km';
 }
 function itineraryClose(){
- const dialog=$('itineraryDialog');
+ const dialog=$('itineraryDialog'),op=routeChoiceProposal,reading=op?.reading;
+ if(reading)op.reading=null;
  if(dialog.open)dialog.close();
+ if(reading&&routeChoiceCurrent(op))reading.button.focus({preventScroll:true});
+ $('itineraryTitle').textContent='Feuille de route';
  $('itineraryRows').replaceChildren();
  $('itineraryCaption').textContent=$('itineraryCounter').textContent='';
 }
@@ -16250,25 +16331,33 @@ function guidanceDiscardItinerary(g){
  if(g)g.itinerary=null;
 }
 function itineraryPage(delta){
- const dialog=$('itineraryDialog'),g=guidance;
- if(!guidanceCurrent(g)||!g.itinerary||g.model||g.loading||!g.paused||g.watch!==null||document.hidden||
-    $('guidancePreview').hidden||$('previewItinerary').hidden){
+ const dialog=$('itineraryDialog'),g=guidance,op=routeChoiceProposal,reading=op?.reading;
+ if(delta===0?dialog.open:!dialog.open)return;
+ if(document.hidden||(reading?!routeChoiceCurrent(op):
+   !guidanceCurrent(g)||!g.itinerary||g.model||g.loading||!g.paused||g.watch!==null||
+   $('guidancePreview').hidden||$('previewItinerary').hidden)){
   itineraryClose();return;
  }
- if(delta===0?dialog.open:!dialog.open)return;
- const rows=g.itinerary,pages=Math.ceil(rows.length/itineraryPageSize);
- const page=delta===0?0:g.itineraryPage+delta;
+ const owner=reading||g,rows=reading?reading.rows:g.itinerary,pages=Math.ceil(rows.length/itineraryPageSize);
+ const mark=reading?.mark??-1;
+ const page=delta===0?Math.floor(Math.max(0,mark)/itineraryPageSize):owner.itineraryPage+delta;
  if(page<0||page>=pages)return;
- g.itineraryPage=page;
+ owner.itineraryPage=page;
  const start=page*itineraryPageSize,list=$('itineraryRows');
- const variant=trip.choices?.length>1?'Trajet T'+(trip.choice+1)+' · ':'';
+ const number=reading?.number??(trip.choices?.length>1?trip.choice+1:0);
+ const variant=number?'Trajet T'+number+' · ':'';
+ $('itineraryTitle').textContent='Feuille de route'+(reading?' T'+number:'');
  $('itineraryCaption').textContent=variant+'Distances depuis le départ routier';
  list.start=start+1;
- list.replaceChildren(...rows.slice(start,start+itineraryPageSize).map(row=>{
+ list.replaceChildren(...rows.slice(start,start+itineraryPageSize).map((row,offset)=>{
   const item=document.createElement('li'),symbol=document.createElement('span');
   symbol.setAttribute('aria-hidden','true');symbol.textContent=row.symbol;
   const label=document.createElement('div'),distance=document.createElement('strong');
   distance.textContent=itineraryDistance(row.meters);
+  if(start+offset===mark){
+   item.className='choice-highlight';
+   distance.textContent+=' · Indication comparée';
+  }
   label.append(distance,document.createTextNode(row.text));
   if(row.sign){
    const sign=document.createElement('span');
@@ -16282,11 +16371,16 @@ function itineraryPage(delta){
  $('itineraryNext').disabled=page===pages-1;
  $('itineraryCounter').textContent='Page '+(page+1)+' / '+pages;
  if(delta===0){
-  if(g.voiceRequest?.kind==='test')guidanceSilence(g);
+  if(!reading&&g.voiceRequest?.kind==='test')guidanceSilence(g);
   dialog.showModal();
  }
  const content=$('itineraryContent');
  content.scrollTop=0;content.focus({preventScroll:true});
+ const highlighted=list.querySelector('.choice-highlight');
+ if(highlighted){
+  const area=content.getBoundingClientRect(),row=highlighted.getBoundingClientRect();
+  if(row.bottom>area.bottom)content.scrollTop=Math.max(0,row.top-area.top-6);
+ }
 }
 function prepareGuidancePreview(owner){
  const {nodes,route}=owner;
@@ -16327,8 +16421,8 @@ function guidanceOpen(){
  $('guidanceTitle').textContent='Guidage';
  const g=guidance={offline:navigator.onLine===false,reconnectedAt:null,tilesSuspended:false,tollRevision:crypto.randomUUID(),tollProgress:null,trigger:document.activeElement,owner,nodes:structuredClone(owner.nodes),binding,model:null,paused:true,watch:null,watchEpoch:0,wakeEpoch:0,wakeJob:null,epoch:0,follow:true,loading:false,invalid:false,lastRecalculate:-Infinity,recalculateFailed:false,map:null,wake:null,state:null};
  if(!binding.prepared.plan&&!owner.toll&&!selectedStop&&!trip?.meetings&&owner.nodes.length===2){
-  const prepared=preparedDirections.get(trip?.base?.geometry);
-  if(prepared&&prepared.provider===owner.routing.provider&&prepared.distance===owner.route.distance&&prepared.duration===owner.route.duration){
+  const prepared=preparedFor(trip?.base,owner.routing.provider);
+  if(prepared){
    g.voiceExample=prepared.example;
    g.itinerary=prepared.rows;
   }

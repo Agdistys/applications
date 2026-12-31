@@ -157,6 +157,27 @@ button,summary{min-height:44px;min-width:44px;white-space:normal;overflow-wrap:a
 dialog{max-width:calc(100% - 24px);overflow-wrap:anywhere;scroll-padding-block:calc(var(--dialog-heading-height,70px) + 12px) 24px;overscroll-behavior:contain}
 dialog input,dialog select,dialog button{scroll-margin-block:12px}
 .station-preview-actions,.route-choice-actions{position:static}
+#routeChoiceDialog .dialog-heading{margin-bottom:4px;align-items:center}
+#routeChoiceTitle{font-size:1.15rem;line-height:1.2}
+#routeChoiceClose{min-width:44px;min-height:44px}
+#routeChoiceDifference{margin:4px 0 12px;font-size:.925rem}
+#routeChoiceClue{margin:0 0 8px;color:#ffcf74;font-weight:650;font-size:.925rem}
+#routeChoiceMetrics section{display:flex;flex-direction:column;gap:6px;min-width:0;overflow-wrap:anywhere;border-top:3px solid #4988ea}
+#routeChoiceMetrics section+section{border-top-color:#a6ddff}
+#routeChoiceMetrics h3,#routeChoiceMetrics p{margin:0;line-height:1.35}
+#routeChoiceMetrics h3{font-size:1rem}
+#routeChoiceMetrics p{font-size:.875rem;color:var(--muted)}
+.choice-instruction{line-height:1.36;border-top:1px solid var(--line);padding:6px 0}
+.choice-instruction strong,.choice-instruction small{display:block}
+.choice-instruction strong{color:#ffcf74;font-variant-numeric:tabular-nums;font-size:.875rem}
+.choice-instruction small{margin-top:3px;color:var(--muted)}
+#routeChoiceMetrics button{min-height:44px;max-width:100%;margin-top:auto;white-space:normal;overflow-wrap:anywhere;font-size:.9rem}
+#routeChoiceInfo summary{display:flex;align-items:center;min-height:44px}
+#routeChoiceEffects{padding-inline-start:1.35em}
+#itineraryRows .choice-highlight{border-left:3px solid #ffcf74;padding-inline:8px;background:#102942;color:white}
+@media(max-height:460px){
+ #routeChoiceDialog .dialog-heading{position:static}
+}
 .tabs{flex-wrap:wrap}.tabs button{flex:1 1 8rem}
 .settings,.two-fields,.dimension-fields,.summary,.transit-fields,.ride-counts,.road-fields,.prepared-compare-grid{min-width:0}
 .settings>*,.two-fields>*,.dimension-fields>*{min-width:0}
