@@ -13178,7 +13178,7 @@ function pausedItinerary(model,state,raw,now,paid){
 // Match each visible instruction to its ordered vertex on the validated
 // shape. Road distances are rounded by the provider and cannot locate a turn.
 // Neither the points nor the vertex numbers go in a saved trip.
-function itineraryMarkers(model,rows){
+function itineraryMarkers(model,rows,firstLeg=0){
  const offsets=model.traceOffsets;
  if(!rows||!offsets||offsets.length!==model.points.length)return null;
  const marks=[];
@@ -13187,19 +13187,23 @@ function itineraryMarkers(model,rows){
   if(!guidanceStepVisible(model,step))continue;
   while(vertex<offsets.length&&offsets[vertex]<step.at)vertex++;
   if(offsets[vertex]!==step.at||guidanceMeters(model.points[vertex],step.point)>2)return null;
-  marks.push({vertex,point:step.point});
+  // Keep the vertex cursor on the original shape, even for an excerpt
+  // starting after a stop or on a second visit to the same crossing.
+  if(step.leg>=firstLeg)marks.push({vertex,point:step.point});
  }
  return marks.length===rows.length?marks:null;
 }
 // Reading aids follow the exact array of instructions and disappear with it.
 // Keep the original trace order, including repeated visits to a junction.
 const sheetDiagrams=new WeakMap();
-function sheetDiagramIndex(model,rows,marks=itineraryMarkers(model,rows)){
+function sheetDiagramIndex(model,rows,marks=itineraryMarkers(model,rows),firstLeg=0){
+ if(!Number.isInteger(firstLeg)||firstLeg<0||!model.ends[firstLeg])return null;
  if(!marks||!rows?.length||marks.length!==rows.length)return null;
  const points=model.points;
  if(points.some(p=>!Number.isFinite(p?.[0])||!Number.isFinite(p?.[1])||
     Math.abs(p[0])>180||Math.abs(p[1])>85))return null;
- const steps=model.steps.filter(s=>guidanceStepVisible(model,s));
+ const steps=model.steps.filter(s=>s.leg>=firstLeg&&guidanceStepVisible(model,s));
+ if(steps[0]?.leg!==firstLeg||steps[0].type!=='depart'||steps.length!==rows.length)return null;
  const entries=[];
  let group;
  for(const [i,step] of steps.entries()){
@@ -13207,7 +13211,10 @@ function sheetDiagramIndex(model,rows,marks=itineraryMarkers(model,rows)){
   if(!mark||!row||row.index!==undefined&&model.steps[row.index]!==step||
      row.leg!==undefined&&row.leg!==leg||!Number.isFinite(mark.vertex)||
      !(guidanceMeters(points[mark.vertex],mark.point)<=2))return null;
-  if(type==='depart')group={leg,start:mark.vertex,first:i};
+  if(type==='depart'){
+   if(group&&(group.last!==i-1||leg!==group.leg+1))return null;
+   group={leg,start:mark.vertex,first:i};
+  }
   if(!group||group.leg!==leg||group.last!==undefined||i&&mark.vertex<marks[i-1].vertex)return null;
   const entry={group,mark};
   if(type==='arrive'){
@@ -13225,10 +13232,11 @@ function sheetDiagramIndex(model,rows,marks=itineraryMarkers(model,rows)){
  if(entries.length!==rows.length||group?.last!==entries.length-1||group.leg!==model.ends.length-1)return null;
  return {points,entries};
 }
-function indexSheet(model,rows){
+function indexSheet(model,rows,firstLeg=0){
+ sheetDiagrams.delete(rows);
  try{
-  const marks=itineraryMarkers(model,rows);
-  const data=sheetDiagramIndex(model,rows,marks);
+  const marks=itineraryMarkers(model,rows,firstLeg);
+  const data=sheetDiagramIndex(model,rows,marks,firstLeg);
   if(data)sheetDiagrams.set(rows,data);
   return marks;
  }catch{return null}
@@ -16723,7 +16731,9 @@ function readPausedSheet(event){
     !pausedSheetAvailable(g)||event.currentTarget!==stoppedSheetButton(g)||
     (g.pauseSheet.afterStop&&!$('guidanceInfo').open)||!guidanceCurrent(g)||
     g.fuel||g.bookPanel||g.sheet||g.skip||g.rangeJob||$('guidanceRangeDialog').open)return;
- g.pauseSheet.reading=true;
+ const sheet=g.pauseSheet;
+ indexSheet(sheet.model,sheet.rows,sheet.leg+(sheet.afterStop?1:0));
+ sheet.reading=true;
  itineraryPage(0);
 }
 // Only an explicit press can request missing instructions. The preview
@@ -16814,6 +16824,7 @@ function closeSheetMap(restore=true){
  const saved=sheetMapView;
  sheetMapView=null;
  const modal=$('sheetMap');
+ $('sheetMapTitle').textContent='Sur le tracé';
  if(modal.open)modal.close();
  $('sheetMapPicture').replaceChildren();$('sheetMapPicture').removeAttribute('aria-label');
  for(const id of ['sheetMapDistance','sheetMapCue','sheetMapPanel','sheetMapNote'])$(id).textContent='';
@@ -16829,6 +16840,12 @@ function checkSheetMap(view){
  if(document.hidden||!$('itineraryDialog').open||!view.button.isConnected)return false;
  const op=routeChoiceProposal,g=guidance;
  if(view.owner===op?.reading)return routeChoiceCurrent(op);
+ if(view.owner===g?.pauseSheet&&view.owner.reading){
+  if(view.rows!==view.owner.rows)return false;
+  if(pausedSheetAvailable(g)&&guidanceCurrent(g))return true;
+  discardPausedSheet(g);
+  return false;
+ }
  if(view.owner!==g||!guidanceCurrent(g)||g.loading||!g.paused||g.model||g.watch!==null||
     g.itinerary!==view.rows||$('guidancePreview').hidden)return false;
  if(!stageSheetStampValid(g)){expireStageSheet(g);return false}
@@ -16850,6 +16867,9 @@ function showSheetMap(view){
  if(sheetMapView||$('sheetMap').open||!drawSheetMap(view,false))return;
  const {index,rows,legs,number}=view,row=rows[index];
  const entry=sheetDiagrams.get(rows).entries[index],group=entry.group;
+ const pause=view.owner===guidance?.pauseSheet?view.owner:null;
+ if(pause)$('sheetMapTitle').textContent=pause.afterStop?'Après l’arrêt':
+  pause.mark===index?'Repère avant la pause':'Feuille en pause';
  const label=legs>1?'Étape '+(group.leg+1)+'/'+legs+' · ':number?'Trajet T'+number+' · ':'';
  $('sheetMapDistance').textContent=label+itineraryDistance(row.meters)+' · Indication '+
   (index-group.first+1)+'/'+(group.last-group.first+1);
@@ -16866,7 +16886,7 @@ function showSheetMap(view){
   if(end.offset>25)note+=' Environ '+Math.round(end.offset)+' m à vol d’oiseau jusqu’au lieu indiqué.';
   if(station)note+=' Accès aux pompes à vérifier.';
  }
- $('sheetMapNote').textContent=note;
+ $('sheetMapNote').textContent=(pause?'GPS en pause. ':'')+note;
  view.scroll=$('itineraryContent').scrollTop;
  sheetMapView=view;$('sheetMap').showModal();
  $('sheetMapBody').scrollTop=0;$('sheetMapBody').focus({preventScroll:true});
@@ -16876,7 +16896,9 @@ function sheetMapButton(owner,rows,index,legs,number){
  button.type='button';button.className='sheet-locate';
  button.setAttribute('aria-haspopup','dialog');button.setAttribute('aria-controls','sheetMap');
  const row=rows[index],label='Situer '+(legs>1?'étape '+(row.leg+1)+', ':'')+itineraryDistance(row.meters)+' · '+row.text;
- button.title='Situer sur le tracé';button.setAttribute('aria-label',label);
+ const historical=owner===guidance?.pauseSheet&&index===owner.mark;
+ button.title='Situer sur le tracé';
+ button.setAttribute('aria-label',label+(historical?' · Repère avant la pause':''));
  button.innerHTML='<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z M9 3v15 M15 6v15"/></svg>';
  button.addEventListener('click',()=>showSheetMap({owner,rows,index,button,legs,number}));
  return button;
@@ -16892,7 +16914,10 @@ function itineraryClose(){
  cancelStageSheet(guidance);
  const dialog=$('itineraryDialog'),op=routeChoiceProposal,reading=op?.reading;
  const stopped=guidance?.pauseSheet?.reading;
- if(stopped)guidance.pauseSheet.reading=false;
+ if(stopped){
+  sheetDiagrams.delete(guidance.pauseSheet.rows);
+  guidance.pauseSheet.reading=false;
+ }
  if(reading)op.reading=null;
  if(dialog.open)dialog.close();
  if(reading&&routeChoiceCurrent(op))reading.button.focus({preventScroll:true});
@@ -16955,7 +16980,7 @@ function itineraryPage(delta,loaded=false){
    label.append(paid);
   }
   item.append(symbol,label);
-  if(!pause&&sheetDiagrams.has(rows))item.append(sheetMapButton(owner,rows,start+offset,legs,number));
+  if(sheetDiagrams.has(rows))item.append(sheetMapButton(owner,rows,start+offset,legs,number));
   return item;
  }));
  $('itineraryPager').hidden=pages===1;

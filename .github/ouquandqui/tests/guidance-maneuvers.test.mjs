@@ -616,3 +616,66 @@ test('repère de feuille • la vue à un tracé ne se confond pas avec la compa
  assert.equal(m.itineraryPlan([line],'both'),null);assert.equal(m.itineraryPlan([line],'all'),null);
  assert.equal(m.itineraryPlan([line,line],'leg'),null);assert.equal(m.itineraryPlan([line,line],'turn'),null);
 });
+
+// A stopped reader sees the current or next leg on the loaded geometry.
+// Distances here refer to the road leg, never to the last GPS fix.
+for(const provider of ['osrm','ign']){
+ const pts=[start,point(100,50),point(240,260),end];
+ const staged=()=>m.guidanceModel(road(pts,provider),provider,nodes(pts));
+ test('lecture au repos • '+provider+' • pause après la première étape, mêmes sommets dans les deux feuilles',()=>{
+  const model=staged(),snapshot=JSON.stringify(model);
+  const a=m.afterStopItinerary(model,{status:'stop',leg:0});
+  const b=m.pausedItinerary(model,{status:'paused',leg:1});
+  assert.equal(a.mark,-1);assert.equal(b.mark,-1);
+  assert.equal(a.rows.length,6);assert.equal(b.rows.length,6);
+  for(const rows of [a.rows,b.rows]){
+   const marks=m.indexSheet(model,rows,1);
+   const data=m.sheetDiagramIndex(model,rows,marks,1);
+   assert.equal(data.entries[0].group.leg,1);
+   assert.equal(data.entries[0].mark.vertex,2);
+   assert.equal(data.entries.at(-1).group.leg,2);
+   assert.equal(rows[0].meters,0);assert.equal(rows[3].meters,0);
+   assert.equal(m.sheetDiagram(data,0,true).plots[0].path.length,3);
+  }
+  assert.equal(JSON.stringify(model),snapshot);
+ });
+ test('lecture au repos • '+provider+' • dernière étape, aucune indication des étapes passées',()=>{
+  const model=staged(),rows=m.afterStopItinerary(model,{status:'stop',leg:1}).rows;
+  const marks=m.indexSheet(model,rows,2),data=m.sheetDiagramIndex(model,rows,marks,2);
+  assert.equal(data.entries.length,3);assert.equal(marks[0].vertex,4);
+  assert.equal(data.entries[0].endpoint.kind,'station');
+  assert.equal(data.entries.at(-1).endpoint.kind,'end');
+  assert.equal(m.sheetDiagram(data,3),null);
+  for(const i of [0,1,-1,2.1,3])assert.equal(m.indexSheet(model,rows,i),null);
+ });
+ test('lecture au repos • '+provider+' • station en retrait, départ routier et lieu distincts',()=>{
+  const ns=nodes(pts);ns[1].point=point(100,98).reverse();
+  const model=m.guidanceModel(road(pts,provider),provider,ns);
+  const {rows}=m.afterStopItinerary(model,{status:'stop',leg:0});
+  const first=m.sheetDiagramIndex(model,rows,m.indexSheet(model,rows,1),1).entries[0];
+  assert.equal(Math.round(first.endpoint.offset),48);assert(!first.endpoint.arrival);
+  assert.match(rows[0].text,/48 m de la station/);
+  assert.equal(JSON.stringify(first.mark.point),JSON.stringify(pts[1]));
+ });
+ test('lecture au repos • '+provider+' • seconde visite du même carrefour au départ de la troisième étape',()=>{
+  const loop=[start,pts[1],start,point(0,-95)];
+  const model=m.guidanceModel(road(loop,provider),provider,nodes(loop));
+  const rows=m.afterStopItinerary(model,{status:'stop',leg:1}).rows;
+  const marks=m.indexSheet(model,rows,2),data=m.sheetDiagramIndex(model,rows,marks,2);
+  assert.equal(marks[0].vertex,4);
+  const departure=m.sheetDiagram(data,0).plots[0];
+  close(departure.arrow[2],90);assert.equal(departure.path.length,2);
+ });
+ test('lecture au repos • '+provider+' • aucune carte partielle si le tracé ou les étapes divergent',()=>{
+  const model=staged(),{rows}=m.afterStopItinerary(model,{status:'stop',leg:0});
+  assert(m.indexSheet(model,rows,1));
+  assert.equal(m.indexSheet(model,rows.slice(1),1),null);
+  const marks=m.itineraryMarkers(model,rows,1);
+  const broken=structuredClone(rows);broken[0].index=0;
+  assert.equal(m.sheetDiagramIndex(model,broken,marks,1),null);
+  broken[0]=rows[0];broken.at(-1).leg=0;
+  assert.equal(m.sheetDiagramIndex(model,broken,marks,1),null);
+  model.traceOffsets=null;assert.equal(m.indexSheet(model,rows,1),null);
+  assert.equal(rows.length,6);
+ });
+}
