@@ -67,7 +67,7 @@ test('pas de voix sur un état douteux, un autre tronçon ou une manœuvre loint
 });
 
 test('abréviations observées sur les tracés archivés • seule la forme orale change',()=>{
- for(const [road,spoken] of [['AV DE VERDUN','avenue DE VERDUN'],['Bd. du Port','boulevard du Port'],['D1090','D 1090'],['A41','A 41'],['AVIGNON','AVIGNON'],['BD','BD']]){
+ for(const [road,spoken] of [['AV DE VERDUN','avenue de Verdun'],['Bd. du Port','boulevard du Port'],['D1090','D 1090'],['A41','A 41'],['AVIGNON','AVIGNON'],['BD','BD']]){
   assert.equal(m.guidanceSpokenRoad(road),spoken);
  }
 });
@@ -547,4 +547,42 @@ test('voies • ne pas devancer le carrefour précédent quand la précision le 
  const target={lanes:plan,at:390,leg:0};
  assert.equal(m.guidanceLaneHint(target,s,300),null);
  assert.equal(m.guidanceLaneHint(target,{...s,projectedAt:plan.from+8,progress:plan.from+8},300),plan);
+});
+
+test('voies françaises • initiales, majuscules et dates prononcées dans leur contexte',()=>{
+ for(const [road,spoken] of [['R GABRIEL DIDIER','rue Gabriel Didier'],['AV DU 8 MAI 1945','avenue du 8 mai 1945'],['R. DE L’ÉGLISE','rue de l’Église'],['RTE DE SAINT-ÉTIENNE','route de Saint-Étienne'],['Boulevard DES ÉRABLES','boulevard des Érables']])
+  assert.equal(m.guidanceSpokenRoad(road),spoken);
+});
+test('les références, sigles et noms ambigus restent reconnaissables',()=>{
+ for(const name of ['R 42','RD 53','SNCF','R A','AVIGNON','route D 1085','rue du CHU','place de la SNCF','avenue Louis XIV','quai de l’UNESCO','rue de McArthur','avenue du 11 novembre 1918'])
+  assert.equal(m.guidanceSpokenRoad(name),name);
+});
+test('la voie originale reste affichable et la proximité garde son annonce courte',()=>{
+ const step={...turn,road:'R GABRIEL DIDIER'};
+ assert.equal(cue({step}).text,'Dans 100 mètres, tournez à gauche, rue Gabriel Didier.');
+ assert.doesNotMatch(cue({step,distance:10,at:16000,previous:cue({step,distance:80})}).text,/Gabriel|GABRIEL/);
+ assert.equal(step.road,'R GABRIEL DIDIER');
+});
+const example=(...steps)=>m.guidanceExample({steps,ends:[{at:500},{at:900}]});
+test('exemple • une décision du trajet, sans distance supposée ni texte du panneau',()=>{
+ assert.equal(example({...turn,type:'depart',at:0},{...turn,type:'new name'}, {...turn,sign:{label:'Autre destination'},road:'AV DE VERDUN'}),'Exemple du trajet. Tournez à gauche, avenue de Verdun.');
+});
+test('exemple • aucune phrase inventée pour les lignes droites, arrêts ou étapes suivantes',()=>{
+ assert.equal(example({...turn,type:'depart'},{...turn,modifier:'straight'},{...turn,type:'arrive'},{...turn,leg:1},{...turn,at:500}),'');
+});
+test('exemple • rond-point et numéro de sortie',()=>{
+ assert.equal(example({...turn,type:'roundabout',exit:3,road:'D1090'}),'Exemple du trajet. Au rond-point, prenez la sortie numéro 3, D 1090.');
+});
+test('exemple • seuls les noms courts lisibles sont prononcés',()=>{
+ for(const road of [null,'','RUE '.repeat(20),'<speak>destination</speak>'])assert.equal(example({...turn,road}),'Exemple du trajet. Tournez à gauche.');
+});
+test('OSRM et IGN • mêmes mots à partir des instructions vérifiées, source intacte',()=>{
+ for(const provider of ['osrm','ign']){
+  const r=road([start,end],provider),s=r.legs[0].steps[1];
+  (provider==='ign'?s.attributes:s).name='AV DU 8 MAI 1945';
+  const before=JSON.stringify(r),model=m.guidanceModel(r,provider,[start,end].map(p=>({point:[...p].reverse()})));
+  assert.equal(m.guidanceExample(model),'Exemple du trajet. Tournez à gauche, avenue du 8 mai 1945.');
+  assert.match(model.steps[1].text,/AV DU 8 MAI 1945/);
+  assert.equal(JSON.stringify(r),before);
+ }
 });

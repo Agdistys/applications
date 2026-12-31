@@ -774,6 +774,10 @@
  <p class="note">Avec le son activé, « Réécouter » apparaît dans le bandeau quand le GPS indique un arrêt. La distance est actualisée à chaque écoute.</p>
  <div id="voiceEditor">
  <div class="two-fields"><div><label for="guidanceVoiceSelect">Voix française sur cet appareil</label><div class="voice-value"><select id="guidanceVoiceSelect"></select><span aria-hidden="true"></span></div></div><div><label for="guidanceVoiceRate">Débit de la voix</label><div class="voice-value"><select id="guidanceVoiceRate"><option value="0.9">Plus posé</option><option value="1" selected>Normal</option><option value="1.1">Plus rapide</option></select><span aria-hidden="true"></span></div></div></div>
+ <div id="guidanceRouteSample" hidden>
+  <p id="guidanceRouteText" class="note"></p>
+  <button id="guidanceRouteTest" type="button" class="ghost" aria-describedby="guidanceRouteText">▶ Écouter à l’arrêt</button>
+ </div>
  <label for="guidanceVoiceSample">Phrase d’essai</label>
  <div class="voice-value"><select id="guidanceVoiceSample">
   <option value="turn">Un virage</option>
