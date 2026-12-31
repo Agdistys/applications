@@ -372,3 +372,62 @@ test('transition • une sortie franchie reste effacée pendant un court recul d
   assert.equal(m.guidanceCue(model,passed,null,10000,true),null);
  }
 });
+
+function signedStep(fields={},type='turn',provider='osrm'){
+ const path=road([start,end],provider);
+ const step=path.legs[0].steps[1];
+ Object.assign(step,fields);(step.maneuver||step.instruction).type=type;
+ return m.guidanceModel(path,provider,[start,end].map(([x,y])=>({point:[y,x]}))).steps[1];
+}
+test('panneau • les trois champs explicites restent indépendants du texte parlé',()=>{
+ const base=signedStep({},'off ramp');
+ const step=signedStep({ref:'A7',exits:'12a',destinations:'Orange, Nîmes'},'off ramp');
+ assert.deepEqual(structuredClone(step.sign),{number:'12a',refs:['A 7'],directions:'Orange, Nîmes'});
+ assert.equal(step.text,base.text);assert.equal(cue({step}).text,cue({step:base}).text);
+});
+test('panneau • pas de référence dédoublée ni de collision A 7 et A 70',()=>{
+ const step=signedStep({ref:'A 7; a7; D 5B',name:'A 70 (D5B)'});
+ assert.deepEqual(Array.from(step.sign.refs),['A 7']);
+ assert.equal(signedStep({ref:'D1090',name:'Boulevard (D 1090)'}).sign,undefined);
+ assert.equal(signedStep({ref:'E15',destinations:'E 15'}).sign.directions,'');
+});
+test('panneau • les numéros de sortie complexes ou ambigus restent omis',()=>{
+ for(const exits of [0,null,'A 43','12/13','5;6','12 - 13','?','2\n3'])
+  assert.equal(signedStep({exits},'off ramp').sign,undefined);
+ assert.equal(signedStep({name:'Sortie n° 12.1',exits:'12.1'},'off ramp').sign,undefined);
+ assert.equal(signedStep({exits:'12.1'},'off ramp').sign.number,'12.1');
+ assert.equal(signedStep({exits:'14'},'fork').sign,undefined);
+});
+test('panneau • aucun numéro routier sur la seule foi d’un rond-point',()=>{
+ const step={maneuver:{type:'roundabout',exit:3},exits:'6'};
+ assert.equal(m.guidanceSignpost(step,'osrm'),null);
+ for(const type of ['exit roundabout','rotary','exit rotary','roundabout turn'])
+  assert.equal(m.guidanceSignpost({...step,maneuver:{type,exit:3}},'osrm'),null);
+});
+test('panneau • ignorer les données facultatives invalides sans perdre le tracé',()=>{
+ for(const destinations of [null,'null','undefined','?','N/A','75','Paris\u202e','<b>Est</b>',[],'a'.repeat(481)]){
+  const step=signedStep({destinations,ref:'D 8'});
+  assert.equal(step.sign.directions,'');assert.equal(step.sign.refs[0],'D 8');
+ }
+ for(const ref of ['D','D 12345','N 12, A 8','D 1;D 2;D 3;D 4',{},['A 8']])
+  assert.equal(signedStep({ref}).sign,undefined);
+});
+test('panneau • aucune invention depuis une autre source ou un arrêt',()=>{
+ const step={ref:'N 87',exits:'7',destinations:'Paris',maneuver:{type:'off ramp'}};
+ for(const type of ['depart','arrive'])assert.equal(m.guidanceSignpost({...step,maneuver:{type}},'osrm'),null);
+ for(const provider of ['ign','ors-selected','autre'])assert.equal(m.guidanceSignpost(step,provider),null);
+ assert.equal(signedStep(step,'turn','ign').sign,undefined);
+});
+test('panneau • conserver accents, apostrophes et noms de destinations en entier',()=>{
+ const label='L’Île-d’Abeau, Saint-Quentin-Fallavier';
+ assert.equal(signedStep({destinations:'  '+label+'  '}).sign.directions,label);
+ assert.equal(signedStep({name:label,destinations:label}).sign,undefined);
+});
+test('panneau • la réécoute et les annonces enchaînées restent identiques',()=>{
+ const plain=signedStep(),signed=signedStep({ref:'D 8',destinations:'Ville 1, Ville 2, Ville 3'});
+ const state={status:'active',leg:0,next:{index:0,distance:74},last:{at:2000,speed:0}};
+ const read=(first,manual)=>m.guidanceCue({steps:[first,{...turn,at:first.at+55,modifier:'right'}],ends:[{at:1100,node:{}}]},state,null,2000,manual)?.text;
+ for(const manual of [true,false]){
+  assert.ok(read(plain,manual));assert.equal(read(plain,manual),read(signed,manual));
+ }
+});
