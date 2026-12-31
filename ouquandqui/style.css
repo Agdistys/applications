@@ -1376,6 +1376,15 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 
 /* Access to a prepared stop is checked before the first GPS request. */
 #guidanceAccess{scroll-margin-block:96px 24px;line-height:1.5}
+#guidanceAccessChanges{margin-block:8px 14px;min-width:0;line-height:1.42;overflow-wrap:anywhere}
+#guidanceAccessChanges>div{margin-top:12px}
+#guidanceAccessChanges dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:10px;margin:6px 0}
+#guidanceAccessChanges dl>div{padding:9px 12px;border-left:3px solid var(--line);background:var(--panel)}
+#guidanceAccessChanges dl>div+div{border-color:var(--gold)}
+#guidanceAccessChanges dt{color:var(--muted);font-size:.92em;font-weight:650}
+#guidanceAccessChanges dd{margin:0}
+#guidanceAccessChanges p{margin:5px 0 0}
+#guidanceAccessChanges b,#guidanceAccessChanges span{display:block}
 #guidanceAccess:focus{outline:2px solid currentColor;outline-offset:2px}
 #guidanceDialog:has(#guidanceAccess:not([hidden])) #guidanceStart{white-space:normal;overflow-wrap:anywhere;line-height:1.35;height:auto;min-height:48px}
 @media(max-width:36rem){

@@ -818,3 +818,53 @@ test('avant le départ • section payante choisie, même accès et indications 
  ref.selectedTollStop.point.reverse();assert.equal(f.plan(),null);ref.selectedTollStop.point.reverse();
  ref.legs[1].steps=[];assert.equal(f.plan(),null);
 });
+
+function departureCheckFixture(provider='osrm',place=1,meeting=false){
+ const f=previewAccess(provider,place,meeting),{station,nodes}=f.plan();
+ const initial=f.read(),terms={id:'s',directions:{station,initial}};
+ const read=(access=null,route=f.ref)=>m.departureCueCheck(terms,nodes,
+  {model:m.guidanceModel(route,provider,nodes),route},access);
+ return {f,terms,initial,nodes,read};
+}
+for(const provider of ['osrm','ign']){
+ test('vérification avant GPS • '+provider+' • mêmes indications et écarts d’arrondi',()=>{
+  const {initial,read}=departureCheckFixture(provider);
+  initial.after.turns[0].distance+=2;
+  assert.equal(read(),null);
+  initial.after.turns[0].distance+=.01;
+  const r=read();assert.equal(r.kind,'review');assert.equal(r.directions.sides.join(','),'after');
+ });
+ test('vérification avant GPS • '+provider+' • aucun extrait, réserve inchangée',()=>{
+  const prior={kind:'blocked',reasons:['km']};
+  assert.equal(m.departureCueCheck(null,null,null,null),null);
+  assert.equal(m.departureCueCheck({id:'s'},[],null,prior),prior);
+  const {read}=departureCheckFixture(provider);assert.equal(read(prior),prior);
+ });
+ for(const place of [1,2,3])test('vérification avant GPS • '+provider+' • accès parmi les rencontres '+place,()=>{
+  const {initial,read,terms}=departureCheckFixture(provider,place,true);
+  initial.before.turns[0].uturn=true;
+  const before=JSON.stringify(terms),r=read();
+  assert.equal(r.directions.sides.join('/'),'before');assert.equal(r.kind,'review');assert.equal(JSON.stringify(terms),before);
+  const prior={kind:'blocked',reasons:['window']};assert.equal(read(prior).kind,'blocked');
+  assert.equal(read(prior).access,prior);
+ });
+ test('vérification avant GPS • '+provider+' • identité et position de la station non interchangeables',()=>{
+  for(const change of [{lat:45},{id:'other'},{lon:NaN},{insertion:2}]){
+   const {terms,read}=departureCheckFixture(provider);Object.assign(terms.directions.station,change);
+   assert.equal(read().kind,'blocked');assert.equal(read().unverified,true);
+  }
+  const {terms,nodes}=departureCheckFixture(provider);assert.equal(m.departureCueCheck(terms,nodes,{},null).kind,'blocked');
+ });
+}
+test('vérification avant GPS • portion payante, direction et virage hors extrait',()=>{
+ for(const patch of [a=>a.paid=true,a=>a.turns[0].paid=true,a=>a.otherUTurn=true,
+  a=>a.omitted++,a=>a.turns[0].sign={number:'17',refs:[],directions:'Centre'},a=>a.turns.pop()]){
+  const {read,initial}=departureCheckFixture();patch(initial.after);
+  assert.equal(read().directions.sides.join(','),'after');
+ }
+});
+test('vérification avant GPS • écart routier à signaler au-delà de 25 mètres',()=>{
+ const {read,initial}=departureCheckFixture();initial.offset=25;assert.equal(read(),null);
+ initial.offset=26;const result=read();assert.equal(result.directions.offset,true);
+ assert.equal(result.directions.sides.length,0);assert.equal(result.kind,'review');
+});
