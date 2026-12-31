@@ -13054,26 +13054,62 @@ function guidanceLegMeasure(model,leg,at,until=model.ends[leg]?.at){
  if(!Number.isFinite(scale))return null;
  return {legMeters:target.roadMeters*(left/total),turnMeters:target.roadMeters*(turn/total),scale};
 }
-// Direct trips only. Apply the same rounding correction as in live
-// guidance, once, then accumulate road lengths in instruction order.
-// Looking up a point on the shape would misplace repeated intersections.
-function guidanceItinerary(model){
- if(model.ends.length!==1||model.steps.length<3)return null;
- const measure=guidanceLegMeasure(model,0,0),target=guidanceTarget(model,0);
- if(!measure||!target||model.steps.at(-1).roadMeters!==0)return null;
+// Both sheets use road lengths accumulated in instruction order. Correct
+// provider rounding once per leg, as in live guidance. Repeated junctions
+// are separate instructions, never matched by coordinates.
+function itineraryPaid(step,paid){
+ return !!paid&&step.end>paid.from+.05&&step.at<paid.to-.05;
+}
+function itineraryLeg(model,leg,paused=false,paid=null){
+ const start=leg?model.ends[leg-1].at:0;
+ const measure=guidanceLegMeasure(model,leg,start),target=guidanceTarget(model,leg);
+ if(!measure||!target)return null;
  const rows=[];
  let meters=0;
- for(const step of model.steps){
+ for(const [index,step] of model.steps.entries()){
+  if(step.leg!==leg)continue;
   const from=meters;
   meters+=step.roadMeters;
   if(!guidanceStepVisible(model,step))continue;
   const depart=step.type==='depart',arrive=step.type==='arrive';
-  const text=depart?'Départ'+(step.road.trim()?' · '+step.road.trim().slice(0,160):''):
-   arrive?(target.offset>25?'Accès routier à la destination':'Arrivée prévue'):step.text;
+  if(arrive&&step.roadMeters!==0)return null;
+  let text=step.text;
+  if(depart&&!leg)text='Départ'+(step.road.trim()?' · '+step.road.trim().slice(0,160):'');
+  if(arrive){
+   const end=model.ends[leg];
+   if(target.kind==='end')text=target.offset>25?'Accès routier à la destination':'Arrivée prévue';
+   else text=guidanceMeetingCue(end.node,end.point)||(target.offset>25?
+    (target.kind==='station'?'Accès à la station':'Accès à l’étape'):target.label);
+   if(paused&&target.name!==target.label)text+=' · '+target.name.slice(0,160);
+  }
   rows.push({meters:arrive?measure.legMeters:from*measure.scale,
-   symbol:depart?'●':guidanceSymbol(step),text,sign:step.sign||null});
+   symbol:depart?'●':guidanceSymbol(step),text,sign:step.sign||null,
+   ...(paused?{index,leg,paid:itineraryPaid(step,paid)}:{})});
  }
- return rows.length>2?rows:null;
+ return rows;
+}
+function guidanceItinerary(model){
+ if(model.ends.length!==1||model.steps.length<3)return null;
+ const rows=itineraryLeg(model,0);
+ return rows?.length>2?rows:null;
+}
+// In pause show the complete leg, not a computed remaining distance.
+// Only a fresh matched instruction can serve as a historical bookmark.
+function pausedItinerary(model,state,raw,now,paid){
+ const leg=state?.leg;
+ if(!model||!Number.isInteger(leg)||leg<0||!model.ends[leg]||
+    ['arrived','stop'].includes(state.status))return null;
+ const rows=[];
+ for(let i=leg;i<model.ends.length;i++){
+  const group=itineraryLeg(model,i,true,paid);
+  if(!group?.length)return null;
+  rows.push(...group);
+ }
+ const next=state.next?.index;
+ const mark=Number.isInteger(next)&&model.steps[next]?.leg===leg&&state.status==='active'&&
+  guidanceLocation(state,raw,now)?.mode==='route'&&Number.isFinite(state.progress)&&
+  !guidancePastTurn(model,state)?rows.findIndex(row=>row.index===next):-1;
+ return {rows,mark,leg,legs:model.ends.length};
 }
 // Match each visible instruction to its ordered vertex on the validated
 // shape. Road distances are rounded by the provider and cannot locate a turn.
@@ -14539,7 +14575,7 @@ function guidanceStepsRender(g){
   }
   // Keep the paid interval tied to the original geometry, not to the
   // changing distance or the row number in the remaining list.
-  if(paid&&step.end>paid.from+.05&&step.at<paid.to-.05){
+  if(itineraryPaid(step,paid)){
    const badge=document.createElement('span');
    badge.className='guidance-paid-badge';badge.textContent='🪙 Portion payante';
    li.append(' ',badge);
@@ -15305,10 +15341,19 @@ function guidanceVisibility(){
  guidanceMore(false);$('guidanceSettings').open=false;$('guidanceTarget').open=false;
  guidanceRender(g);$('guidanceDialog').scrollTop=0;
 }
-function guidancePause(message='Guidage en pause. Reprendre à l’arrêt.'){
+function guidancePause(message='Guidage en pause. Reprendre à l’arrêt.',manual=false){
  // Interrupting the application suspends resources, not an already reached stage.
  const reached=guidance&&!guidance.invalid&&['stop','arrived'].includes(guidance.state?.status);
- const g=guidance;if(!g)return;g.acceptedWindow=null;g.rangeJob?.abort();g.rangeJob=null;guidanceRangeInvalidate(g,'Guidage interrompu.');g.paused=true;g.epoch++;g.controller?.abort();g.controller=null;g.recalculation=null;g.lastRaw=null;g.loading=false;guidanceReleaseWatch(g);
+ const g=guidance;if(!g)return;
+ discardPausedSheet(g);
+ const state=manual&&!document.hidden&&g.model&&!g.loading&&!g.paused&&!g.recalculation&&!g.stationHold?g.state:null;
+ const at=Date.now(),raw=state&&g.reception&&!guidanceSignalAge(g.reception,at,performance.now()).stale?g.lastRaw:null;
+ g.acceptedWindow=null;g.rangeJob?.abort();g.rangeJob=null;guidanceRangeInvalidate(g,'Guidage interrompu.');g.paused=true;g.epoch++;g.controller?.abort();g.controller=null;g.recalculation=null;g.lastRaw=null;g.loading=false;guidanceReleaseWatch(g);
+ // Always stop GPS and speech before preparing an optional reading aid.
+ if(state&&guidanceCurrent(g)){
+  const sheet=pausedItinerary(g.model,state,raw,at,g.tollSections?.paid);
+  if(sheet)g.pauseSheet={...sheet,model:g.model,epoch:g.epoch};
+ }
  g.state={...(g.state||{}),stationVisit:reached?g.state.stationVisit:null,status:reached?g.state.status:'paused',next:null,remaining:null,message:reached?g.state.message:message};guidanceRender(g);
 }
 function guidanceRoadLabel(d){
@@ -16236,6 +16281,8 @@ function guidanceRender(g){
  if(guidance!==g||checkGuidanceStation(g,now))return;
  guidanceRangeRender(g);selectedTollGuidanceRender(g);guidanceSourceRender(g,now);const s=g.state;
  const network=guidanceNetworkNotice(g);
+ if(g.pauseSheet&&!pausedSheetAvailable(g))discardPausedSheet(g);
+ $('pausedItinerary').hidden=!pausedSheetAvailable(g);
  $('guidanceSetup').hidden=!!g.model;
  $('guidancePreview').hidden=!!g.model||g.loading||g.invalid;
  $('guidanceStart').disabled=g.loading||g.invalid;
@@ -16310,12 +16357,14 @@ function guidanceLostFix(g){
  if(g.recalculation){guidanceCancelRecalculation(g);g.recalculateFailed=true;}
 }
 function guidanceWatch(g,requireFresh=false){
+ if(g?.pauseSheet?.reading)return;
  if(!guidanceCurrent(g)||g.watch!==null||!g.model||document.hidden||['stop','arrived'].includes(g.state?.status))return;
  let provider;
  try{provider=navigator.geolocation}catch{guidanceGpsFailure(g,1);return}
  if(typeof provider?.watchPosition!=='function'||typeof provider.clearWatch!=='function'){
   guidancePause('Géolocalisation indisponible sur cet appareil. Vérifier la localisation puis reprendre.');return;
  }
+ discardPausedSheet(g);
  // On a restart, a position measured before this gesture cannot clear a hold.
  const restart=!!g.state||g.hasAddedStation;
  g.checkFrom=requireFresh||restart?Date.now():null;
@@ -16515,53 +16564,81 @@ function itineraryDistance(meters){
  const rounded=Math.round(meters);
  return rounded<1000?rounded+' m':(rounded/1000).toLocaleString('fr-FR',{maximumFractionDigits:3})+' km';
 }
+function pausedSheetAvailable(g){
+ const s=g?.pauseSheet;
+ return !!s&&s.model===g.model&&s.epoch===g.epoch&&s.leg===g.state?.leg&&g.state.status==='paused'&&
+  g.paused&&!g.loading&&g.watch===null&&!g.changed&&!g.invalid&&!g.recalculation&&!g.stationHold;
+}
+function discardPausedSheet(g){
+ if(g?.pauseSheet?.reading)itineraryClose();
+ if(g)g.pauseSheet=null;
+ $('pausedItinerary').hidden=true;
+}
+function readPausedSheet(){
+ const g=guidance;
+ if(document.hidden||$('itineraryDialog').open||$('guidanceMore').hidden||$('pausedItinerary').hidden||
+    !pausedSheetAvailable(g)||!guidanceCurrent(g)||g.fuel||g.bookPanel||g.sheet||g.skip||$('guidanceRangeDialog').open)return;
+ g.pauseSheet.reading=true;
+ itineraryPage(0);
+}
 function itineraryClose(){
  const dialog=$('itineraryDialog'),op=routeChoiceProposal,reading=op?.reading;
+ const stopped=guidance?.pauseSheet?.reading;
+ if(stopped)guidance.pauseSheet.reading=false;
  if(reading)op.reading=null;
  if(dialog.open)dialog.close();
  if(reading&&routeChoiceCurrent(op))reading.button.focus({preventScroll:true});
+ if(stopped&&pausedSheetAvailable(guidance)&&!document.hidden)$('pausedItinerary').focus({preventScroll:true});
  $('itineraryTitle').textContent='Feuille de route';
  $('itineraryRows').replaceChildren();
  $('itineraryCaption').textContent=$('itineraryCounter').textContent='';
 }
 function guidanceDiscardItinerary(g){
- itineraryClose();
+ itineraryClose();discardPausedSheet(g);
  $('previewItinerary').hidden=true;
  if(g)g.itinerary=null;
 }
 function itineraryPage(delta){
  const dialog=$('itineraryDialog'),g=guidance,op=routeChoiceProposal,reading=op?.reading;
+ const pause=g?.pauseSheet?.reading?g.pauseSheet:null;
  if(delta===0?dialog.open:!dialog.open)return;
  if(document.hidden||(reading?!routeChoiceCurrent(op):
+   pause?!pausedSheetAvailable(g)||!guidanceCurrent(g):
    !guidanceCurrent(g)||!g.itinerary||g.model||g.loading||!g.paused||g.watch!==null||
    $('guidancePreview').hidden||$('previewItinerary').hidden)){
   itineraryClose();return;
  }
- const owner=reading||g,rows=reading?reading.rows:g.itinerary,pages=Math.ceil(rows.length/itineraryPageSize);
- const mark=reading?.mark??-1;
+ const owner=pause||reading||g,rows=pause?.rows||reading?.rows||g.itinerary,pages=Math.ceil(rows.length/itineraryPageSize);
+ const mark=pause?.mark??reading?.mark??-1;
  const page=delta===0?Math.floor(Math.max(0,mark)/itineraryPageSize):owner.itineraryPage+delta;
  if(page<0||page>=pages)return;
  owner.itineraryPage=page;
  const start=page*itineraryPageSize,list=$('itineraryRows');
- const number=reading?.number??(trip.choices?.length>1?trip.choice+1:0);
+ const number=pause?0:reading?.number??(trip.choices?.length>1?trip.choice+1:0);
  const variant=number?'Trajet T'+number+' · ':'';
- $('itineraryTitle').textContent='Feuille de route'+(reading?' T'+number:'');
- $('itineraryCaption').textContent=variant+'Distances depuis le départ routier';
+ $('itineraryTitle').textContent=pause?'Feuille en pause':'Feuille de route'+(reading?' T'+number:'');
+ $('itineraryCaption').textContent=pause?
+  'Tracé chargé · GPS en pause. Distances depuis le début '+(pause.legs>1?'de chaque étape.':'du tracé.') :
+  variant+'Distances depuis le départ routier';
  list.start=start+1;
  list.replaceChildren(...rows.slice(start,start+itineraryPageSize).map((row,offset)=>{
   const item=document.createElement('li'),symbol=document.createElement('span');
   symbol.setAttribute('aria-hidden','true');symbol.textContent=row.symbol;
   const label=document.createElement('div'),distance=document.createElement('strong');
-  distance.textContent=itineraryDistance(row.meters);
+  distance.textContent=(pause?.legs>1?'Étape '+(row.leg+1)+'/'+pause.legs+' · ':'')+itineraryDistance(row.meters);
   if(start+offset===mark){
    item.className='choice-highlight';
-   distance.textContent+=' · Indication comparée';
+   distance.textContent+=pause?' · Repère avant la pause':' · Indication comparée';
   }
   label.append(distance,document.createTextNode(row.text));
   if(row.sign){
    const sign=document.createElement('span');
    sign.textContent=guidanceSignParts(row.sign).map(([,value])=>value).join(' · ');
    label.append(sign);
+  }
+  if(row.paid){
+   const paid=document.createElement('span');paid.className='guidance-paid-badge';paid.textContent='🪙 Portion payante';
+   label.append(paid);
   }
   item.append(symbol,label);return item;
  }));
@@ -17001,6 +17078,7 @@ function bindGuidance(){
  $('guidanceReturn').addEventListener('click',guidanceClose);
  $('guidanceOpen').addEventListener('click',guidanceOpen);$('guidanceClose').addEventListener('click',guidanceClose);$('guidanceStop').addEventListener('click',guidanceClose);
  $('previewItinerary').addEventListener('click',()=>itineraryPage(0));
+ $('pausedItinerary').addEventListener('click',readPausedSheet);
  $('itineraryPrev').addEventListener('click',()=>itineraryPage(-1));
  $('itineraryNext').addEventListener('click',()=>itineraryPage(1));
  $('itineraryClose').addEventListener('click',itineraryClose);
@@ -17015,7 +17093,7 @@ function bindGuidance(){
  });
  $('guidanceDialog').addEventListener('close',()=>{if(!$('guidanceDialog').open)guidanceClose()});
  $('guidanceRetryGps').addEventListener('click',guidanceRetryGps);
- $('guidanceStart').addEventListener('click',guidanceStart);$('guidancePause').addEventListener('click',()=>guidancePause());$('guidanceRecalculate').addEventListener('click',guidanceRecalculate);
+ $('guidanceStart').addEventListener('click',guidanceStart);$('guidancePause').addEventListener('click',()=>guidancePause(undefined,true));$('guidanceRecalculate').addEventListener('click',guidanceRecalculate);
  $('guidanceContinue').addEventListener('click',()=>{const g=guidance;if(!g||g.state?.status!=='stop'||!g.paused||g.loading||g.fuel||g.rangeJob||$('guidanceRangeDialog').open||document.hidden||!guidanceCurrent(g))return;guidanceRangeInvalidate(g,'Reprise après une étape : quantité restante à réactualiser.');g.state=guidanceNextLeg(g.model,g.state);guidanceWatch(g)});
  $('guidanceSketch').addEventListener('click',()=>{
   const g=guidance;if(!g||!g.map||!guidanceCurrent(g))return;

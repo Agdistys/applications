@@ -299,3 +299,84 @@ test('plan • mode, points ou paire manquants',()=>{
  for(const x of [undefined,null,2,'0','instruction'])assert.equal(m.itineraryPlan([a,b],x),null);
  for(const pair of [null,[],[a],[a,b,b],[a,{points:[]}],[a,{points:a.points,mark:{vertex:2,point:[0,NaN]}}]])assert.equal(m.itineraryPlan(pair,'both'),null);
 });
+
+// A paused sheet belongs to the loaded route. Its distances never depend
+// on a last known position, even when a historical bookmark is available.
+for(const provider of ['osrm','ign','ors-selected'])test('pause • repère et distances depuis le départ · '+provider,()=>{
+ const model=route(provider),before=JSON.stringify(model),state=tick(model,null,0,0);
+ const raw={timestamp:now,coords:{longitude:start[0],latitude:start[1],accuracy:4}};
+ const list=m.pausedItinerary(model,state,raw,now,null);
+ assert.equal(list.mark,1);assert.equal(list.leg,0);assert.equal(list.legs,1);
+ assert.equal(Math.round(list.rows[1].meters),107);
+ assert.equal(Math.round(list.rows[2].meters),164);
+ assert(list.rows.every(r=>!r.paid));
+ const stale=m.pausedItinerary(model,state,raw,now+30000,null);
+ assert.equal(stale.mark,-1);assert.deepEqual(list.rows,stale.rows);
+ assert.equal(JSON.stringify(model),before);
+});
+test('pause • un passage en boucle garde son ordre et ses distances',()=>{
+ const model=m.guidanceModel(trace([[0,0],[100,0],[100,100],[0,100],[0,0],[0,-40]]),'osrm',nodes([start,end]));
+ const view=m.pausedItinerary(model,{leg:0,status:'uncertain'},null,now);
+ assert.equal(view.mark,-1);assert.equal(view.rows[0].meters,0);assert.equal(Math.round(view.rows[4].meters),400);
+ assert.match(view.rows[4].text,/Repère 4/);
+});
+test('pause • station puis départ de la deuxième étape à zéro',()=>{
+ const coords=[start,point(100,50),end],places=nodes(coords);
+ places[1].name='Station de la place';
+ const model=m.guidanceModel(road(coords),'osrm',places);
+ const a=m.pausedItinerary(model,{leg:0,status:'waiting'},null,now);
+ assert.equal(a.legs,2);assert.equal(a.rows.length,6);
+ assert.match(a.rows[2].text,/Station · Station de la place/);
+ assert.equal(Math.round(a.rows[2].meters),150);assert.equal(a.rows[3].meters,0);
+ assert.match(a.rows[3].text,/Repartir de la station/);
+ const b=m.pausedItinerary(model,{leg:1,status:'waiting'},null,now);
+ assert.equal(b.leg,1);assert.deepEqual(b.rows,a.rows.slice(3));
+ close(b.rows.at(-1).meters,model.ends[1].roadMeters);
+ assert.equal(m.guidanceItinerary(model),null);
+});
+for(const [kind,label] of [['pickup','Prise en charge'],['dropoff','Dépose']])test('pause • '+kind+' • distinguer rencontre et accès routier',()=>{
+ const coords=[start,point(100,50),end],places=nodes(coords);
+ Object.assign(places[1],{kind,name:'Relais public'});
+ const model=m.guidanceModel(road(coords),'osrm',places);
+ const sheet=()=>m.pausedItinerary(model,{leg:0,status:'waiting'},null,now);
+ assert.equal(sheet().rows[2].text,label+' · Relais public');
+ model.ends[0].node.point[0]+=.0004;
+ assert.match(sheet().rows[2].text,/^Accès au .*Relais public$/);
+});
+test('pause • une portion payante reste liée à la géométrie de l’étape',()=>{
+ const model=route('ors-selected'),s=model.steps;
+ const paid={from:s[1].at,to:s[2].end};
+ const view=m.pausedItinerary(model,{leg:0,status:'active'},null,now,paid);
+ assert.deepEqual(Array.from(view.rows,r=>r.paid),[false,true,true,false,false]);
+ assert.notEqual(view.rows[1].meters,paid.from);
+});
+test('pause • position incertaine, dépassée ou incohérente sans repère',()=>{
+ const model=route(),state=tick(model,null,0,0);
+ const raw={timestamp:now,coords:{longitude:start[0],latitude:start[1],accuracy:4}};
+ for(const change of [{fork:{}},{offUnstable:true},{status:'uncertain'},{status:'offroute'},{next:null},{next:{index:56}},{progress:101},{progress:NaN}]){
+  const view=m.pausedItinerary(model,{...state,...change},raw,now);
+  assert.equal(view.mark,-1);
+ }
+ assert.equal(m.pausedItinerary(model,state,null,now).mark,-1);
+});
+test('pause • fin, halte, étape inconnue ou distance incohérente',()=>{
+ const model=route();
+ for(const state of [null,{leg:0,status:'stop'},{leg:0,status:'arrived'},{leg:3},{leg:-1},{leg:0.5}])
+  assert.equal(m.pausedItinerary(model,state,null,now),null);
+ model.ends[0].roadMeters+=9;
+ assert.equal(m.pausedItinerary(model,{leg:0,status:'waiting'},null,now),null);
+});
+test('pause • aucune feuille partielle si le dernier tronçon est invalide',()=>{
+ const coords=[start,point(100,50),end],model=m.guidanceModel(road(coords),'osrm',nodes(coords));
+ model.steps.at(-1).roadMeters=3;
+ assert.equal(m.pausedItinerary(model,{leg:0,status:'waiting'},null,now),null);
+});
+test('pause • le panneau et le nom du lieu sont conservés sans instruction de position',()=>{
+ const r=road(),step=r.legs[0].steps[1];step.maneuver.type='off ramp';
+ Object.assign(step,{ref:'D1090',exits:'12a',destinations:'Grenoble'});
+ const points=nodes([start,end]);points[0].name='Position actuelle';points[1].name='Place publique';
+ const model=m.guidanceModel(r,'osrm',points),view=m.pausedItinerary(model,{leg:0,status:'waiting'},null,now);
+ assert.equal(view.rows[1].sign.number,'12a');assert.equal(view.rows[1].sign.refs[0],'D 1090');
+ assert.match(view.rows[2].text,/Arrivée prévue · Place publique/);
+ assert(!JSON.stringify(view).includes('Position actuelle'));
+});
