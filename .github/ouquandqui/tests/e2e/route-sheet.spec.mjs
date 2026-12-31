@@ -91,7 +91,11 @@ for(const issue of ['instructions absentes','total inexact','accès distant','vi
 for(const kind of ['station','multi'])test(kind+' • l’ajout d’une étape écarte les manœuvres du trajet direct',async({page:p})=>{
  const h=await prepare(p),coords=[start,[5.003,45.002],end];
  await p.evaluate(([r,points,mode])=>mode==='multi'?navTest.multi(r,points):navTest.station(r,points[1]),[road(coords),coords,kind]);
- await open(p,{settings:false});await expect(trigger(p)).toBeHidden();
+ await open(p,{settings:false});await trigger(p).click();
+ await expect(rows(p)).toHaveCount(6);
+ await expect(rows(p).nth(3)).toContainText('Étape 2/2 · 0 m');
+ await expect(dialog(p)).not.toContainText('R GABRIEL DIDIER');
+ await close(p).click();
  await expect(p.locator('#previewPlaces li')).toHaveCount(3);await intact(p,h);
 });
 for(const n of [12,13,26])test(n+' indications • aucune perte ou répétition entre pages',async({page:p},t)=>{

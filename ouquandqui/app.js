@@ -13107,10 +13107,15 @@ function itineraryFromLeg(model,leg,paid){
 function afterStopItinerary(model,state,paid){
  const leg=state?.leg;
  if(!model||state?.status!=='stop'||!Number.isInteger(leg)||leg<0||!model.ends[leg+1])return null;
- const rows=itineraryFromLeg(model,leg+1,paid);
+ const rows=stagedItinerary(model,leg+1,paid);
+ return rows?{rows,leg,legs:model.ends.length,afterStop:true,mark:-1}:null;
+}
+function stagedItinerary(model,first,paid){
+ if(!model||model.ends.length<2||!Number.isInteger(first)||first<0||!model.ends[first])return null;
+ const rows=itineraryFromLeg(model,first,paid);
  if(!rows)return null;
  for(const row of rows){
-  if(model.steps[row.index].type!=='depart')continue;
+  if(!row.leg||model.steps[row.index].type!=='depart')continue;
   const from=guidanceTarget(model,row.leg-1);
   if(!from||!Number.isFinite(from.offset))return null;
   if(from.offset>25){
@@ -13120,7 +13125,27 @@ function afterStopItinerary(model,state,paid){
     (model.steps[row.index].road.trim()?' · '+model.steps[row.index].road.trim().slice(0,160):'');
   }
  }
- return {rows,leg,legs:model.ends.length,afterStop:true,mark:-1};
+ return rows;
+}
+// A matching total alone cannot identify the planned stop on a loop.
+// Check the division into road legs as well as the ordered geometry.
+function itineraryMatchesStops(reference,route,nodes){
+ try{
+  if(!Array.isArray(nodes)||nodes.length<3||!guidanceSameTrace(reference,route))return false;
+  const valid=r=>Array.isArray(r.legs)&&r.legs.length===nodes.length-1&&
+   ['distance','duration'].every(key=>Number.isFinite(r[key])&&r[key]>0&&
+    r.legs.every(l=>Number.isFinite(l?.[key])&&l[key]>=0)&&
+    Math.abs(r.legs.reduce((n,l)=>n+l[key],0)-r[key])<=2);
+  if(!valid(reference)||!valid(route))return false;
+  return ['distance','duration'].every(key=>{
+   let drift=0;
+   return reference.legs.every((leg,i)=>{
+    const delta=leg[key]-route.legs[i][key];
+    drift+=delta;
+    return Math.abs(delta)<=2&&Math.abs(drift)<=2;
+   });
+  });
+ }catch{return false}
 }
 // In pause show the complete leg, not a computed remaining distance.
 // Only a fresh matched instruction can serve as a historical bookmark.
@@ -16188,6 +16213,10 @@ function guidanceConnectivity(){
  if(!g||!guidanceCurrent(g)||g.offline===offline)return;
  g.offline=offline;
  if(offline){
+  if(g.stageJob){
+   cancelStageSheet(g);
+   stageSheetMessage('Connexion perdue. Fermer puis réessayer après reconnexion.');
+  }
   expireAccessReview(g);g.reconnectedAt=null;
   if(g.recalculation)guidanceCancelRecalculation(g);
   else if(!g.model&&g.loading){
@@ -16620,7 +16649,89 @@ function readPausedSheet(event){
  g.pauseSheet.reading=true;
  itineraryPage(0);
 }
+// Only an explicit press can request missing instructions. The preview
+// owns its request and rows, never the guidance model or a GPS session.
+function stageSheetMode(g){
+ const {route,routing,toll}=g.owner;
+ if(g.nodes.length<3||routing.vehicle?.type!=='car'||!route)return null;
+ if(toll)return 'toll';
+ if(!['osrm','ign'].includes(routing.provider)||!Array.isArray(route.legs)||
+    route.legs.length!==g.nodes.length-1)return null;
+ return route.legs.every(l=>Array.isArray(l?.steps)&&l.steps.length)?'local':'request';
+}
+function previewSheetButton(g){
+ const button=$('previewItinerary');
+ button.hidden=!g?.itinerary&&!g?.stageMode;
+ $('previewSheetLabel').textContent=g?.stageMode==='request'&&!g.itinerary?'Charger la feuille de route':'Feuille de route';
+}
+function stageSheetStampValid(g){
+ if(g.stageMode!=='toll')return true;
+ const age=Date.now()-Date.parse(g.owner.route.observedAt);
+ return Number.isFinite(age)&&age>=0&&age<=300000;
+}
+function stageSheetMessage(text){
+ $('itineraryRows').replaceChildren();
+ $('itineraryPager').hidden=true;
+ $('itineraryCounter').textContent='';
+ $('itineraryCaption').textContent=text;
+ $('itineraryContent').scrollTop=0;
+}
+function cancelStageSheet(g){
+ const job=g?.stageJob;
+ if(!job)return;
+ g.stageJob=null;
+ job.abort();
+}
+function expireStageSheet(g){
+ if(!g.stageMode||stageSheetStampValid(g))return;
+ g.itinerary=null;
+ if($('itineraryDialog').open)stageSheetMessage('Portion payante à vérifier. Comparer à nouveau le trajet.');
+}
+async function readPreviewSheet(){
+ const g=guidance,dialog=$('itineraryDialog');
+ if(!g||dialog.open||document.hidden||g.loading||g.model||!g.paused||g.watch!==null||
+    $('guidancePreview').hidden||$('previewItinerary').hidden||!guidanceCurrent(g)||
+    gpsJob?.guide||g.stageJob||g.bookPanel||g.skip||g.sheet||g.fuel||g.rangeJob||$('guidanceRangeDialog').open)return;
+ if(!g.stageMode||g.itinerary&&stageSheetStampValid(g)){itineraryPage(0);return}
+ const {route,routing}=g.owner,mode=g.stageMode;
+ if(g.voiceRequest?.kind==='test')guidanceSilence(g);
+ const job=g.stageJob=new AbortController(),epoch=g.epoch;
+ const current=()=>g.stageJob===job&&!job.signal.aborted&&dialog.open&&!document.hidden&&
+  g.epoch===epoch&&!g.model&&g.paused&&!g.loading&&guidanceCurrent(g);
+ $('itineraryTitle').textContent='Feuille de route';
+ stageSheetMessage('Vérification des étapes… GPS inactif.');
+ dialog.showModal();
+ $('itineraryContent').focus({preventScroll:true});
+ try{
+  if(!stageSheetStampValid(g)){expireStageSheet(g);return}
+  if(mode==='request'&&(g.offline||navigator.onLine===false)){
+   stageSheetMessage('Sans réseau. Fermer puis réessayer après reconnexion.');return;
+  }
+  if(routing.provider==='osrm')ensureRouting(routing);
+  let data;
+  if(mode==='local')data={route,model:guidanceModel(route,routing.provider,g.nodes)};
+  else if(mode==='toll')data=await selectedTollGuidance(g,g.nodes,route,job.signal);
+  else data=await guidanceFetch(g,g.nodes,route,job.signal);
+  if(!current())return;
+  if(!stageSheetStampValid(g)){expireStageSheet(g);return}
+  if(!itineraryMatchesStops(route,data.route,g.nodes)||
+    stationAccessCheck(g.binding.prepared.access,g.nodes,data.route)||
+    (g.binding.prepared.plan?.inputs&&!multiRangeConsistent(g.binding.prepared.plan,data.route))){
+   stageSheetMessage('Les étapes ne correspondent plus au trajet. Revoir les arrêts avant de partir.');return;
+  }
+  const rows=stagedItinerary(data.model,0,data.tollSections?.paid);
+  if(!rows)throw Error('Étapes incomplètes.');
+  g.itinerary=rows;
+  previewSheetButton(g);
+  itineraryPage(0,true);
+ }catch(e){
+  if(current())stageSheetMessage(e.message?.includes('tracé a changé')?
+   'Le tracé a changé. Recalculer le trajet pour vérifier les arrêts.':
+   'Feuille de route indisponible. Trajet conservé et GPS inactif.');
+ }finally{if(g.stageJob===job)g.stageJob=null}
+}
 function itineraryClose(){
+ cancelStageSheet(guidance);
  const dialog=$('itineraryDialog'),op=routeChoiceProposal,reading=op?.reading;
  const stopped=guidance?.pauseSheet?.reading;
  if(stopped)guidance.pauseSheet.reading=false;
@@ -16634,13 +16745,14 @@ function itineraryClose(){
 }
 function guidanceDiscardItinerary(g){
  itineraryClose();discardPausedSheet(g);
- $('previewItinerary').hidden=true;
- if(g)g.itinerary=null;
+ if(g){g.itinerary=null;g.stageMode=null}
+ previewSheetButton(null);
 }
-function itineraryPage(delta){
+function itineraryPage(delta,loaded=false){
  const dialog=$('itineraryDialog'),g=guidance,op=routeChoiceProposal,reading=op?.reading;
  const pause=g?.pauseSheet?.reading?g.pauseSheet:null;
- if(delta===0?dialog.open:!dialog.open)return;
+ if(delta===0&&!loaded?dialog.open:!dialog.open)return;
+ if(!reading&&!pause&&g?.stageMode&&!stageSheetStampValid(g)){expireStageSheet(g);return}
  if(document.hidden||(reading?!routeChoiceCurrent(op):
    pause?!pausedSheetAvailable(g)||!guidanceCurrent(g):
    !guidanceCurrent(g)||!g.itinerary||g.model||g.loading||!g.paused||g.watch!==null||
@@ -16653,10 +16765,13 @@ function itineraryPage(delta){
  if(page<0||page>=pages)return;
  owner.itineraryPage=page;
  const start=page*itineraryPageSize,list=$('itineraryRows');
- const number=pause?0:reading?.number??(trip.choices?.length>1?trip.choice+1:0);
+ const staged=!pause&&!reading&&g?.stageMode;
+ const legs=staged?g.nodes.length-1:pause?.legs;
+ const number=pause||staged?0:reading?.number??(trip.choices?.length>1?trip.choice+1:0);
  const variant=number?'Trajet T'+number+' · ':'';
  $('itineraryTitle').textContent=pause?.afterStop?'Après l’arrêt':pause?'Feuille en pause':'Feuille de route'+(reading?' T'+number:'');
- $('itineraryCaption').textContent=pause?.afterStop?
+ $('itineraryCaption').textContent=staged?
+  'Distances depuis le début de chaque étape. GPS inactif.':pause?.afterStop?
   'GPS en pause. Distances depuis le début de chaque étape à venir.':pause?
   'Tracé chargé · GPS en pause. Distances depuis le début '+(pause.legs>1?'de chaque étape.':'du tracé.') :
   variant+'Distances depuis le départ routier';
@@ -16665,7 +16780,7 @@ function itineraryPage(delta){
   const item=document.createElement('li'),symbol=document.createElement('span');
   symbol.setAttribute('aria-hidden','true');symbol.textContent=row.symbol;
   const label=document.createElement('div'),distance=document.createElement('strong');
-  distance.textContent=(pause?.legs>1?'Étape '+(row.leg+1)+'/'+pause.legs+' · ':'')+itineraryDistance(row.meters);
+  distance.textContent=(legs>1?'Étape '+(row.leg+1)+'/'+legs+' · ':'')+itineraryDistance(row.meters);
   if(start+offset===mark){
    item.className='choice-highlight';
    distance.textContent+=pause?' · Repère avant la pause':' · Indication comparée';
@@ -16686,7 +16801,7 @@ function itineraryPage(delta){
  $('itineraryPrev').disabled=page===0;
  $('itineraryNext').disabled=page===pages-1;
  $('itineraryCounter').textContent='Page '+(page+1)+' / '+pages;
- if(delta===0){
+ if(delta===0&&!loaded){
   if(!reading&&g.voiceRequest?.kind==='test')guidanceSilence(g);
   dialog.showModal();
  }
@@ -16743,7 +16858,8 @@ function guidanceOpen(){
    g.itinerary=prepared.rows;
   }
  }
- $('previewItinerary').hidden=!g.itinerary;
+ g.stageMode=stageSheetMode(g);
+ previewSheetButton(g);
  // An itinerary may contain stops without carrying its own fuel settings.
  g.departureSettings=binding.prepared.plan?.inputs?null:guidanceDepartureSettings(departureFields(),$('rangeOnly').checked);
  g.preparedAt=binding.prepared.plan?binding.prepared.plan.calculatedAt:trip?.calculatedAt;
@@ -16778,6 +16894,7 @@ function guidanceOpen(){
   }
   if(g.fuel&&g.fuel.origin&&(Date.now()<g.fuel.origin.at||Date.now()-g.fuel.origin.at>300000)&&!g.fuel.expiryShown){g.fuel.expiryShown=true;g.fuel.controller?.abort();g.fuel.busy=false;guidanceFuelRender(g,g.fuel);}
   if(!guidanceCurrent(g))return;
+  if(g.stageMode==='toll'&&g.itinerary)expireStageSheet(g);
   guidanceScreenTick(g);guidanceReplayControl(g);
   if(g.laneHint&&!guidanceLaneHint(g.stepList?.current?.step,g.state,Date.now()))guidanceLanesRender(g,null);
   if(g.paused||g.state?.status!=='active'||g.loading)guidanceClock(g,Date.now());
@@ -17117,7 +17234,7 @@ function bindGuidance(){
  });
  $('guidanceReturn').addEventListener('click',guidanceClose);
  $('guidanceOpen').addEventListener('click',guidanceOpen);$('guidanceClose').addEventListener('click',guidanceClose);$('guidanceStop').addEventListener('click',guidanceClose);
- $('previewItinerary').addEventListener('click',()=>itineraryPage(0));
+ $('previewItinerary').addEventListener('click',readPreviewSheet);
  $('pausedItinerary').addEventListener('click',readPausedSheet);
  $('afterStopItinerary').addEventListener('click',readPausedSheet);
  $('itineraryPrev').addEventListener('click',()=>itineraryPage(-1));

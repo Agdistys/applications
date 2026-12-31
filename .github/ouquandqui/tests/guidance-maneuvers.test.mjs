@@ -462,3 +462,72 @@ test('halte • une arrivée en retrait conserve son libellé et son adresse',()
  model.ends[3].node.point[0]+=.00045;model.ends[3].node.name='Place publique';
  assert.equal(m.afterStopItinerary(model,halt(2)).rows.at(-1).text,'Accès routier à la destination · Place publique');
 });
+
+// Station and rendezvous previews keep the validated route, cumulative
+// split and order, even when two legs visit the same place.
+for(const provider of ['osrm','ign','ors-selected'])test('aperçu des étapes • feuille intégrale sans départ GPS · '+provider,()=>{
+ const model=halted(provider),before=JSON.stringify(model),rows=m.stagedItinerary(model,0);
+ assert.equal(rows.length,12);assert.equal(rows[0].text,'Départ · Rue publique A');
+ assert.match(rows[2].text,/Prise en charge · Place A/);
+ assert.equal(rows[5].text,'Station · Station publique');assert.equal(rows[8].text,'Dépose · Place B');
+ assert.equal(rows[11].text,'Arrivée prévue');
+ assert.deepEqual(rows.slice(3),m.afterStopItinerary(model,halt(0)).rows);
+ assert.equal(JSON.stringify(model),before);
+});
+test('aperçu des étapes • la distance depuis la route repart à zéro à chaque arrêt',()=>{
+ const model=halted();model.ends[1].node.point[0]+=.00045;
+ const rows=m.stagedItinerary(model,0);
+ for(let i=0;i<4;i++){
+  close(rows[3*i].meters,0);close(rows[3*i+2].meters,model.ends[i].roadMeters);
+  assert.equal(rows[3*i].leg,i);
+ }
+ assert.match(rows[5].text,/Accès à la station/);assert.match(rows[6].text,/environ 50 m de la station/);
+});
+test('aperçu des étapes • portion payante et panneau limités à leurs instructions',()=>{
+ const model=halted('ors-selected'),step=model.steps[4];
+ step.sign={refs:['D 10'],number:'5'};
+ const rows=m.stagedItinerary(model,0,{from:step.at,to:step.end});
+ assert.equal(rows[4].sign.number,'5');assert.deepEqual(Array.from(rows.filter(r=>r.paid),r=>r.index),[4]);
+});
+test('aperçu des étapes • jamais de feuille partielle ou de substitution du trajet direct',()=>{
+ const model=halted();model.steps.at(-1).roadMeters=3;
+ assert.equal(m.stagedItinerary(model,0),null);
+ assert.equal(m.stagedItinerary(route(),0),null);
+ for(const first of [-1,0.2,4,NaN])assert.equal(m.stagedItinerary(halted(),first),null);
+});
+const stops=[start,point(120,130),point(220,230),point(270,320),end];
+test('aperçu des étapes • manœuvres absentes sur la référence, tracé complet vérifié',()=>{
+ const r=road(stops),initial=structuredClone(r);
+ for(const l of initial.legs)delete l.steps;
+ assert(m.itineraryMatchesStops(initial,r,nodes(stops)));
+ assert(!m.itineraryMatchesStops(initial,r,nodes(stops.slice(0,4))));
+ assert(!m.itineraryMatchesStops(initial,road(),nodes(stops)));
+});
+for(const key of ['distance','duration'])test('aperçu des étapes • changement de répartition à total égal · '+key,()=>{
+ const r=road(stops),base=structuredClone(r);
+ r.legs[0][key]+=4;r.legs[1][key]-=4;
+ assert(!m.itineraryMatchesStops(base,r,nodes(stops)));
+});
+test('aperçu des étapes • plusieurs écarts minimes ne décalent pas le rendez-vous',()=>{
+ const r=road(stops),base=structuredClone(r);
+ [1.5,1.5,-1.5,-1.5].forEach((value,i)=>r.legs[i].distance+=value);
+ assert(!m.itineraryMatchesStops(base,r,nodes(stops)));
+ [1.5,-1.5,1,-1].forEach((value,i)=>r.legs[i].distance=base.legs[i].distance+value);
+ assert(m.itineraryMatchesStops(base,r,nodes(stops)));
+});
+test('aperçu des étapes • total incohérent, étape absente et géométrie différente',()=>{
+ const base=road(stops);
+ for(const edit of [r=>r.legs.pop(),r=>r.legs[0].duration=NaN,r=>r.legs[1].distance=null,r=>r.legs[1].duration=-1,
+  r=>r.geometry.coordinates.reverse(),r=>r.geometry=null,r=>r.legs[2].distance+=5]){
+  const other=structuredClone(base);edit(other);
+  assert(!m.itineraryMatchesStops(other,base,nodes(stops)));
+  assert(!m.itineraryMatchesStops(base,other,nodes(stops)));
+ }
+});
+test('aperçu des étapes • sur une boucle, deux passages identiques gardent leurs numéros',()=>{
+ const coords=[start,point(100,50),point(200,150),point(100,50),end];
+ const r=road(coords),model=m.guidanceModel(r,'osrm',nodes(coords));
+ assert(m.itineraryMatchesStops(structuredClone(r),r,nodes(coords)));
+ const rows=m.stagedItinerary(model,0);assert.equal(rows[2].leg,0);assert.equal(rows[8].leg,2);
+ assert.notEqual(rows[2].index,rows[8].index);
+});

@@ -650,7 +650,7 @@
    <button id="previewOriginCheck" type="button" class="ghost" aria-haspopup="dialog" aria-controls="gpsDialog" aria-describedby="previewOriginFix">Revérifier ma position</button>
   </div>
   <div class="preview-plan"><strong id="previewMetrics"></strong><ol id="previewPlaces" aria-label="Lieux du parcours"></ol><span id="previewClock"></span><div class="preview-reading"><small id="previewDetails"></small>
-   <button id="previewItinerary" type="button" class="ghost" aria-haspopup="dialog" aria-controls="itineraryDialog" hidden><span aria-hidden="true">☷</span> Feuille de route</button>
+   <button id="previewItinerary" type="button" class="ghost" aria-haspopup="dialog" aria-controls="itineraryDialog" hidden><span aria-hidden="true">☷</span> <b id="previewSheetLabel">Feuille de route</b></button>
   </div><button type="button" class="ghost" id="guidanceMultiRange" hidden></button></div>
  </section>
  <p id="guidanceAccess" class="opening-readout" role="status" tabindex="-1" hidden></p>
@@ -826,7 +826,7 @@
   <button type="button" class="icon-btn" id="itineraryClose" aria-label="Fermer la feuille de route">×</button>
  </div>
  <div id="itineraryContent" tabindex="0" role="region" aria-labelledby="itineraryCaption">
-  <p id="itineraryCaption"></p>
+  <p id="itineraryCaption" aria-live="polite"></p>
   <ol id="itineraryRows" aria-label="Manœuvres prévues" role="list"></ol>
  </div>
  <div id="itineraryPager" hidden>
