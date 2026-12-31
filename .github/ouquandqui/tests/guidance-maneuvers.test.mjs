@@ -94,3 +94,65 @@ test('une position trop imprécise suspend les indications',()=>{
  const model=route(),s=tick(model,null,0,0),bad=tick(model,s,55,0,5,90);
  assert.equal(bad.next,null);assert.equal(m.guidanceCue(model,bad,null),null);
 });
+
+for(const provider of ['osrm','ign'])test('feuille avant départ • '+provider+' • cumul routier dans l’ordre du trajet',()=>{
+ const model=route(provider),before=JSON.stringify(model),rows=m.guidanceItinerary(model);
+ assert.equal(rows.length,5);
+ assert.equal(rows[0].meters,0);assert.match(rows[0].text,/Départ · Repère 0/);
+ assert.equal(rows[1].symbol,'↰');assert.equal(rows[2].symbol,'↱');
+ assert.equal(Math.round(rows[1].meters),107);
+ assert.equal(Math.round(rows[2].meters),164);
+ for(const [i,row] of rows.entries())close(row.meters,m.guidanceLegMeasure(model,0,0,model.steps[i].at).turnMeters);
+ close(rows.at(-1).meters,model.ends[0].roadMeters);
+ assert.equal(JSON.stringify(model),before);
+});
+test('feuille • des arrondis répartis sans modifier l’ordre des carrefours',()=>{
+ const model=route();model.ends[0].roadMeters-=1.4;
+ const rows=m.guidanceItinerary(model);
+ for(const [i,row] of rows.entries())close(row.meters,m.guidanceLegMeasure(model,0,0,model.steps[i].at).turnMeters);
+ assert.ok(rows[1].meters<model.steps[0].roadMeters);
+});
+test('feuille • boucle, une même coordonnée donne deux distances cumulées distinctes',()=>{
+ const model=m.guidanceModel(trace([[0,0],[100,0],[100,100],[0,100],[0,0],[0,-40]]),'osrm',nodes([start,end]));
+ const rows=m.guidanceItinerary(model);
+ assert.equal(rows[0].meters,0);assert.equal(Math.round(rows[4].meters),400);
+ assert.match(rows[4].text,/Repère 4/);
+});
+test('feuille • le sens de la bifurcation et les mentions du panneau sont conservés',()=>{
+ const r=road(),step=r.legs[0].steps[1];step.maneuver.type='off ramp';
+ Object.assign(step,{ref:'D1090',exits:'12a',destinations:'Grenoble'});
+ const rows=m.guidanceItinerary(m.guidanceModel(r,'osrm',nodes([start,end])));
+ assert.equal(rows[1].sign.number,'12a');assert.equal(rows[1].sign.directions,'Grenoble');
+ assert.equal(rows[1].sign.refs[0],'D 1090');assert.match(rows[1].text,/Prendre la sortie à gauche/);
+});
+test('feuille • une destination en retrait est distinguée de son accès routier',()=>{
+ const model=m.guidanceModel(road(),'osrm',nodes([start,[end[0],end[1]+.0005]]));
+ assert.equal(m.guidanceItinerary(model).at(-1).text,'Accès routier à la destination');
+});
+test('feuille • les étapes et stations ne peuvent pas hériter du trajet direct',()=>{
+ const coords=[start,point(100,100),end];
+ assert.equal(m.guidanceItinerary(m.guidanceModel(road(coords),'osrm',nodes(coords))),null);
+});
+test('feuille • mesures manquantes ou divergentes, aucun affichage partiel',()=>{
+ for(const bad of [NaN,Infinity,-5,null,0,1000]){
+  const model=route();model.steps[1].roadMeters=bad;
+  assert.equal(m.guidanceItinerary(model),null);
+ }
+});
+test('feuille • le libellé de départ est facultatif et la voie reste inchangée',()=>{
+ const model=route();model.steps[0].road='  ';model.steps[1].text='Tourner à gauche · R GABRIEL DIDIER';
+ const rows=m.guidanceItinerary(model);
+ assert.equal(rows[0].text,'Départ');assert.equal(rows[1].text,model.steps[1].text);
+});
+test('feuille • la seule arrivée ne suffit pas à créer un virage',()=>{
+ const model=route();
+ model.steps.splice(1,model.steps.length-2);
+ assert.equal(m.guidanceItinerary(model),null);
+});
+test('feuille et guidage • une manœuvre tout droit reste une continuation',()=>{
+ const r=road();r.legs[0].steps[1].maneuver.modifier='straight';
+ const model=m.guidanceModel(r,'osrm',nodes([start,end]));
+ assert.equal(model.steps[1].text,'Continuer tout droit · Rue publique B');
+ assert.equal(m.guidanceItinerary(model)[1].text,model.steps[1].text);
+ assert.equal(m.guidanceSpokenAction(model.steps[1]),'continuez tout droit');
+});

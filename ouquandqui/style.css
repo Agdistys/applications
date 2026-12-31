@@ -910,6 +910,28 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 .departure .preparation-links{margin-top:12px}
 #guidancePreview{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:16px;margin-block:12px;border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow-wrap:anywhere}
 .preview-plan{flex:1 1 16rem;min-width:0}
+.preview-reading{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+#previewItinerary{min-height:44px;max-width:100%;font-size:.875rem;white-space:normal;overflow-wrap:anywhere}
+#previewItinerary span{color:#88c6ff;margin-right:.25em}
+#itineraryDialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto;grid-template-columns:minmax(0,1fr);padding:12px;width:min(620px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:hidden}
+#itineraryDialog .dialog-heading{position:static;align-items:center;margin:0;padding:0 2px 8px;gap:6px}
+#itineraryTitle{font-size:1.15rem;line-height:1.15}
+#itineraryClose,#itineraryPager button{min-width:46px;min-height:46px;font-size:1.3rem}
+#itineraryContent{overflow:auto;overscroll-behavior:contain;border-block:1px solid var(--line);padding:0 10px 0 6px}
+#itineraryContent:focus-visible{outline:2px solid #88c6ff;outline-offset:-2px}
+#itineraryCaption{color:var(--muted);font-size:.875rem;line-height:1.35;margin:12px 0}
+#itineraryRows{padding:0;margin:0;list-style:none}
+#itineraryRows li{display:grid;grid-template-columns:2.1em minmax(0,1fr);gap:10px;padding-block:12px;border-top:1px solid var(--line);line-height:1.4;overflow-wrap:anywhere}
+#itineraryRows li>span{display:grid;place-items:center;align-self:start;min-height:2em;border-radius:10px;color:#c5e5ff;background:#102942;font-size:1.15em}
+#itineraryRows strong{display:block;color:#ffcf74;font-size:.925em;margin-bottom:.12em;font-variant-numeric:tabular-nums}
+#itineraryRows div>span{display:block;font-size:.9em;color:var(--muted);margin-top:.25em}
+#itineraryPager{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:8px 2px 0;text-align:center;font-size:.875rem}
+@media(max-height:460px){
+ #itineraryDialog[open]{padding:6px 10px;max-height:calc(100dvh - 10px)}
+ #itineraryTitle{font-size:min(1rem,22px)}
+ #itineraryDialog .dialog-heading{padding-bottom:4px}
+ #itineraryPager{padding-top:4px}
+}
 #gpsStopRecall{margin-block:12px;padding:12px;border:1px solid var(--line);border-left:3px solid #88c6ff;border-radius:10px;background:var(--panel);overflow-wrap:anywhere}
 #gpsStopRecall p{margin:4px 0 0}
 #gpsStopRecall .dialog-actions{margin-top:10px}
