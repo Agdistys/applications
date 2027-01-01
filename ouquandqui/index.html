@@ -1766,8 +1766,17 @@
  </div>
  <p id="approachName"></p>
  <div id="approachRows"></div>
- <p class="note">Comparaison du dernier kilomètre avant la station. Le nouveau trajet est déjà pris en compte.</p>
  <p class="note" id="approachCaution" hidden>Seules les portions payantes connues sont indiquées. Le tarif reste à vérifier.</p>
+ <div id="approachView" class="approach-options">
+  <button id="approachMap" type="button" class="ghost" aria-haspopup="dialog" aria-controls="sheetMap" hidden>🗺️ Situer l’accès</button>
+  <button id="approachSheet" type="button" class="ghost" aria-haspopup="dialog" aria-controls="itineraryDialog" hidden>📋 Feuille de route</button>
+ </div>
+ <p class="note">Dernier kilomètre avant la station · GPS en pause</p>
+ <div id="approachEdit" class="approach-options" hidden>
+  <button id="approachReplace" type="button" class="ghost" aria-haspopup="dialog" aria-controls="guidanceFuelDialog">Remplacer la station</button>
+  <button id="approachSkip" type="button" class="ghost" aria-haspopup="dialog" aria-controls="skipDialog">Passer cet arrêt</button>
+ </div>
+ <button id="approachKeep" type="button" class="primary">Garder la station</button>
 </dialog>
 <dialog id="guidancePlaceDialog" aria-labelledby="guidancePlaceTitle" aria-describedby="guidancePlaceBearing guidancePlaceCaution">
  <div class="dialog-heading">

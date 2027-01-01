@@ -13291,7 +13291,7 @@ function stationApproach(data,state){
  for(const row of rows.slice(1,-1)){
   const step=model.steps[row.index],distance=end.roadMeters-row.meters;
   if(step.at<=at||distance<0||distance>1000)continue;
-  turns.push({at:step.at,distance,text:row.text,symbol:row.symbol,exit:step.exit,sign:row.sign,uturn:step.modifier==='uturn'});
+  turns.push({index:row.index,at:step.at,distance,text:row.text,symbol:row.symbol,exit:step.exit,sign:row.sign,uturn:step.modifier==='uturn'});
  }
  // Use the actual boundary, not the beginning of a possibly very long
  // instruction that happens to intersect a known paid interval.
@@ -13351,6 +13351,27 @@ function recalculatedApproach(g,data,state){
   const diff=stationApproachDiff(original,latest);
   return diff?{...diff,model:data.model}:null;
  }catch{return null}
+}
+
+// Locate a changed instruction by its ordered step, never by a road
+// name or a coordinate that may recur on a loop. The arrival is a distinct
+// fallback, not an inferred toll gate, a missed turn or the fuel pumps.
+function approachSheetSpot(sheet){
+ const {model,rows,approach}=sheet,latest=approach?.latest;
+ if(!latest||approach.model!==model||sheet.afterStop||latest.leg<sheet.leg)return null;
+ const leg=latest.leg,end=model.ends[leg];
+ if(!end||!model.ends[leg+1]||end.node.kind!=='station'||guidanceStationKey(end.node)!==latest.key)return null;
+ for(const key of ['uturn','turn']){
+  const cue=latest[key];
+  if(!cue||!approach.fields.includes(key))continue;
+  const step=model.steps[cue.index];
+  if(!step||step.leg!==leg||step.at!==cue.at||step.text!==cue.text||
+     step.type==='depart'||step.type==='arrive')continue;
+  const index=rows.findIndex(r=>r.leg===leg&&r.index===cue.index);
+  if(index>=0)return {index,kind:key,label:key==='uturn'?'Demi-tour':'Manœuvre modifiée'};
+ }
+ const index=rows.findIndex(r=>r.leg===leg&&model.steps[r.index]?.leg===leg&&model.steps[r.index].type==='arrive');
+ return index<0?null:{index,kind:'arrival',label:'Accès routier à la station'};
 }
 
 // Compare only the excerpt actually presented before departure. A matching
@@ -16841,6 +16862,51 @@ function renderApproachChange(g){
   if(hint.textContent!==text)hint.textContent=text;
  }
 }
+// The comparison stays underneath its child dialogs. No watch is
+// restarted and the original pause bookmark stays available on return.
+function approachCanEdit(g){
+ const latest=g.approachChange.latest;
+ return skipAvailable(g)&&g.state.leg===latest.leg&&
+  guidanceStationKey(g.nodes[latest.leg+1])===latest.key;
+}
+function approachActions(g){
+ const sheet=g.pauseSheet,spot=approachSheetSpot(sheet);
+ if(spot&&!sheetDiagrams.has(sheet.rows))indexSheet(sheet.model,sheet.rows,sheet.leg);
+ $('approachSheet').hidden=!spot;
+ const map=$('approachMap');
+ map.hidden=!spot||!sheetDiagrams.has(sheet.rows);
+ map.textContent=spot?.kind==='uturn'?'🗺️ Situer le demi-tour':spot?.kind==='turn'?'🗺️ Situer la manœuvre':'🗺️ Situer l’accès';
+ $('approachEdit').hidden=!approachCanEdit(g);
+}
+function approachAction(event){
+ const g=guidance,button=event.currentTarget;
+ if(!approachReadable(g)||!guidanceCurrent(g)||!$('approachDialog').open||
+    button.hidden||g.pauseSheet.reading||g.fuel||g.bookPanel||g.skip||g.sheet||g.rangeJob||
+    $('guidanceRangeDialog').open||$('itineraryDialog').open)return;
+ if(button.id==='approachKeep'){
+  $('approachDialog').close();$('approachOpen').focus({preventScroll:true});return;
+ }
+ if(button.id==='approachReplace'||button.id==='approachSkip'){
+  if(!approachCanEdit(g)||$('approachEdit').hidden)return;
+  // Already in a verified manual pause. A second pause would discard
+  // its evidence and its sheet, even when the user cancels the search.
+  if(button.id==='approachReplace')guidanceFuelMode(g,true);
+  else skipOpen();
+  return;
+ }
+ const sheet=g.pauseSheet,spot=approachSheetSpot(sheet);
+ if(!spot)return;
+ sheet.approachSpot={...spot,button};
+ sheet.reading=true;
+ itineraryPage(0);
+ if(button.id==='approachMap'&&$('itineraryDialog').open&&sheet.reading)
+  $('itineraryRows').querySelector('.choice-highlight .sheet-locate')?.click();
+}
+function approachReturn(g,button,otherwise){
+ if($('approachDialog').open&&approachReadable(g))$(button).focus({preventScroll:true});
+ else $(otherwise).focus();
+}
+
 function openApproachComparison(){
  const g=guidance;
  if(!approachReadable(g)||!guidanceCurrent(g)||$('approachOpen').hidden||$('approachDialog').open)return;
@@ -16870,6 +16936,7 @@ function openApproachComparison(){
   }
  }
  $('approachCaution').hidden=!fields.includes('toll');
+ approachActions(g);
  $('approachDialog').showModal();
  $('approachDialog').scrollTop=0;
  g.approachChange.read=true;
@@ -17352,7 +17419,8 @@ function showSheetMap(view){
  const entry=sheetDiagrams.get(rows).entries[index],group=entry.group;
  const pause=view.owner===guidance?.pauseSheet?view.owner:null;
  if(pause)$('sheetMapTitle').textContent=pause.afterStop?'Après l’arrêt':
-  pause.mark===index?'Repère avant la pause':'Feuille en pause';
+  pause.approachSpot?.index===index?pause.approachSpot.label:
+  !pause.approachSpot&&pause.mark===index?'Repère avant la pause':'Feuille en pause';
  const label=legs>1?'Étape '+(group.leg+1)+'/'+legs+' · ':number?'Trajet T'+number+' · ':'';
  $('sheetMapDistance').textContent=label+itineraryDistance(row.meters)+' · Indication '+
   (index-group.first+1)+'/'+(group.last-group.first+1);
@@ -17379,9 +17447,10 @@ function sheetMapButton(owner,rows,index,legs,number){
  button.type='button';button.className='sheet-locate';
  button.setAttribute('aria-haspopup','dialog');button.setAttribute('aria-controls','sheetMap');
  const row=rows[index],label='Situer '+(legs>1?'étape '+(row.leg+1)+', ':'')+itineraryDistance(row.meters)+' · '+row.text;
- const historical=owner===guidance?.pauseSheet&&index===owner.mark;
+ const spot=owner.approachSpot;
+ const historical=!spot&&owner===guidance?.pauseSheet&&index===owner.mark;
  button.title='Situer sur le tracé';
- button.setAttribute('aria-label',label+(historical?' · Repère avant la pause':''));
+ button.setAttribute('aria-label',label+(spot?.index===index?' · '+spot.label:historical?' · Repère avant la pause':''));
  button.innerHTML='<svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z M9 3v15 M15 6v15"/></svg>';
  button.addEventListener('click',()=>showSheetMap({owner,rows,index,button,legs,number}));
  return button;
@@ -17397,14 +17466,19 @@ function itineraryClose(){
  cancelStageSheet(guidance);
  const dialog=$('itineraryDialog'),op=routeChoiceProposal,reading=op?.reading;
  const stopped=guidance?.pauseSheet?.reading;
+ const spot=stopped&&guidance.pauseSheet.approachSpot;
  if(stopped){
-  sheetDiagrams.delete(guidance.pauseSheet.rows);
+  if(!spot)sheetDiagrams.delete(guidance.pauseSheet.rows);
+  delete guidance.pauseSheet.approachSpot;
   guidance.pauseSheet.reading=false;
  }
  if(reading)op.reading=null;
  if(dialog.open)dialog.close();
  if(reading&&routeChoiceCurrent(op))reading.button.focus({preventScroll:true});
- if(stopped&&pausedSheetAvailable(guidance)&&!document.hidden)stoppedSheetButton(guidance).focus({preventScroll:true});
+ if(stopped&&pausedSheetAvailable(guidance)&&!document.hidden){
+  const back=spot&&$('approachDialog').open?spot.button:stoppedSheetButton(guidance);
+  back.focus({preventScroll:true});
+ }
  $('itineraryTitle').textContent='Feuille de route';
  $('itineraryRows').replaceChildren();
  $('itineraryCaption').textContent=$('itineraryCounter').textContent='';
@@ -17427,7 +17501,7 @@ function itineraryPage(delta,loaded=false){
   itineraryClose();return;
  }
  const owner=pause||reading||g,rows=pause?.rows||reading?.rows||g.itinerary,pages=Math.ceil(rows.length/itineraryPageSize);
- const mark=pause?.mark??reading?.mark??-1;
+ const spot=pause?.approachSpot,mark=spot?.index??pause?.mark??reading?.mark??-1;
  const page=delta===0?Math.floor(Math.max(0,mark)/itineraryPageSize):owner.itineraryPage+delta;
  if(page<0||page>=pages)return;
  owner.itineraryPage=page;
@@ -17451,7 +17525,7 @@ function itineraryPage(delta,loaded=false){
   distance.textContent=(legs>1?'Étape '+(row.leg+1)+'/'+legs+' · ':'')+itineraryDistance(row.meters);
   if(start+offset===mark){
    item.className='choice-highlight';
-   distance.textContent+=pause?' · Repère avant la pause':' · Indication comparée';
+   distance.textContent+=spot?' · '+spot.label:pause?' · Repère avant la pause':' · Indication comparée';
   }
   label.append(distance,document.createTextNode(row.text));
   if(row.sign){
@@ -17747,7 +17821,7 @@ function skipClose(restore=true){
  g.skip=null;job.controller?.abort();
  if($('skipDialog').open)$('skipDialog').close();
  $('skipRemaining').replaceChildren();$('skipName').textContent='';$('skipStatus').textContent='';
- if(restore&&guidanceCurrent(g))$('guidanceSkip').focus();
+ if(restore&&guidanceCurrent(g))approachReturn(g,'approachSkip','guidanceSkip');
 }
 function skipMessage(message,stage){
  const status=$('skipStatus');
@@ -17906,6 +17980,8 @@ function bindGuidance(){
  $('guidanceOpen').addEventListener('click',guidanceOpen);$('guidanceClose').addEventListener('click',guidanceClose);$('guidanceStop').addEventListener('click',guidanceClose);
  $('previewItinerary').addEventListener('click',readPreviewSheet);
  $('approachOpen').addEventListener('click',openApproachComparison);
+ for(const id of ['approachMap','approachSheet','approachKeep','approachReplace','approachSkip'])
+  $(id).addEventListener('click',approachAction);
  $('approachClose').addEventListener('click',()=>$('approachDialog').close());
  $('pausedItinerary').addEventListener('click',readPausedSheet);
  $('afterStopItinerary').addEventListener('click',readPausedSheet);
@@ -18282,7 +18358,7 @@ function guidanceFuelClose(restore=true){
  guidanceRangeResetOffer();
  guidanceBookClose(false);
  $('fuelFindText').value='';$('fuelFindService').value='';$('fuelFindStatus').textContent='';
- const g=guidance,f=g?.fuel;if(!f)return;f.invalid=true;f.controller?.abort();disposeGuidanceFuelMap(f);fuelRouteClear();g.fuel=null;if($('guidanceFuelDialog').open)$('guidanceFuelDialog').close();$('guidanceFuelCards').replaceChildren();$('guidanceFuelChoiceBody').replaceChildren();if(restore&&guidanceCurrent(g)){guidanceRender(g);$('guidanceFuelOpen').focus()}
+ const g=guidance,f=g?.fuel;if(!f)return;f.invalid=true;f.controller?.abort();disposeGuidanceFuelMap(f);fuelRouteClear();g.fuel=null;if($('guidanceFuelDialog').open)$('guidanceFuelDialog').close();$('guidanceFuelCards').replaceChildren();$('guidanceFuelChoiceBody').replaceChildren();if(restore&&guidanceCurrent(g)){guidanceRender(g);approachReturn(g,'approachReplace','guidanceFuelOpen')}
 }
 function fuelMapGroups(f){
  if(!f.map||!f.pins)return;

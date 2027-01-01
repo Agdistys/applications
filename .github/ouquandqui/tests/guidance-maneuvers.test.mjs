@@ -954,3 +954,45 @@ test('après recalcul, retrait des repères dépassés et de la station atteinte
  assert.equal(ahead(0,'stop'),'');
  assert.equal(ahead(0,'active',1),'');
 });
+
+function recalculatedSheet(provider,place=1,change='uturn'){
+ const {data,changed,compare}=approachFixture(provider,place,true);
+ const current=changed('Rue des Granges',change),approach=compare(data(),current);
+ const {model}=current;
+ return {model,leg:0,mark:1,rows:m.itineraryFromLeg(model,0),approach};
+}
+for(const provider of ['ign','osrm']){
+ for(const place of [1,2,3])test(provider+' • situer une manœuvre parmi les rendez-vous, étape '+place,()=>{
+  const sheet=recalculatedSheet(provider,place);
+  const old=JSON.stringify(sheet),spot=m.approachSheetSpot(sheet);
+  assert.equal(spot.kind,'uturn');
+  const row=sheet.rows[spot.index];
+  assert.equal(row.leg,place-1);assert.equal(row.index,sheet.approach.latest.uturn.index);
+  assert.equal(JSON.stringify(sheet),old);
+  sheet.leg=place-1;
+  sheet.rows=m.itineraryFromLeg(sheet.model,sheet.leg);
+  assert.equal(m.approachSheetSpot(sheet).index,1);
+  sheet.leg++;assert.equal(m.approachSheetSpot(sheet),null);
+ });
+ test(provider+' • nouvelle direction, arrivée et refus des anciens indices',()=>{
+  const s=recalculatedSheet(provider,2,'right');
+  assert.equal(m.approachSheetSpot(s).kind,'turn');
+  s.approach.latest.turn.index=1;
+  const arrival=m.approachSheetSpot(s);
+  assert.equal(arrival.kind,'arrival');
+  assert.equal(s.rows[arrival.index].leg,1);
+  assert.equal(s.model.steps[s.rows[arrival.index].index].type,'arrive');
+  s.afterStop=true;assert.equal(m.approachSheetSpot(s),null);
+  s.afterStop=false;s.rows.splice(arrival.index,1);assert.equal(m.approachSheetSpot(s),null);
+ });
+ test(provider+' • une portion connue ne localise pas une barrière',()=>{
+  const s=recalculatedSheet(provider,1,'left');
+  s.approach.fields=['toll'];
+  assert.equal(m.approachSheetSpot(s).kind,'arrival');
+  s.approach.latest.key='autre';assert.equal(m.approachSheetSpot(s),null);
+ });
+ test(provider+' • un modèle différent invalide la feuille même à coordonnées égales',()=>{
+  const s=recalculatedSheet(provider);
+  s.model=structuredClone(s.model);assert.equal(m.approachSheetSpot(s),null);
+ });
+}
