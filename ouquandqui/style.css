@@ -1221,12 +1221,19 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #fuelCompare{margin:10px 0 16px;overflow-wrap:anywhere}
 #fuelCompare button{min-height:44px;width:100%;white-space:normal;overflow-wrap:anywhere}
 #fuelComparePanel{padding:12px;border:1px solid var(--line);border-radius:12px;margin-top:8px;font-variant-numeric:tabular-nums}
-#fuelCompareNumbers:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7rem),1fr));gap:10px;margin:0 0 12px}
-#fuelCompareNumbers div{border-inline-start:3px solid var(--muted);padding-inline-start:9px}
-#fuelCompareNumbers div+div{border-color:var(--blue)}
-#fuelCompareNumbers dt{color:var(--muted);font-size:.92em}
-#fuelCompareNumbers dd{margin:4px 0 0;white-space:pre-line;font-weight:700;line-height:1.45}
+.fuel-compare-pair:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7rem),1fr));gap:10px;margin:0 0 12px}
+.fuel-compare-pair div{border-inline-start:3px solid var(--muted);padding-inline-start:9px}
+.fuel-compare-pair div+div{border-color:var(--blue)}
+.fuel-compare-pair dt{color:var(--muted);font-size:.92em}
+.fuel-compare-pair dd{margin:4px 0 0;white-space:pre-line;font-weight:700;line-height:1.45}
 #fuelComparePanel p{margin:6px 0}
+#fuelComparePanel h4{margin:12px 0 6px}
+#fuelComparePumps{border-bottom:1px solid var(--line);padding-bottom:12px}
+#fuelComparePumps dd{font-weight:400;font-size:.94em}
+#fuelComparePumps span{display:block;margin-top:4px}
+#fuelComparePumps .pump-trip{font-weight:700}
+#fuelComparePumps .pump-warning{color:var(--gold);font-weight:700}
+#fuelComparePumps .pump-unknown{color:var(--muted)}
 #fuelCompareStatus{font-weight:700;color:var(--gold)}
 #fuelComparePanel button{margin-top:8px}
 .fuel-route-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:8px}

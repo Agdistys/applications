@@ -221,3 +221,45 @@ test('remplacement • données de guidage compatibles et encore récentes',()=>
   assert.equal(model.replacementSource(source,{...source,...patch},300100),false);
  }
 });
+
+vm.runInContext(fs.readFileSync('../../ouquandqui/app.js','utf8').split('// BEGIN STATION HOURS MODEL\n')[1].split('// END STATION HOURS MODEL')[0],model);
+const atPump=Date.parse('2026-09-17T10:00:00Z');
+const datedPump={postalCode:'38000',lat:45,lon:5,fuel:'E10',automate:'Oui',receivedAt:new Date(atPump).toISOString()};
+test('accès comparé • seul le premier tronçon conduit à la pompe, sans arrondi avant la réserve',()=>{
+ const trip={distance:1900,duration:210,legs:[{distance:200.1,duration:30},{distance:499.9,duration:40},{distance:1200,duration:140}]};
+ const {pump}=model.replacementTotals(trip,3);
+ assert.equal(pump.distance,200.1);assert.equal(pump.duration,30);
+ assert.equal(model.guidanceFuelMargin(pump.distance/1000,{range:.3,reserve:.1}).state,'reserve');
+ assert.equal(model.guidanceFuelMargin(.2,{range:.3,reserve:.1}).state,'limit');
+ assert.equal(model.guidanceFuelMargin(.2,{range:null,reserve:0}).state,'unknown');
+ assert.equal(model.replacementTotals({...trip,legs:trip.legs.slice(1)},3),null);
+});
+test('accès comparé • mêmes horaires et même carburant, date de réception contrôlée indépendamment de la position',()=>{
+ const read=(station,when=atPump,seconds=12)=>model.replacementOpening(station,{duration:seconds},{fuel:'E10'},when);
+ assert.equal(read(datedPump).arrival,atPump+12000);
+ assert.equal(read(datedPump,atPump+300000).state,'compatible');
+ assert.equal(read(datedPump,atPump+300001).state,'unknown');
+ assert.equal(read(datedPump,atPump-1).state,'unknown');
+ assert.equal(read(null).state,'unknown');
+ for(const patch of [{fuel:'E85'},{receivedAt:null},{automate:null},{postalCode:'97100'},{hours:{'@automate-24-24':''}}])
+  assert.equal(read({...datedPump,...patch}).state,'unknown');
+ assert.equal(read({...datedPump,fuel:'GPLc'}).state,'unknown');
+ assert.equal(model.replacementOpening({...datedPump,fuel:'GPLc'},{duration:8},{fuel:'GPLc'},atPump).state,'unknown');
+});
+test('accès comparé • les deux heures de passage évoluent séparément et respectent la fermeture exacte',()=>{
+ const station={...datedPump,automate:'Non',hours:{jour:[{'@id':'3','@ferme':'1'},{'@id':'4',horaire:{'@ouverture':'08.00','@fermeture':'12.01'}}]}};
+ const f={replacing:{},selected:{...station,path:{ends:[{duration:15}]}},options:{fuel:'E10',opening:'compatible'},
+  priorQuote:station,comparison:{totals:{pump:{duration:30}}}};
+ const key=seconds=>JSON.stringify(model.replacementClockKey(f,atPump+seconds*1000));
+ assert.equal(key(0),key(29));assert.notEqual(key(29),key(30));assert.notEqual(key(44),key(45));
+ assert.equal(model.replacementHoursMismatch(f,atPump+44999),false);
+ assert.equal(model.replacementHoursMismatch(f,atPump+45000),true);
+ assert.equal(model.replacementHoursMismatch({...f,options:{...f.options,opening:'all'}},atPump+45000),false);
+});
+test('accès comparé • alerte de sens, sortie, point distant, péage signalé et accès inconnu',()=>{
+ const alerts=model.replacementAccessWarnings('opposite',{offset:42,before:{paid:true},after:{turns:[{uturn:true}]}});
+ assert.equal(alerts.length,4);
+ for(const part of ['sens opposé','en sortie','42 m','payante'])assert.ok(alerts.some(s=>s.includes(part)));
+ assert.deepEqual([...model.replacementAccessWarnings('',{offset:25,before:{},after:{turns:[]}})],[]);
+ assert.deepEqual([...model.replacementAccessWarnings(null,null)],['Accès à vérifier']);
+});
