@@ -184,3 +184,40 @@ test('autonomie • accès incomplet ou invalide même si les autres étapes son
   assert.throws(()=>model.guidanceFuelScore({insertion:2},via,{distance:2300,duration:190},{}),/non vérifiable/);
  }
 });
+
+vm.runInContext(fs.readFileSync('../../ouquandqui/app.js','utf8').split('// BEGIN PRICE FRESHNESS MODEL\n')[1].split('// END PRICE FRESHNESS MODEL')[0],model);
+test('remplacement • deux chemins complets avec le même nombre de tronçons',()=>{
+ const leg={distance:240,duration:32},route={distance:480,duration:64,legs:[leg,leg]};
+ assert.equal(model.replacementTotals(route,2).distance,480);
+ assert.equal(model.replacementTotals({...route,legs:null,ends:route.legs},2).duration,64);
+ for(const count of [1,3,NaN])assert.equal(model.replacementTotals(route,count),null);
+ for(const patch of [{legs:[leg,null]},{duration:61},{distance:500},{duration:null},{distance:NaN}])
+  assert.equal(model.replacementTotals({...route,...patch},2),null);
+});
+test('remplacement • identité publique et coordonnées exactes, conflit et rupture exclus',()=>{
+ const row={id:'107',lat:45,lon:5},node={kind:'station',stationId:'107',point:[45,5]};
+ const get=(entry,unavailable=[])=>model.replacementQuote({stations:[entry],unavailable},node);
+ assert.equal(get(row),row);
+ assert.equal(get({...row,id:'106'}),null);
+ assert.equal(get({...row,lat:44.9999}),null);
+ assert.equal(get(row,['107']),null);
+ assert.equal(model.replacementQuote(null,node),null);
+});
+test('remplacement • même carburant, prix daté éligible, arrondi de chaque achat au centime',()=>{
+ const now=Date.parse('2026-09-17T10:00:00Z'),options={liters:35,fuel:'E10'};
+ const q={price:1.757,updated:'2026-09-16T10:00:00Z',fuel:'E10'},s={...q,quotes:[q],receivedAt:new Date(now).toISOString()};
+ assert.equal(model.replacementPurchase(s,options,now),6150);
+ for(const patch of [{fuel:'E85'},{liters:0},{liters:null},{liters:NaN}])
+  assert.equal(model.replacementPurchase(s,{...options,...patch},now),null);
+ for(const patch of [{quotes:[]},{quotes:[{...q,outage:'temporary'}]},{quotes:[{...q,price:1.2}]},{price:0},{receivedAt:null},{receivedAt:now+1},{receivedAt:new Date(now+1).toISOString()}])
+  assert.equal(model.replacementPurchase({...s,...patch},options,now),null);
+ assert.equal(model.replacementPurchase(s,options,now+144*3600000+1),null);
+});
+test('remplacement • données de guidage compatibles et encore récentes',()=>{
+ const source={provider:'IGN',criterion:'Plus court',avoid:'Autoroutes',stamp:100};
+ assert.equal(model.replacementSource(source,source,300100),true);
+ for(const patch of [{provider:'OSRM'},{criterion:'Plus rapide'},{avoid:''},{stamp:99},{stamp:300101},{stamp:null}]){
+  assert.equal(model.replacementSource({...source,...patch},source,300100),false);
+  assert.equal(model.replacementSource(source,{...source,...patch},300100),false);
+ }
+});

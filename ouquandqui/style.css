@@ -1218,6 +1218,17 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 
 /* Trajet restant avec et sans l’arrêt proposé. */
 #fuelRouteView{margin-block:14px;border-block:1px solid var(--line);padding-block:8px;overflow-wrap:anywhere}
+#fuelCompare{margin:10px 0 16px;overflow-wrap:anywhere}
+#fuelCompare button{min-height:44px;width:100%;white-space:normal;overflow-wrap:anywhere}
+#fuelComparePanel{padding:12px;border:1px solid var(--line);border-radius:12px;margin-top:8px;font-variant-numeric:tabular-nums}
+#fuelCompareNumbers:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7rem),1fr));gap:10px;margin:0 0 12px}
+#fuelCompareNumbers div{border-inline-start:3px solid var(--muted);padding-inline-start:9px}
+#fuelCompareNumbers div+div{border-color:var(--blue)}
+#fuelCompareNumbers dt{color:var(--muted);font-size:.92em}
+#fuelCompareNumbers dd{margin:4px 0 0;white-space:pre-line;font-weight:700;line-height:1.45}
+#fuelComparePanel p{margin:6px 0}
+#fuelCompareStatus{font-weight:700;color:var(--gold)}
+#fuelComparePanel button{margin-top:8px}
 .fuel-route-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:8px}
 .fuel-route-head h4{margin:0}
 #fuelRouteZoom{width:auto;min-height:44px;padding:8px 10px}
