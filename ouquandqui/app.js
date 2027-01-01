@@ -13270,6 +13270,89 @@ function fuelAccessChanged(a,b){
  if(!a||!b)return a!==b;
  return (a.offset>25)!==(b.offset>25)||fuelSideChanged(a.before,b.before)||fuelSideChanged(a.after,b.after);
 }
+// Compare the approach to the first remaining fuel stop, in road metres
+// back from its entrance. Neither the origin nor the departure leg is a cue.
+// The two legs may have different indices after a pickup or a drop-off.
+function stationApproach(data,state){
+ const {model,tollSections}=data,first=state?.leg;
+ if(!Number.isInteger(first)||first<0||!model?.ends[first])return null;
+ const leg=model.ends.findIndex((e,i)=>i>=first&&e.node?.kind==='station');
+ if(leg<0||!model.ends[leg+1]||leg===first&&state.status==='stop')return null;
+ const end=model.ends[leg],node=end.node;
+ const id=node.stationId??node.id?.replace(/^station:/,'');
+ if(id==null||!String(id).trim()||!(guidanceTarget(model,leg).offset<=100))return null;
+ const start=leg?model.ends[leg-1].at:0,at=leg===first?state.progress:start;
+ const remaining=guidanceLegMeasure(model,leg,at)?.legMeters;
+ if(!(remaining>0))return null;
+ const rows=itineraryLeg(model,leg,true);
+ if(!rows||rows.length<2)return null;
+ const road=model.steps[rows.at(-2).index].road.trim().slice(0,160);
+ const turns=[];
+ for(const row of rows.slice(1,-1)){
+  const step=model.steps[row.index],distance=end.roadMeters-row.meters;
+  if(step.at<=at||distance<0||distance>1000)continue;
+  turns.push({at:step.at,distance,text:row.text,symbol:row.symbol,exit:step.exit,sign:row.sign,uturn:step.modifier==='uturn'});
+ }
+ // Use the actual boundary, not the beginning of a possibly very long
+ // instruction that happens to intersect a known paid interval.
+ const paid=tollSections?.paid;
+ let toll=null;
+ if(paid&&Number.isFinite(paid.from)&&Number.isFinite(paid.to)){
+  const to=Math.min(paid.to,end.at);
+  if(to>Math.max(at,paid.from)+.05){
+   const distance=guidanceLegMeasure(model,leg,to)?.legMeters;
+   if(distance<=1000)toll=distance;
+  }
+ }
+ return {key:guidanceStationKey(node),leg,name:guidanceTarget(model,leg).name,road,
+  remaining,turn:turns.at(-1)||null,uturn:turns.findLast(t=>t.uturn)||null,toll,
+  paidEnd:toll===null?null:Math.min(paid.to,end.at)};
+}
+function stationApproachDiff(a,b){
+ if(!a||!b||a.key!==b.key)return null;
+ const normalize=s=>s.normalize('NFC').trim().replace(/\s+/gu,' ').toLocaleLowerCase('fr-FR');
+ const fields=[];
+ if(a.road&&b.road&&normalize(a.road)!==normalize(b.road))fields.push('road');
+ // A lost prefix can be a turn already taken. Compare like junctions
+ // only, and never raise a warning just for a changed road distance.
+ const common=Math.min(a.remaining,b.remaining,1000);
+ const near=t=>t&&t.distance<common;
+ if(near(a.turn)&&near(b.turn)&&Math.abs(a.turn.distance-b.turn.distance)<=20&&
+    !a.turn.uturn&&!b.turn.uturn&&
+    (a.turn.symbol!==b.turn.symbol||a.turn.exit!==b.turn.exit||JSON.stringify(a.turn.sign)!==JSON.stringify(b.turn.sign)))
+  fields.push('turn');
+ if(!!a.uturn!==!!b.uturn&&(b.uturn||near(a.uturn)))fields.push('uturn');
+ if((a.toll===null)!==(b.toll===null)&&(b.toll!==null||a.toll<common))fields.push('toll');
+ return fields.length?{initial:a,latest:b,fields}:null;
+}
+// A new approach can remain relevant after one of its cues has passed.
+// Retire that line without re-reading any route geometry at GPS frequency.
+function approachFieldsAhead(change,state){
+ const {fields,latest}=change;
+ if(state.leg<latest.leg)return fields;
+ if(state.leg>latest.leg||state.status==='stop'||state.status==='arrived')return [];
+ return fields.filter(field=>{
+  if(field==='road')return true;
+  const at=field==='toll'?latest.paidEnd:latest[field]?.at;
+  return at==null||at>state.progress;
+ });
+}
+function recalculatedApproach(g,data,state){
+ // An optional comparison must never reject a usable reroute.
+ try{
+  const old=stationApproach(g,g.state),latest=stationApproach(data,state);
+  if(!old||!latest||old.key!==latest.key)return null;
+  const previous=g.approachChange;
+  // Until read, compare against the original access, not an intermediate
+  // result. A return to that access clears the pending notice.
+  const keep=previous&&!previous.read&&previous.model===g.model&&
+   previous.latest.leg===old.leg&&previous.latest.key===old.key;
+  const original=keep?previous.initial:old;
+  const diff=stationApproachDiff(original,latest);
+  return diff?{...diff,model:data.model}:null;
+ }catch{return null}
+}
+
 // Compare only the excerpt actually presented before departure. A matching
 // distance or polyline says nothing about a new exit, turn or road sign.
 function departureCueCheck(terms,nodes,data,access){
@@ -15367,16 +15450,20 @@ function guidanceReplayObserve(g,s,now){
  g.replayRest={...sample,missing,model:g.model,leg:s.leg,index:s.next.index,
   stopped:sample.stopped&&(!missing||fix.at-sample.since>=5000)};
 }
+function guidanceStoppedForReview(g,now){
+ const s=g?.state,rest=g?.replayRest;
+ return !!rest?.stopped&&g===guidance&&!g.paused&&!g.invalid&&!g.changed&&!g.loading&&!g.recalculation&&
+  g.watch!==null&&!document.hidden&&$('guidanceDialog').open&&s?.status==='active'&&rest.model===g.model&&
+  rest.leg===s.leg&&rest.index===s.next?.index&&rest.lastAt===s.last?.at&&
+  g.reception?.at===rest.lastAt&&now>=rest.lastAt&&
+  guidanceSignalAge(g.reception,now,performance.now()).ms<=2000&&
+  guidanceLocation(s,g.lastRaw,now)?.mode==='route';
+}
 function guidanceReplayCue(g){
- const s=g?.state,rest=g?.replayRest,now=Date.now(),sound=$('guidanceVoice');
- if(!rest?.stopped||g!==guidance||g.paused||g.invalid||g.changed||g.loading||g.recalculation||
-    g.watch===null||document.hidden||!$('guidanceDialog').open||!$('guidanceMore').hidden||
-    !sound.checked||sound.disabled||s?.status!=='active'||rest.model!==g.model||
-    rest.leg!==s.leg||rest.index!==s.next?.index||rest.lastAt!==s.last?.at||
-    g.reception?.at!==rest.lastAt||now<rest.lastAt||
-    guidanceSignalAge(g.reception,now,performance.now()).ms>2000||
-    guidanceLocation(s,g.lastRaw,now)?.mode!=='route'||!guidanceVoice())return null;
- return guidanceCue(g.model,s,null,now,true);
+ const now=Date.now(),sound=$('guidanceVoice');
+ if(!guidanceStoppedForReview(g,now)||!$('guidanceMore').hidden||
+    !sound.checked||sound.disabled||!guidanceVoice())return null;
+ return guidanceCue(g.model,g.state,null,now,true);
 }
 function guidanceReplayMatches(g,job){
  const cue=guidanceReplayCue(g);
@@ -15703,11 +15790,12 @@ function guidancePause(message='Guidage en pause. Reprendre à l’arrêt.',manu
  discardPausedSheet(g);
  const state=manual&&!document.hidden&&g.model&&!g.loading&&!g.paused&&!g.recalculation&&!g.stationHold?g.state:null;
  const at=Date.now(),raw=state&&g.reception&&!guidanceSignalAge(g.reception,at,performance.now()).stale?g.lastRaw:null;
+ const approach=state&&raw&&g.approachChange&&guidanceStoppedForReview(g,at)?g.approachChange:null;
  g.acceptedWindow=null;g.rangeJob?.abort();g.rangeJob=null;guidanceRangeInvalidate(g,'Guidage interrompu.');g.paused=true;g.epoch++;g.controller?.abort();g.controller=null;g.recalculation=null;g.lastRaw=null;g.loading=false;guidanceReleaseWatch(g);
  // Always stop GPS and speech before preparing an optional reading aid.
  if(state&&guidanceCurrent(g)){
   const sheet=pausedItinerary(g.model,state,raw,at,g.tollSections?.paid);
-  if(sheet)g.pauseSheet={...sheet,model:g.model,epoch:g.epoch};
+  if(sheet)g.pauseSheet={...sheet,model:g.model,epoch:g.epoch,approach};
  }
  g.state={...(g.state||{}),stationVisit:reached?g.state.stationVisit:null,status:reached?g.state.status:'paused',next:null,remaining:null,message:reached?g.state.message:message};guidanceRender(g);
 }
@@ -16721,6 +16809,72 @@ function guidanceLandmarks(g,next,passing){
  else $('guidanceInstruction').removeAttribute('aria-describedby');
  return exit;
 }
+// This note lives only in the current guidance. It does not compete with
+// the instruction, use the speech queue or open anything while travelling.
+function hideApproachComparison(){
+ const dialog=$('approachDialog');
+ if(dialog.open)dialog.close();
+ $('approachRows').replaceChildren();
+ $('approachName').replaceChildren();
+ $('approachHint').hidden=$('approachOpen').hidden=true;
+}
+function approachReadable(g){
+ return !!g?.approachChange&&g.approachChange.model===g.model&&
+  g.pauseSheet?.approach===g.approachChange&&pausedSheetAvailable(g)&&!document.hidden;
+}
+function renderApproachChange(g){
+ const change=g.approachChange,s=g.state;
+ if(change&&(change.model!==g.model||g.changed||g.invalid||!s||
+    change.read&&!g.paused))g.approachChange=null;
+ const button=$('approachOpen'),hint=$('approachHint');
+ if(g.approachChange){
+  change.fields=approachFieldsAhead(change,s);
+  if(!change.fields.length)g.approachChange=null;
+ }
+ const eligible=g.approachChange&&!g.loading&&!g.stationHold&&!g.recalculation&&!document.hidden;
+ const show=eligible&&approachReadable(g);
+ if(!show&&$('approachDialog').open)hideApproachComparison();
+ button.hidden=!show;
+ hint.hidden=!eligible||show||!['active','paused'].includes(s.status);
+ if(!hint.hidden){
+  const text=s.status==='paused'?'⛽ Accès modifié · faire une pause après immobilisation pour comparer.':'⛽ Accès modifié · détails en pause';
+  if(hint.textContent!==text)hint.textContent=text;
+ }
+}
+function openApproachComparison(){
+ const g=guidance;
+ if(!approachReadable(g)||!guidanceCurrent(g)||$('approachOpen').hidden||$('approachDialog').open)return;
+ const {initial,latest,fields}=g.approachChange;
+ const rows=$('approachRows');
+ rows.replaceChildren();
+ $('approachName').textContent=latest.name;
+ const add=(parent,tag,text)=>{
+  const el=document.createElement(tag);el.textContent=text;parent.append(el);return el;
+ };
+ const describe=(side,key)=>{
+  if(key==='road')return side.road;
+  if(key==='toll')return side.toll===null?'Aucune portion signalée':'Portion payante signalée';
+  const t=side[key];
+  if(!t)return 'Aucun demi-tour indiqué';
+  const sign=t.sign?' · '+guidanceSignParts(t.sign).map(([,s])=>s).join(' · '):'';
+  return t.symbol+' '+t.text+sign+' · '+itineraryDistance(t.distance)+' avant l’accès';
+ };
+ const titles={road:'Voie d’accès',turn:'Dernière manœuvre',uturn:'Demi-tour',toll:'Péage à l’approche'};
+ for(const key of fields){
+  const group=add(rows,'div','');
+  add(group,'strong',titles[key]);
+  const list=add(group,'dl','');
+  for(const [label,side] of [['Avant',initial],['Après recalcul',latest]]){
+   const col=add(list,'div','');
+   add(col,'dt',label);add(col,'dd',describe(side,key));
+  }
+ }
+ $('approachCaution').hidden=!fields.includes('toll');
+ $('approachDialog').showModal();
+ $('approachDialog').scrollTop=0;
+ g.approachChange.read=true;
+}
+
 function guidanceRender(g){
  const now=Date.now();
  if(guidance!==g||checkGuidanceStation(g,now))return;
@@ -16731,6 +16885,7 @@ function guidanceRender(g){
   const sheet=afterStopItinerary(g.model,s,g.tollSections?.paid);
   if(sheet)g.pauseSheet={...sheet,model:g.model,epoch:g.epoch};
  }
+ renderApproachChange(g);
  const readable=pausedSheetAvailable(g);
  $('pausedItinerary').hidden=!readable||g.pauseSheet.afterStop===true;
  $('afterStopItinerary').hidden=!readable||!g.pauseSheet.afterStop;
@@ -16897,7 +17052,7 @@ function guidanceWatch(g,requireFresh=false){
  }
 }
 async function guidanceStart(){
- if($('itineraryDialog').open)return;
+ if($('itineraryDialog').open||$('approachDialog').open)return;
  const g=guidance;if(!g||g.loading||!guidanceCurrent(g)||['stop','arrived'].includes(g.state?.status))return;
  if(gpsJob?.guide||g.skip||g.fuel||g.sheet||g.bookPanel||g.rangeJob||$('guidanceRangeDialog').open)return;
  if(g.model){
@@ -16987,7 +17142,8 @@ async function guidanceRecalculate(){
   if(g.owner.toll)Object.assign(state,{status:'waiting',next:null,message:'Confirmation GPS de la portion en cours…'});
   guidanceMotionReset(g);
   const reach=reroutedStation(nodes,g.binding.prepared.access,g.range,g.stationRules);
-  Object.assign(g,data,{nodes,state,reach,spoken:null,routeChange:'Recalcul depuis la position'});guidanceStepsRender(g);
+  const approachChange=recalculatedApproach(g,data,state);
+  Object.assign(g,data,{nodes,state,reach,approachChange,spoken:null,routeChange:'Recalcul depuis la position'});guidanceStepsRender(g);
   $('guidanceSummary').textContent=g.owner.label+' · guidage recalculé depuis la dernière position. Préparation et budgets initiaux conservés, non actualisés.';
   guidanceMapDraw(g,true);
  }catch(e){
@@ -16999,6 +17155,7 @@ async function guidanceRecalculate(){
  finally{if(ownsJob()){g.recalculation=null;g.loading=false;g.controller=null;guidanceRender(g);}}
 }
 function guidanceClosePanels(){
+ hideApproachComparison();
  guidanceDiscardItinerary(guidance);
  if(gpsJob?.guide)cancelGps();
  guidancePlaceReset();
@@ -17041,6 +17198,7 @@ function stoppedSheetButton(g){
  return $(g.pauseSheet.afterStop?'afterStopItinerary':'pausedItinerary');
 }
 function discardPausedSheet(g){
+ hideApproachComparison();
  if(g?.pauseSheet?.reading)itineraryClose();
  if(g)g.pauseSheet=null;
  $('pausedItinerary').hidden=$('afterStopItinerary').hidden=true;
@@ -17644,7 +17802,7 @@ function adoptRemainingGuidance(g,data,nodes,progress,fix,reason,routeChange,sta
  const before={...g};
  stationRules=remainingStationRules(nodes,stationRules);
  const whole=guidanceWholeRoute(g);
- Object.assign(g,data,{routeChange,nodes:nodes,state:null,spoken:null,recalculateFailed:false,lastRaw:null,follow:!whole,overview:whole,
+ Object.assign(g,data,{routeChange,nodes:nodes,state:null,approachChange:null,spoken:null,recalculateFailed:false,lastRaw:null,follow:!whole,overview:whole,
   tollRevision:trial.tollRevision,tollProgress:trial.tollProgress,stationHold:null,stationEstimate:null,acceptedWindow:null,
   stationRules,hasAddedStation:nodes.some(n=>stationRules.get(guidanceStationKey(n))?.source==='added')});
  guidanceRangeRouteChanged(g,reason);
@@ -17747,6 +17905,8 @@ function bindGuidance(){
  $('guidanceReturn').addEventListener('click',guidanceClose);
  $('guidanceOpen').addEventListener('click',guidanceOpen);$('guidanceClose').addEventListener('click',guidanceClose);$('guidanceStop').addEventListener('click',guidanceClose);
  $('previewItinerary').addEventListener('click',readPreviewSheet);
+ $('approachOpen').addEventListener('click',openApproachComparison);
+ $('approachClose').addEventListener('click',()=>$('approachDialog').close());
  $('pausedItinerary').addEventListener('click',readPausedSheet);
  $('afterStopItinerary').addEventListener('click',readPausedSheet);
  $('itineraryPrev').addEventListener('click',()=>itineraryPage(-1));

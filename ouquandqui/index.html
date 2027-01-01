@@ -701,6 +701,8 @@
    <strong id="guidanceArrival" hidden></strong>
   </div>
   <small id="guidanceShift" hidden></small>
+  <small id="approachHint" hidden></small>
+  <button id="approachOpen" class="ghost" type="button" aria-controls="approachDialog" aria-haspopup="dialog" hidden>⛽ Comparer les accès</button>
   <div id="guidanceTripStats" class="guidance-trip-stats" hidden>
    <strong id="guidanceMinutes"></strong><span id="guidanceKilometers"></span><small>Hors trafic et pauses</small>
   </div>
@@ -1756,6 +1758,16 @@
 <p>À la demande, les identifiants des lignes et arrêts sont transmis à Mobilités M. Les prochains passages et annonces restent distincts des horaires théoriques. Ils ne modifient pas la comparaison et ne sont pas enregistrés dans les souvenirs.</p>
 <button type="button" id="passengerViewConsult" class="ghost">Consulter les infos réseau</button><button type="button" id="passengerViewCancel" class="ghost" hidden>Annuler la consultation</button>
 <p id="passengerViewNetworkStatus" role="status"></p><div id="passengerViewNetworkBody"></div></section>
+</dialog>
+<dialog id="approachDialog" aria-labelledby="approachTitle" aria-describedby="approachName">
+ <div class="dialog-heading">
+  <h2 id="approachTitle" tabindex="-1" autofocus>Accès modifié</h2>
+  <button type="button" class="icon-btn" id="approachClose" aria-label="Retour à la pause">×</button>
+ </div>
+ <p id="approachName"></p>
+ <div id="approachRows"></div>
+ <p class="note">Comparaison du dernier kilomètre avant la station. Le nouveau trajet est déjà pris en compte.</p>
+ <p class="note" id="approachCaution" hidden>Seules les portions payantes connues sont indiquées. Le tarif reste à vérifier.</p>
 </dialog>
 <dialog id="guidancePlaceDialog" aria-labelledby="guidancePlaceTitle" aria-describedby="guidancePlaceBearing guidancePlaceCaution">
  <div class="dialog-heading">

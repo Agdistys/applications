@@ -868,3 +868,89 @@ test('vérification avant GPS • écart routier à signaler au-delà de 25 mèt
  initial.offset=26;const result=read();assert.equal(result.directions.offset,true);
  assert.equal(result.directions.sides.length,0);assert.equal(result.kind,'review');
 });
+
+function approachFixture(provider='osrm',place=1,meeting=false){
+ const f=previewAccess(provider,place,meeting),ns=f.plan().nodes;
+ const data=(r=f.ref,n=ns)=>({model:m.guidanceModel(r,provider,n),state:{leg:0,progress:0}});
+ const changed=(name,modifier='left')=>{
+  const r=structuredClone(f.ref),t=r.legs[place-1].steps[1];
+  (t.maneuver||t.instruction).modifier=modifier;
+  t.name=name;if(t.attributes)t.attributes.name=name;
+  return data(r);
+ };
+ const compare=(a,b)=>m.recalculatedApproach(a,b,b.state);
+ return {f,ns,data,changed,compare};
+}
+for(const provider of ['osrm','ign']){
+ for(const place of [1,2,3])test(provider+' • changement d’accès et demi-tour après recalcul, station en position '+place,()=>{
+  const {data,changed,compare}=approachFixture(provider,place,true);
+  const a=data(),b=changed('Route des Pins','uturn');
+  const before=JSON.stringify([a,b]);
+  const d=compare(a,b);
+  assert.equal(d.fields.join(','),'road,uturn');
+  assert.equal(d.latest.road,'Route des Pins');
+  assert.ok(d.latest.uturn.distance>0);
+  assert.equal(JSON.stringify([a,b]),before);
+  assert.equal(compare(a,changed('  RUE PUBLIQUE B ')),null);
+  assert.equal(compare(a,changed('Rue publique B','right')).fields.join(','),'turn');
+ });
+ test(provider+' • changement de départ ou de sortie et manœuvre passée',()=>{
+  const {f,ns,data,changed,compare}=approachFixture(provider);
+  const a=data(),coords=ns.map(n=>[n.point[1],n.point[0]]);
+  coords[0]=point(50,-180);
+  const r=road(coords,provider);
+  r.legs[1].steps[1].name='Autre sortie';
+  const n=structuredClone(ns);n[0].point=coords[0].slice().reverse();
+  assert.equal(compare(a,data(r,n)),null);
+  const u=changed('Rue publique B','uturn');
+  u.state.progress=u.model.steps[1].at+3;
+  assert.equal(compare(u,a),null);
+  u.state.status='stop';assert.equal(compare(u,changed('Rue B')),null);
+  u.state.leg=1;assert.equal(compare(u,changed('Rue B')),null);
+ });
+ test(provider+' • portion payante bornée au tronçon d’accès encore à venir',()=>{
+  const {data,compare}=approachFixture(provider);
+  const a=data(),b=data(),at=b.model.ends[0].at;
+  b.tollSections={paid:{from:at-12,to:at+22}};
+  assert.equal(compare(a,b).fields.join(','),'toll');
+  assert.equal(compare(a,b).latest.toll,0);
+  b.tollSections.paid.from=at;
+  assert.equal(compare(a,b),null);
+  b.tollSections.paid={from:1,to:10};b.state.progress=20;
+  assert.equal(compare(a,b),null);
+  b.tollSections.paid={from:NaN,to:15};assert.equal(compare(a,b),null);
+ });
+ test(provider+' • recalculs successifs, maintien, retour à l’origine et lecture',()=>{
+  const {data,changed,compare}=approachFixture(provider);
+  const a=data(),b=changed('Rue B'),c=changed('Rue C');
+  b.approachChange=compare(a,b);
+  assert.equal(compare(b,changed('Rue B')).initial.road,'Rue publique B');
+  assert.equal(compare(b,a),null);
+  assert.equal(compare(b,c).latest.road,'Rue C');
+  b.approachChange.read=true;
+  assert.equal(compare(b,c).initial.road,'Rue B');
+  assert.equal(compare(b,changed('Rue B')),null);
+ });
+ test(provider+' • rendez-vous dépassé, puis refus de comparer une autre station',()=>{
+  const {data,changed,compare,ns}=approachFixture(provider,2,true);
+  const a=data();a.state={leg:1,progress:a.model.ends[0].at};
+  const rest=structuredClone(ns.slice(1));rest[0].kind='start';
+  const r=road(rest.map(n=>[n.point[1],n.point[0]]),provider);
+  const t=r.legs[0].steps[1];t.name='Accès nord';if(t.attributes)t.attributes.name=t.name;
+  assert.equal(compare(a,data(r,rest)).latest.leg,0);
+  rest[1].stationId='replaced';assert.equal(compare(a,data(r,rest)),null);
+  delete rest[1].stationId;assert.equal(compare(a,data(r,rest)),null);
+  assert.equal(compare({model:null},changed('Accès nord')),null);
+ });
+}
+test('après recalcul, retrait des repères dépassés et de la station atteinte',()=>{
+ const {data,changed,compare}=approachFixture();
+ const a=data(),b=changed('Rue B','uturn');
+ b.tollSections={paid:{from:5,to:10}};
+ const change=compare(a,b),ahead=(progress,status='active',leg=0)=>m.approachFieldsAhead(change,{leg,progress,status}).join(',');
+ assert.equal(ahead(0),'road,uturn,toll');
+ assert.equal(ahead(11),'road,uturn');
+ assert.equal(ahead(change.latest.uturn.at+1),'road');
+ assert.equal(ahead(0,'stop'),'');
+ assert.equal(ahead(0,'active',1),'');
+});

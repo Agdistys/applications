@@ -410,6 +410,11 @@ html{scroll-padding-bottom:calc(var(--bottom-nav-height) + 12px)}
 .guidance-now{display:inline-flex;align-items:center;gap:.32em;color:var(--blue);font-size:1.28rem;font-weight:700}
 .guidance-now svg{width:1em;height:1em;flex:none;align-self:center}
 #guidanceArrival{flex:1 1 9rem;min-width:0;text-align:right;font-size:1.35rem;line-height:1.22;color:#fff;text-wrap:balance}
+#approachHint{display:block;font-weight:650;color:var(--gold);margin-top:4px}
+#approachOpen{margin-top:6px;min-height:44px;max-width:100%;white-space:normal;color:var(--gold)}
+#approachDialog{width:min(660px,calc(100% - 24px))}
+#approachName{font-weight:650;margin-block:4px}
+#approachRows dd{margin-top:3px}
 #guidanceShift{display:block;color:var(--gold);text-align:right}
 .guidance-trip-stats{margin-top:4px;line-height:1.25}
 #guidanceMinutes,#guidanceKilometers{text-wrap:balance}
@@ -1376,15 +1381,15 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 
 /* Access to a prepared stop is checked before the first GPS request. */
 #guidanceAccess{scroll-margin-block:96px 24px;line-height:1.5}
-#guidanceAccessChanges{margin-block:8px 14px;min-width:0;line-height:1.42;overflow-wrap:anywhere}
-#guidanceAccessChanges>div{margin-top:12px}
-#guidanceAccessChanges dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:10px;margin:6px 0}
-#guidanceAccessChanges dl>div{padding:9px 12px;border-left:3px solid var(--line);background:var(--panel)}
-#guidanceAccessChanges dl>div+div{border-color:var(--gold)}
-#guidanceAccessChanges dt{color:var(--muted);font-size:.92em;font-weight:650}
-#guidanceAccessChanges dd{margin:0}
-#guidanceAccessChanges p{margin:5px 0 0}
-#guidanceAccessChanges b,#guidanceAccessChanges span{display:block}
+:is(#guidanceAccessChanges,#approachRows){margin-block:8px 14px;min-width:0;line-height:1.42;overflow-wrap:anywhere}
+:is(#guidanceAccessChanges,#approachRows)>div{margin-top:12px}
+:is(#guidanceAccessChanges,#approachRows) dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:10px;margin:6px 0}
+:is(#guidanceAccessChanges,#approachRows) dl>div{padding:9px 12px;border-left:3px solid var(--line);background:var(--panel)}
+:is(#guidanceAccessChanges,#approachRows) dl>div+div{border-color:var(--gold)}
+:is(#guidanceAccessChanges,#approachRows) dt{color:var(--muted);font-size:.92em;font-weight:650}
+:is(#guidanceAccessChanges,#approachRows) dd{margin:0}
+:is(#guidanceAccessChanges,#approachRows) p{margin:5px 0 0}
+:is(#guidanceAccessChanges,#approachRows) b,:is(#guidanceAccessChanges,#approachRows) span{display:block}
 #guidanceAccess:focus{outline:2px solid currentColor;outline-offset:2px}
 #guidanceDialog:has(#guidanceAccess:not([hidden])) #guidanceStart{white-space:normal;overflow-wrap:anywhere;line-height:1.35;height:auto;min-height:48px}
 @media(max-width:36rem){
