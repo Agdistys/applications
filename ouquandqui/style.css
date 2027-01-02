@@ -1236,6 +1236,19 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #fuelComparePumps .pump-unknown{color:var(--muted)}
 #fuelCompareStatus{font-weight:700;color:var(--gold)}
 #fuelComparePanel button{margin-top:8px}
+.fuel-decision-actions{display:flex;flex-wrap:wrap;gap:8px}
+.fuel-decision-actions button{flex:1 1 7em;min-width:0;min-height:44px;padding-inline:8px;white-space:normal;overflow-wrap:anywhere}
+#fuelCompareReview,#fuelDecisionTitle,#fuelDecisionChange,#fuelDecisionCost{color:var(--blue)}
+#fuelCompareReview{border-color:currentColor}
+#fuelDecisionReview{margin:14px 0 10px;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#fuelDecisionTitle{margin:0;font-size:1rem}
+#fuelDecisionReview p{margin:4px 0}
+#fuelDecisionReview .fuel-decision-actions{margin-top:10px}
+#fuelDecisionChange,#fuelDecisionCost,#fuelDecisionAlerts{font-weight:700}
+#fuelDecisionAlerts{color:var(--gold);white-space:pre-line}
+#fuelDecisionAlerts:empty{display:none}
+#fuelDecisionReview:not([hidden])~#guidanceFuelRangeWarning{border-left:3px solid var(--gold);padding:10px 12px;color:var(--gold);background:var(--panel);margin-block:12px}
+#guidanceFuelRangeWarning input{flex-shrink:0}
 #fuelBudget{margin:8px 0;border-block:1px solid var(--line);padding:4px 0}
 #fuelBudget summary{cursor:pointer;min-height:44px;padding:10px 0;line-height:1.45;font-weight:700;color:var(--blue)}
 #fuelBudget summary:focus-visible{outline:2px solid var(--gold);outline-offset:2px}

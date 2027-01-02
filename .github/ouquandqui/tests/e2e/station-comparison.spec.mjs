@@ -85,6 +85,9 @@ async function comparison(page,{multi=false,point=start,outage=false,closing=fal
 }
 const toggle=p=>p.locator('#fuelCompareToggle').click();
 const status=p=>p.locator('#fuelCompareStatus');
+const review=p=>p.locator('#fuelCompareReview');
+const decision=p=>p.locator('#fuelDecisionReview');
+const back=p=>p.locator('#fuelDecisionReturn');
 test('station prévue • deux pleins de 40 L, même départ, garder sans réveiller le GPS',async({page},info)=>{
  const h=await comparison(page);
  await toggle(page);
@@ -129,6 +132,11 @@ test('station prévue • recalcul IGN au départ déplacé, étapes et exclusio
  await expect(cues(page)).not.toContainText(/Point public 2|Point public 3|Voie de droite/);
  await expect(page.locator('#fuelCompareCost')).toContainText('non comparable');
  await toggle(page);await toggle(page);await expect(status(page)).toContainText('En changeant');
+ await review(page).click();
+ await expect(page.locator('#fuelDecisionTitle')).toBeFocused();
+ await expect(decision(page)).toContainText('Station B');
+ await expect(decision(page)).toContainText('prix à vérifier');
+ expect(await page.evaluate(()=>loc.gets)).toBe(1);
  expect(h.calls).toHaveLength(h.n+1);
  await page.locator('#guidanceFuelApply').click();
  await expect(page.locator('#guidanceTargetName')).toContainText('Station B');
@@ -155,7 +163,12 @@ test('station prévue • aucun prix de substitution en rupture, route indisponi
  await openAccess(page);
  await expect(cues(page).locator('h5')).toHaveText(['B · Proposée']);
  await expect(cues(page)).not.toContainText('Ancienne station');
+ await review(page).click();
+ await expect(decision(page)).toContainText('trajet incomplet');
+ await expect(decision(page)).not.toContainText(/de moins|de plus|0,00 €/);
+ await back(page).click();
  h.control.reply=null;await page.locator('#fuelCompareRetry').click();
+ await expect(decision(page)).toBeHidden();
  await expect(status(page)).toContainText('En changeant');
  await expect(page.locator('#fuelCompareNumbers')).not.toContainText('€');
  await expect(summary(page)).toContainText('prix à vérifier');
@@ -185,6 +198,7 @@ test('station prévue • annulation et modification des critères pendant une r
   h.control.reply=async r=>{waiting();await gate;await r.fulfill({json:reply(r.request().url())}).catch(()=>{})};
   await toggle(page);await entered;
   await expect(status(page)).toContainText('Calcul');
+ await expect(review(page)).toBeDisabled();
   if(cancel)await toggle(page);else await page.locator('#guidanceFuelLiters').fill('25');
   release();
   await expect(page.locator('#fuelComparePanel')).toBeHidden();
@@ -215,8 +229,10 @@ test('accès aux deux pompes • réserve et horaires distincts, fermeture penda
  await page.locator('#fuelComparePanel').evaluate(e=>e.scrollIntoView({block:'center'}));
  await page.screenshot({path:info.outputPath('acces.png'),animations:'disabled'});
  await checkAccessibility(page,info,'acces-deux-stations');
+ await review(page).click();
  await stamp(47);
  await expect(pumps.last()).toContainText('12:01 · Hors horaires déclarés');
+ await expect(decision(page)).toContainText('Hors horaires déclarés');
  await expect(page.locator('#guidanceFuelChoiceBody')).toContainText('Hors horaires déclarés');
  await expect(page.locator('#guidanceFuelApply')).toBeHidden();
  await expect(page.locator('#fuelReviewRefresh')).toBeVisible();
@@ -322,7 +338,11 @@ test('tracés des stations • accès routier commun, deux sites distincts, posi
  await openAccess(page);
  await expect(accessCard(page,'A')).toContainText('83 m à vol d’oiseau');
  await expect(accessCard(page,'B')).toContainText('83 m à vol d’oiseau');
+ await review(page).click();
+ await expect(decision(page)).toContainText('83 m de la station');
  await page.clock.setFixedTime(new Date('2026-09-17T10:05:01Z'));
+ await expect(decision(page)).toBeHidden();
+ await expect(page.locator('#fuelDecisionAlerts')).toBeEmpty();
  await expect(budget(page)).toBeHidden();
  await expect(costs(page)).toHaveCount(0);
  await expect(page.locator('#fuelTrace')).toBeHidden();
@@ -339,7 +359,10 @@ test('tracés des stations • changer la proposition efface le parcours précé
  await openAccess(page);
  await phase(page,'after').click();
  await expect(accessCard(page,'B')).toContainText('Station B');
+ await review(page).click();
  await page.locator('[data-guidance-station=C]').click();
+ await expect(decision(page)).toBeHidden();
+ await expect(page.locator('#fuelDecisionAddress')).toBeEmpty();
  await expect(page.locator('#fuelTrace')).toBeHidden();
  await expect(cues(page)).toBeEmpty();
  await expect(description).toBeEmpty();
@@ -446,6 +469,9 @@ test('budget des deux stations • le détour inverse le choix pour cinq litres,
  await expect(b).toContainText('Sous-total · 9,01 €');
  await expect(page.locator('#fuelCompareNote')).toContainText('Péages non chiffrés');
  await budgetShot(page,info,'inversion');
+ await review(page).click();
+ await expect(decision(page)).toContainText('0,01 € de plus');
+ await back(page).click();
  await checkOverflow(page);await checkAccessibility(page,info,'budget-stations');
  await summary(page).press('Space');
  await expect(b).toBeHidden();
@@ -485,4 +511,73 @@ test('budget des deux stations • une variante plus rapide ne devient pas un d�
  await toggle(page);await expect(costs(page)).toHaveCount(0);
  await expect(page.locator('#guidanceFuelApply')).toBeEnabled();
  expect(h.calls).toHaveLength(h.n+1);expect(await watches(page)).toBe(1);expect(h.errors).toEqual([]);
+});
+
+test('choix de la station • clavier, détail, zoom et retour exact sans consentement ni nouveau calcul',async({page},info)=>{
+ const h=await comparison(page,{range:0});
+ const reads=h.reads;
+ if(page.viewportSize().width===360)await page.evaluate(()=>document.documentElement.style.fontSize='150%');
+ await toggle(page);
+ await openTraces(page);await openAccess(page);
+ await phase(page,'after').click();await traceMode(page,'B').click();
+ await page.locator('#fuelTraceZoom').click();await summary(page).click();
+ const map=page.locator('#fuelTraceSvg'),before=await map.innerHTML();
+ const consent=page.locator('#guidanceFuelRangeConsent'),apply=page.locator('#guidanceFuelApply');
+ const y=()=>review(page).evaluate(e=>e.getBoundingClientRect().top);
+ await review(page).evaluate(e=>{e.focus();e.scrollIntoView({block:'center',behavior:'instant'})});
+ const top=await y();
+ await page.screenshot({path:info.outputPath('options.png'),animations:'disabled'});
+ await page.keyboard.press('Enter');
+ await expect(page.locator('#fuelDecisionTitle')).toBeFocused();
+ await expect(decision(page)).toContainText('+11 s');
+ await expect(decision(page)).toContainText('3,99 € de moins');
+ await expect(page.locator('#guidanceFuelRangeWarning')).toContainText('Autonomie insuffisante');
+ await expect(decision(page)).not.toContainText('Autonomie insuffisante');
+ await expect(consent).not.toBeChecked();await expect(apply).toBeDisabled();
+ await page.screenshot({path:info.outputPath('choix.png'),animations:'disabled'});
+ await checkOverflow(page);await checkAccessibility(page,info,'choix-station');
+ await page.keyboard.press('Tab');await expect(back(page)).toBeFocused();
+ await page.keyboard.press('Tab');await page.keyboard.press('Enter');
+ await expect(page.locator('#fuelDecisionResume')).toBeFocused();
+ await page.keyboard.press('Space');await expect(page.locator('#fuelDecisionTitle')).toBeFocused();
+ await back(page).press('Enter');
+ await expect(review(page)).toBeFocused();expect(Math.abs(await y()-top)).toBeLessThan(2);
+ await expect(budget(page)).toHaveAttribute('open','');
+ await expect(phase(page,'after')).toHaveAttribute('aria-pressed','true');
+ await expect(traceMode(page,'B')).toHaveAttribute('aria-pressed','true');
+ expect(await map.innerHTML()).toBe(before);
+ await review(page).press('Enter');await expect(consent).not.toBeChecked();
+ await consent.check();await expect(apply).toBeEnabled();
+ await back(page).click();await page.locator('#fuelCompareKeep').click();
+ await expect(page.locator('#guidanceTargetName')).toHaveText('Ancienne station');
+ expect(h.calls).toHaveLength(h.n);expect(h.reads).toBe(reads);
+ expect(await page.evaluate(()=>loc.gets)).toBe(1);expect(await watches(page)).toBe(1);
+ expect(h.errors).toEqual([]);
+});
+test('choix de la station • une révision retire les écarts et exige un nouvel accord avant le départ',async({page})=>{
+ const h=await comparison(page,{range:0});
+ await toggle(page);
+ await review(page).click();
+ const consent=page.locator('#guidanceFuelRangeConsent'),apply=page.locator('#guidanceFuelApply');
+ await consent.check();
+ h.control.reply=r=>{
+  const data=reply(r.request().url()),via=data.routes[0];
+  if(via.legs.length===2){
+   via.duration+=120;via.legs[0].duration+=120;via.legs[0].steps[0].duration+=120;
+  }
+  return r.fulfill({json:data});
+ };
+ await apply.click();
+ await expect(page.locator('#fuelReviewStatus')).toContainText('estimation a changé');
+ await expect(page.locator('#fuelRouteRevised')).toBeFocused();
+ await expect(decision(page)).toBeHidden();
+ await expect(page.locator('#fuelDecisionCost')).toBeEmpty();
+ await expect(consent).not.toBeChecked();
+ await expect(apply).toBeDisabled();
+ await expect(apply).toHaveText('Confirmer le remplacement révisé');
+ expect(await watches(page)).toBe(1);
+ await consent.check();await apply.click();
+ await expect(page.locator('#guidanceTargetName')).toContainText('Station B');
+ expect(await watches(page)).toBe(2);expect(await page.evaluate(()=>loc.gets)).toBe(3);
+ expect(h.errors).toEqual([]);
 });

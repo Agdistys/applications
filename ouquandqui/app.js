@@ -19424,6 +19424,8 @@ function changeReplacementDrawing(action,phase){
 // A comparison can be dismissed independently of the search and of the
 // confirmation. The active guidance and its GPS watch stay untouched.
 function closeReplacementComparison(f){
+ $('fuelDecisionReview').hidden=true;$('fuelDecisionResume').hidden=true;
+ for(const id of ['fuelDecisionAddress','fuelDecisionChange','fuelDecisionCost','fuelDecisionAlerts'])$(id).textContent='';
  resetReplacementDrawing();
  clearReplacementBudget();
  const job=f?.comparison;
@@ -19536,6 +19538,61 @@ function renderReplacementBudget(a,b,options,money){
  }
  $('fuelBudgetValues').replaceChildren(...rows);
 }
+// Only move within the existing dialog. Keep the final checks, warnings
+// and consents in a single place, including when a proposal is revised.
+function moveReplacementDecision(action){
+ const g=guidance,f=g?.fuel,job=f?.comparison;
+ if(!job||job.pending||job.selected!==f.selected||job.origin!==f.origin||job.found!==f.found)return;
+ if(!fuelCheckCurrent(g,f)||!guidanceFuelResultsFor(f,[f.selected]).rows.length||f.review?.state==='refresh'){
+  if(guidanceFuelCurrent(g,f))guidanceFuelRender(g,f);
+  else closeReplacementComparison(f);
+  return;
+ }
+ const button=$('fuelCompareReview'),dialog=$('guidanceFuelDialog');
+ if(action==='review'){
+  job.returnTop=button.getBoundingClientRect().top;
+  job.reviewing=true;
+  renderReplacementComparison(g,f,true);
+ }
+ if(!job.reviewing)return;
+ if(action==='return'){
+  button.focus({preventScroll:true});
+  dialog.scrollTop+=button.getBoundingClientRect().top-job.returnTop;
+  const rect=button.getBoundingClientRect();
+  if(rect.top<dialog.querySelector('.dialog-heading').getBoundingClientRect().bottom||rect.bottom>dialog.getBoundingClientRect().bottom)
+   button.scrollIntoView({block:'center',behavior:'instant'});
+  return;
+ }
+ const target=$(action==='more'?'fuelDecisionResume':'fuelDecisionTitle');
+ target.focus({preventScroll:true});
+ target.scrollIntoView({block:'start',behavior:'instant'});
+}
+function renderReplacementDecision(f,next,planned,proposed,message,now){
+ const job=f.comparison;
+ $('fuelCompareReview').disabled=job.pending;
+ if(!job.reviewing)return;
+ const s=f.selected;
+ $('fuelDecisionReview').hidden=false;$('fuelDecisionResume').hidden=false;
+ $('fuelDecisionAddress').textContent=s.address;
+ $('fuelDecisionChange').textContent=message;
+ $('fuelDecisionCost').textContent=$('fuelBudgetResult').textContent;
+ const alerts=[];
+ if(planned.warning||proposed.warning)alerts.push('Prix de plus de 48 h à vérifier');
+ if(next){
+  const opening=replacementOpening(s,next.pump,f.options,now);
+  if(opening.state!=='compatible')alerts.push(opening.state==='outside'?'Hors horaires déclarés':'Horaires à vérifier');
+ }else alerts.push('Trajet de B à vérifier');
+ const margin=fuelMarginView(s,f);
+ // Required agreements just below already spell out the corresponding risk.
+ if(margin.state!=='margin'&&$('guidanceFuelRangeWarning').hidden)alerts.push(margin.text);
+ const access=replacementAccessWarnings(s.approach,s.path.access);
+ for(const warning of access){
+  if(!$('fuelApproachWarning').hidden&&warning===guidanceApproachLabel(s.approach))continue;
+  alerts.push(warning);
+ }
+ const text=alerts.join('\n');
+ if($('fuelDecisionAlerts').textContent!==text)$('fuelDecisionAlerts').textContent=text;
+}
 function renderReplacementComparison(g,f,available){
  const box=$('fuelCompare'),toggle=$('fuelCompareToggle');
  const show=!!(available&&f.replacing&&f.selected?.insertion===1&&!f.busy&&!guidanceFuelRenew(g,f));
@@ -19585,6 +19642,7 @@ function renderReplacementComparison(g,f,available){
   'Plein non comparable · prix manquant ou à vérifier pour '+liters+'.';
  if(job.pending)clearReplacementBudget();
  else renderReplacementBudget(planned,proposed,f.options,money);
+ renderReplacementDecision(f,next,planned,proposed,message,now);
  $('fuelCompareNote').textContent=(routes?'Position de '+new Date(f.origin.at).toLocaleTimeString('fr-FR')+' → destination, hors pauses. ':'')+
   'Péages non chiffrés. Stationnement et autres frais exclus.';
 }
@@ -20379,6 +20437,15 @@ function bindGuidanceFuel(){
  });
  $('fuelCompareRetry').addEventListener('click',()=>{$('fuelCompareToggle').focus();compareReplacement()});
  $('fuelCompareKeep').addEventListener('click',()=>guidanceFuelClose());
+ $('fuelCompareReview').addEventListener('click',()=>moveReplacementDecision('review'));
+ // The programmatically focused heading sits inside the dialog. Let Tab
+ // follow its neighbours instead of wrapping to the top of the modal.
+ $('fuelDecisionTitle').addEventListener('keydown',event=>{
+  if(event.key==='Tab')event.stopPropagation();
+ });
+ $('fuelDecisionReturn').addEventListener('click',()=>moveReplacementDecision('return'));
+ $('fuelDecisionMore').addEventListener('click',()=>moveReplacementDecision('more'));
+ $('fuelDecisionResume').addEventListener('click',()=>moveReplacementDecision('resume'));
  bindGuidanceBook();
  bindFuelGroups();
  $('fuelReviewCancel').addEventListener('click',()=>guidance?.fuel?.controller?.abort());

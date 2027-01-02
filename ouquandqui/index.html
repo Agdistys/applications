@@ -2004,9 +2004,13 @@
     </details>
     <p id="fuelCompareNote" class="note"></p>
     <button id="fuelCompareRetry" type="button" class="ghost" hidden>Recalculer avec la station prévue</button>
-    <button id="fuelCompareKeep" type="button" class="ghost">Garder la station prévue</button>
+    <div class="fuel-decision-actions">
+     <button id="fuelCompareKeep" type="button" class="ghost" aria-label="Garder A, la station prévue">Garder A</button>
+     <button id="fuelCompareReview" type="button" class="ghost" aria-controls="fuelDecisionReview" aria-label="Examiner B, la station proposée">Examiner B</button>
+    </div>
    </div>
   </div>
+  <button id="fuelDecisionResume" type="button" class="ghost" hidden>Revenir au choix de B</button>
   <div id="guidanceFuelChoiceBody"></div>
   <section id="fuelRouteView" aria-labelledby="fuelRouteHeading" hidden>
    <div class="fuel-route-head"><h4 id="fuelRouteHeading">Conduite restante</h4>
@@ -2042,6 +2046,18 @@
   <p id="fuelBookSummary"></p>
   <p id="fuelBookMessage" role="status"></p>
   </div>
+  <section id="fuelDecisionReview" aria-labelledby="fuelDecisionTitle" hidden>
+   <h4 id="fuelDecisionTitle" tabindex="-1">B · Station proposée</h4>
+   <p id="fuelDecisionAddress"></p>
+   <p id="fuelDecisionChange"></p>
+   <p id="fuelDecisionCost"></p>
+   <p id="fuelDecisionLimits" class="note">Hors pauses, péages et autres frais.</p>
+   <p id="fuelDecisionAlerts" role="status"></p>
+   <div class="fuel-decision-actions">
+    <button id="fuelDecisionReturn" class="ghost" type="button">Revoir A et B</button>
+    <button id="fuelDecisionMore" class="ghost" type="button">Détail de B</button>
+   </div>
+  </section>
   <label id="fuelVariantWarning" class="check-label" hidden><input id="fuelVariantConsent" type="checkbox"> <span>J’accepte ce changement de trajet. Le prix indiqué couvre seulement l’achat de carburant.</span></label>
   <label id="fuelApproachWarning" class="check-label" hidden><input id="fuelApproachConsent" type="checkbox"> <span id="fuelApproachConfirm"></span></label>
   <label id="guidanceFuelRangeWarning" class="check-label" hidden><input id="guidanceFuelRangeConsent" type="checkbox"> <span id="fuelRangeConfirm"></span></label>
