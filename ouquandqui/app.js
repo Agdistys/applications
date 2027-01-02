@@ -14412,6 +14412,8 @@ function replacementKeptRoute(data,baseline,count){
  if(node?.kind!=='station')return null;
  const totals=replacementTotals(data.route,count);
  if(!totals)return null;
+ // Pack the verified journey with its pump, independently of the no-stop reference.
+ totals.path=guidanceFuelPath(data);
  totals.approach=guidanceFuelApproach(data.model,baseline.model,1);
  totals.cues=fuelAccessCues(data,{insertion:1,id:node.stationId,lat:node.point[0],lon:node.point[1]});
  return totals;
@@ -14484,6 +14486,122 @@ function guidanceFuelPathChange(a,b){
   return 'Distance ou durée restante modifiée.';
  return '';
 }
+function projectFuelLine(line,project,height){
+ let d='',prev,outside=0,move=false;
+ for(let i=0;i<line.length;i+=2){
+  const [u,v]=project(line[i],line[i+1]),point=u+','+v;
+  if(point===prev)continue;
+  // Ignore segments entirely outside the zoomed viewport. Restart the
+  // subpath on re-entry so separate passages are never joined.
+  const side=(u< -12?1:u>612?2:0)|(v< -12?4:v>height+12?8:0);
+  if(outside&side)move=true;
+  else{
+   if(move)d+='M'+prev;
+   d+=(prev?'L':'M')+point;
+   move=false;
+  }
+  prev=point;outside=side;
+ }
+ return d;
+}
+// Compare directed segments in the stored microdegrees, before projection.
+// A different vertex spacing along the same straight road must not hide an
+// overlap. Crossing, touching or travelling in opposite directions is distinct.
+function replacementOverlap(a,b){
+ if(a.length>b.length)return replacementOverlap(b,a);
+ const byLine=new Map(),pairs=[];
+ function index(line,second){
+  for(let i=0;i<line.length-2;i+=2){
+   const x=line[i],y=line[i+1],dx=line[i+2]-x,dy=line[i+3]-y;
+   let m=Math.abs(dx),n=Math.abs(dy);
+   while(n){const r=m%n;m=n;n=r}
+   if(!m)continue;
+   const u=dx/m,v=dy/m,offset=u*y-v*x;
+   if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(u*y)||!Number.isSafeInteger(v*x))continue;
+   const key=u+','+v+','+offset;
+   if(!second){
+    const first=byLine.get(key);
+    if(first===undefined)byLine.set(key,i);
+    else if(Array.isArray(first))first.push(i);
+    else byLine.set(key,[first,i]);
+   }else if(byLine.has(key)){
+    const first=byLine.get(key);
+    if(typeof first==='number'||Array.isArray(first)){
+     const pair={left:Array.isArray(first)?first:[first],right:[i],axis:dx?0:1,sign:Math.sign(dx||dy)};
+     byLine.set(key,pair);pairs.push(pair);
+    }else first.right.push(i);
+   }
+  }
+ }
+ index(a,false);index(b,true);
+ const common=[];
+ for(const {left,right,axis,sign} of pairs){
+  // Sweep intervals in driving order, including repeated passes on a loop.
+  const at=(line,k)=>sign*line[k+axis];
+  if(left.length>1)left.sort((x,y)=>at(a,x)-at(a,y));
+  if(right.length>1)right.sort((x,y)=>at(b,x)-at(b,y));
+  let i=0,j=0;
+  while(i<left.length&&j<right.length){
+   const x=left[i],y=right[j];
+   const startA=at(a,x)>=at(b,y),endA=at(a,x+2)<=at(b,y+2);
+   const p=startA?x:y,q=(endA?x:y)+2,start=startA?a:b,end=endA?a:b;
+   if(at(start,p)<at(end,q))common.push(start[p],start[p+1],end[q],end[q+1]);
+   if(endA)i++;else j++;
+  }
+ }
+ return new Int32Array(common);
+}
+function replacementLabel(point,side,marks){
+ const moves=side?[[side*40,-34],[side*40,34],[side*44,0],[0,-44],[0,44]]:
+  [[0,-44],[0,44],[44,0],[-44,0],[38,-34],[-38,-34],[38,34],[-38,34]];
+ let best,clearance=-Infinity;
+ for(const [dx,dy] of moves){
+  const u=point[0]+dx,v=point[1]+dy;
+  const room=Math.min(...marks.map(([x,y,r])=>Math.hypot(u-x,v-y)-r));
+  if(room>=27)return [u,v];
+  if(room>clearance){best=[u,v];clearance=room}
+ }
+ return best;
+}
+function replacementDrawing(paths,shared,near){
+ const xs=[],ys=[];
+ for(const path of paths){
+  const access=path.ends[0].point;
+  xs.push(access[0]*1e6);ys.push(access[1]*1e6);
+  if(path.site){xs.push(path.site[0]*1e6);ys.push(path.site[1]*1e6)}
+ }
+ const west=Math.min(...xs),east=Math.max(...xs),south=Math.min(...ys),north=Math.max(...ys);
+ let left=west,right=east,bottom=south,top=north;
+ for(const {line} of paths){
+  for(let k=0;k<line.length;k+=2){
+   left=Math.min(left,line[k]);right=Math.max(right,line[k]);
+   bottom=Math.min(bottom,line[k+1]);top=Math.max(top,line[k+1]);
+  }
+ }
+ const cos=Math.max(.01,Math.cos((north+south)/2e6*Math.PI/180));
+ const fit=(x,y)=>Math.min(460/Math.max(1,x*cos),208/Math.max(1,y));
+ const full=fit(right-left,top-bottom),close=Math.min(.35,fit(east-west,north-south));
+ const canZoom=close>full*1.04,zoomed=!!near&&canZoom;
+ const scale=zoomed?close:full,cx=(zoomed?west+east:left+right)/2,cy=(zoomed?south+north:bottom+top)/2;
+ const project=(x,y)=>[Math.round(300+(x-cx)*scale*cos),Math.round(174+(cy-y)*scale)];
+ const point=([x,y])=>project(x*1e6,y*1e6);
+ const traces=paths.map(path=>({
+  key:path.key,d:projectFuelLine(path.line,project,348),
+  start:project(path.line[0],path.line[1]),stops:path.ends.map(e=>point(e.point)),
+  site:path.site?point(path.site):null
+ }));
+ const pins=traces.map(t=>t.stops[0]);
+ const together=pins.length===2&&Math.hypot(pins[0][0]-pins[1][0],pins[0][1]-pins[1][1])<62;
+ let common='';
+ if(traces.length===2&&shared){
+  for(let i=0;i<shared.length;i+=4){
+   const [x,y]=project(shared[i],shared[i+1]),[u,v]=project(shared[i+2],shared[i+3]);
+   if(x===u&&y===v||Math.max(x,u)<-10||Math.min(x,u)>610||Math.max(y,v)<-10||Math.min(y,v)>358)continue;
+   common+='M'+x+','+y+'L'+u+','+v;
+  }
+ }
+ return {traces,common,canZoom,zoomed,together};
+}
 function guidanceFuelSketch(base,via,insertion,near){
  const access=via.ends[insertion-1].point,cos=Math.max(.01,Math.cos(access[1]*Math.PI/180));
  let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity;
@@ -14497,25 +14615,7 @@ function guidanceFuelSketch(base,via,insertion,near){
  const scale=near?Math.max(fit,Math.min(.1,Math.max(.018,fit*6))):fit;
  const x=near?access[0]*1e6:(left+right)/2,y=near?access[1]*1e6:(top+bottom)/2;
  const project=(a,b)=>[Math.round(300+(a-x)*scale*cos),Math.round(135+(y-b)*scale)];
- function path(line){
-  let d='',prev,outside=0,move=false;
-  for(let i=0;i<line.length;i+=2){
-   const [u,v]=project(line[i],line[i+1]),point=u+','+v;
-   if(point===prev)continue;
-   // Ignore segments entirely outside the zoomed viewport. Restart the
-   // subpath on re-entry so separate passages are never joined.
-   const side=(u< -12?1:u>612?2:0)|(v< -12?4:v>282?8:0);
-   if(outside&side)move=true;
-   else{
-    if(move)d+='M'+prev;
-    d+=(prev?'L':'M')+point;
-    move=false;
-   }
-   prev=point;outside=side;
-  }
-  return d;
- }
- return {without:path(base.line),withStop:path(via.line),start:project(via.line[0],via.line[1]),
+ return {without:projectFuelLine(base.line,project,270),withStop:projectFuelLine(via.line,project,270),start:project(via.line[0],via.line[1]),
   stops:via.ends.map(e=>project(e.point[0]*1e6,e.point[1]*1e6)),canZoom:fit<.075};
 }
 function guidanceVariantDelta({meters,seconds}){
@@ -19107,9 +19207,141 @@ function renderFuelAccessCues(content,address,cues){
  add(content,'p',(cues.offset>25?'Environ '+cues.offset+' m à vol d’oiseau entre la route et le lieu indiqué. ':'')+
   'Accès aux pompes à vérifier sur place.','note');
 }
+function resetReplacementDrawing(){
+ $('fuelTrace').open=false;$('fuelTrace').hidden=true;$('fuelTraceText').open=false;
+ $('fuelTraceSvg').replaceChildren();$('fuelTraceSvg').removeAttribute('aria-label');
+ $('fuelTraceDescription').replaceChildren();$('fuelTraceNote').textContent='';
+}
+function replacementTraceData(f,old,next){
+ const job=f.comparison,planned=old?.path,offered=next?f.selected.path:null;
+ if(job.pending||!planned&&!offered){
+  resetReplacementDrawing();job.drawing=null;return;
+ }
+ if(job.drawing&&job.drawing.planned===planned&&job.drawing.offered===offered)return;
+ const paths=[];
+ function add(key,path,cues,site){
+  if(!path||path.ends[0]?.kind!=='station')return;
+  const point=path.ends[0].point;
+  paths.push({...path,key,cues,site:guidanceMeters(point,site)>25?site:null});
+ }
+ add('A',planned,old?.cues,[f.replacing.point[1],f.replacing.point[0]]);
+ add('B',offered,offered?.access,[f.selected.lon,f.selected.lat]);
+ if(!paths.length){resetReplacementDrawing();job.drawing=null;return}
+ const both=paths.length===2;
+ job.drawing={planned,offered,paths,mode:both?'both':paths[0].key,near:false};
+ $('fuelTraceTitle').textContent=both?'Comparer les tracés':'Voir le tracé disponible';
+ $('fuelTrace').hidden=false;
+ if($('fuelTrace').open)drawReplacementTrace(job.drawing);
+}
+function drawReplacementTrace(view){
+ const {mode,paths,near}=view,all=mode==='both';
+ const active=paths.filter(path=>all||path.key===mode);
+ if(!active.length)return;
+ if(all&&!view.shared)view.shared=replacementOverlap(paths[0].line,paths[1].line);
+ const drawing=replacementDrawing(active,view.shared,near);
+ const root=$('fuelTraceSvg'),ink='#101c2c',colors={A:'#ffd078',B:'#79c6ff'},common='#85efd1';
+ root.replaceChildren();
+ function svg(tag,attrs,text){
+  const element=document.createElementNS('http://www.w3.org/2000/svg',tag);
+  for(const [key,value] of Object.entries(attrs))element.setAttribute(key,String(value));
+  if(text)element.textContent=text;
+  root.append(element);
+ }
+ const path=(d,stroke,width,attrs={})=>svg('path',{d,fill:'none',stroke,'stroke-width':width,'stroke-linejoin':'round',...attrs});
+ const dot=([cx,cy],r,fill,stroke,width)=>svg('circle',{cx,cy,r,fill,stroke,'stroke-width':width});
+ // A broad solid base and a narrower dashed stroke stay distinguishable
+ // even on parallel roads that fall into the same screen pixels.
+ for(const {d,key} of [...drawing.traces].reverse()){
+  path(d,colors[key],key==='B'?11:8,{'data-route':key,...(key==='A'?{'stroke-dasharray':'17 9'}:{})});
+ }
+ if(drawing.common)path(drawing.common,common,12,{'data-common':'','stroke-linecap':'round'});
+ const marks=[];
+ const visible=([x,y])=>x>=16&&x<=584&&y>=16&&y<=332;
+ const free=([x,y])=>marks.every(([a,b])=>Math.hypot(x-a,y-b)>18);
+ for(const trace of drawing.traces){
+  const end=trace.stops.at(-1);
+  if(visible(end)&&free(end)){
+   marks.push(end);const [x,y]=end;
+   dot(end,17,'white',ink,3);
+   path('M'+(x-6)+' '+(y+10)+'v-20l15 5-15 5',ink,3,{fill:ink});
+  }
+  if(visible(trace.start)&&free(trace.start)){marks.push(trace.start);dot(trace.start,12,'#1461d6','white',5)}
+ }
+ for(const trace of drawing.traces){
+  for(const p of trace.stops.slice(1,-1))if(visible(p)&&free(p)){marks.push(p);dot(p,8,'white',ink,3)}
+ }
+ const obstacles=marks.map(([x,y])=>[x,y,18]);
+ for(const t of drawing.traces){
+  obstacles.push([...t.stops[0],10]);
+  if(t.site)obstacles.push([...t.site,14]);
+ }
+ for(const [i,t] of drawing.traces.entries()){
+  const [x,y]=t.stops[0],color=colors[t.key];
+  const side=drawing.together?(i===0?-1:1)*(drawing.traces[0].stops[0][0]<=drawing.traces[1].stops[0][0]?1:-1):0;
+  const [u,v]=replacementLabel(t.stops[0],side,obstacles);
+  obstacles.push([u,v,25]);
+  if(t.site){
+   const [sx,sy]=t.site;
+   path('M'+sx+' '+(sy-12)+'l12 12-12 12-12-12Z',color,4,{fill:ink,'data-site':t.key});
+  }
+  path('M'+x+' '+y+'L'+u+' '+v,ink,8);
+  path('M'+x+' '+y+'L'+u+' '+v,color,3);
+  dot([x,y],8,color,ink,3);dot([u,v],23,color,ink,4);
+  svg('text',{x:u,y:v+10,'text-anchor':'middle',fill:ink,'font-size':29,'font-weight':800,'data-access':t.key},t.key);
+ }
+ for(const btn of $('fuelTraceModes').querySelectorAll('button')){
+  const key=btn.dataset.trace;
+  btn.disabled=key==='both'?paths.length<2:!paths.some(p=>p.key===key);
+  btn.setAttribute('aria-pressed',String(key===mode));
+ }
+ const zoom=$('fuelTraceZoom');
+ zoom.hidden=!drawing.canZoom;
+ zoom.textContent=drawing.zoomed?'Vue d’ensemble':all?'Zoom sur les accès':'Zoom sur l’accès';
+ const label=all?'A et B':mode==='A'?'A · station prévue':'B · station proposée';
+ root.setAttribute('aria-label',(drawing.zoomed?'Zoom sur les accès':'Trajet depuis la position relevée')+' · '+label);
+ $('fuelTraceCommon').hidden=!drawing.common;
+ $('fuelTraceSite').hidden=!active.some(t=>t.site);
+ const note=paths.length<2?(mode==='A'?'B':'A')+' indisponible. Un seul tracé vérifié.':
+  drawing.together?'Accès très proches à cette échelle. Isoler A ou B pour les situer.':
+  all?'Les lettres repèrent les accès routiers.':'Tracé isolé · '+label+'.';
+ $('fuelTraceNote').textContent=note;
+ const text=$('fuelTraceDescription');
+ text.replaceChildren();
+ for(const p of active){
+  const row=document.createElement('p'),start=p.key==='A'?'A · prévue':'B · proposée';
+  const road=p.cues?.before.road,exit=p.cues?.after.road;
+  row.textContent=start+' · '+p.ends[0].name+' · '+fuelRemainingText(p.ends[0])+'. '+
+   (road?'Accès par '+road+'. ':'')+(exit?'Sortie par '+exit+'. ':'')+
+   'Puis '+p.ends.slice(1).map(e=>e.name||(e.kind==='end'?'Destination':'Étape')).join(' → ')+'.';
+  text.append(row);
+ }
+ if(all){
+  const explanation=document.createElement('p');
+  explanation.textContent=view.shared.length?'Le vert indique les segments superposés dans le même sens sur les tracés reçus.':
+   'Aucun segment commun identifié avec certitude à partir des tracés reçus.';
+  text.append(explanation);
+ }
+}
+function changeReplacementDrawing(action){
+ const g=guidance,f=g?.fuel;
+ if(!f?.comparison?.drawing||!$('fuelTrace').open)return;
+ if(!fuelCheckCurrent(g,f)){
+  if(guidanceFuelCurrent(g,f))guidanceFuelRender(g,f);
+  else closeReplacementComparison(f);
+  return;
+ }
+ const view=f.comparison.drawing;
+ if(action==='zoom')view.near=!view.near;
+ else if(action){
+  if(action==='both'?view.paths.length!==2:!view.paths.some(p=>p.key===action))return;
+  view.mode=action;
+ }
+ drawReplacementTrace(view);
+}
 // A comparison can be dismissed independently of the search and of the
 // confirmation. The active guidance and its GPS watch stay untouched.
 function closeReplacementComparison(f){
+ resetReplacementDrawing();
  const job=f?.comparison;
  if(job){f.comparison=null;job.controller.abort()}
  $('fuelComparePanel').hidden=true;
@@ -19187,6 +19419,7 @@ function renderReplacementComparison(g,f,available){
  const routes=!!(old&&next),prices=a!==null&&b!==null;
  $('fuelComparePlace').textContent='Vers '+s.address;
  renderReplacementPumps(f,old,next,now);
+ replacementTraceData(f,old,next);
  $('fuelCompareHeading').hidden=!routes&&!prices;
  $('fuelCompareHeading').textContent=routes?'Jusqu’à destination':'Achat à la pompe';
  const rows=[];
@@ -19975,6 +20208,12 @@ async function guidanceFuelApply(){
 }
 
 function bindGuidanceFuel(){
+ $('fuelTrace').addEventListener('toggle',()=>changeReplacementDrawing());
+ $('fuelTraceZoom').addEventListener('click',()=>changeReplacementDrawing('zoom'));
+ $('fuelTraceModes').addEventListener('click',event=>{
+  const button=event.target.closest('button[data-trace]');
+  if(button&&!button.disabled)changeReplacementDrawing(button.dataset.trace);
+ });
  $('fuelCompareToggle').addEventListener('click',()=>{
   const f=guidance?.fuel;
   if(f?.comparison)closeReplacementComparison(f);else compareReplacement();

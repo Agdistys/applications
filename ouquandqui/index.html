@@ -1970,6 +1970,19 @@
     <h4 id="fuelCompareAccessHeading">Jusqu’à la pompe</h4>
     <p id="fuelCompareWhen" class="note"></p>
     <dl id="fuelComparePumps" class="fuel-compare-pair" aria-labelledby="fuelCompareAccessHeading"></dl>
+    <details id="fuelTrace" hidden>
+     <summary><span aria-hidden="true">🗺️</span> <span id="fuelTraceTitle">Comparer les tracés</span></summary>
+     <div id="fuelTraceModes" role="group" aria-label="Tracés à afficher">
+      <button type="button" class="ghost" data-trace="both" aria-pressed="true">Les deux</button>
+      <button type="button" class="ghost" data-trace="A" aria-pressed="false">A · Prévue</button>
+      <button type="button" class="ghost" data-trace="B" aria-pressed="false">B · Proposée</button>
+     </div>
+     <svg id="fuelTraceSvg" viewBox="0 0 600 348" role="img" aria-describedby="fuelTraceDescription"></svg>
+     <div class="fuel-trace-legend"><span id="fuelTraceCommon" hidden>Tracé commun</span><span id="fuelTraceSite" hidden>◇ Station déclarée</span></div>
+     <p id="fuelTraceNote" class="note" role="status"></p>
+     <button id="fuelTraceZoom" type="button" class="ghost" aria-controls="fuelTraceSvg">Zoom sur les accès</button>
+     <details id="fuelTraceText"><summary>Lire les parcours</summary><div id="fuelTraceDescription"></div></details>
+    </details>
     <h4 id="fuelCompareHeading" hidden></h4>
     <dl id="fuelCompareNumbers" class="fuel-compare-pair" aria-labelledby="fuelCompareHeading" hidden></dl>
     <p id="fuelCompareStatus" role="status"></p>

@@ -263,3 +263,36 @@ test('accès comparé • alerte de sens, sortie, point distant, péage signalé
  assert.deepEqual([...model.replacementAccessWarnings('',{offset:25,before:{},after:{turns:[]}})],[]);
  assert.deepEqual([...model.replacementAccessWarnings(null,null)],['Accès à vérifier']);
 });
+
+const overlap=(a,b)=>[...model.replacementOverlap(Int32Array.from(a),Int32Array.from(b))];
+test('tracés • sens et superpositions partielles avec échantillonnage différent',()=>{
+ assert.deepEqual(overlap([0,0,10,0],[2,0,7,0,9,0]),[2,0,7,0,7,0,9,0]);
+ assert.deepEqual(overlap([7,9,7,-4],[7,4,7,-9]),[7,4,7,-4]);
+ assert.deepEqual(overlap([10,5,0,0],[12,6,6,3]),[10,5,6,3]);
+ assert.deepEqual(overlap([-2,0,2,4],[-1,1,1,3]),[-1,1,1,3]);
+});
+test('tracés • aucune portion commune à un croisement, un contact ponctuel ou sur deux voies inverses ou parallèles',()=>{
+ for(const b of [[0,2,2,0],[2,2,3,3],[2,2,0,0],[1,0,3,2],[5,5,5,5],[4,4,5,5]])
+  assert.deepEqual(overlap([0,0,2,2],b),[]);
+});
+test('tracés • sur un retour, détecter les deux intervalles sans raccorder les passages séparés',()=>{
+ assert.deepEqual(overlap([0,0,4,0,4,1,7,1,7,0,9,0],[1,0,10,0]),[1,0,4,0,7,0,9,0]);
+ const d=model.projectFuelLine([50,55,50,500,450,500,450,55],(x,y)=>[x,y],348);
+ assert.equal(d,'M50,55L50,500M450,500L450,55');
+});
+test('tracés • distinguer deux accès au même point, conserver la station déclarée dans le zoom',()=>{
+ const make=(key,x)=>({key,line:Int32Array.from([0,0,1000,0,1000000,0]),ends:[{point:[.001,0]},{point:[1,0]}],site:[x,.0004]});
+ const a=make('A',.001),b=make('B',.0014);
+ const full=model.replacementDrawing([a,b],null,false),near=model.replacementDrawing([a,b],null,true);
+ assert.ok(full.together&&near.together&&near.zoomed);
+ for(const d of [full,near])for(const t of d.traces){
+  assert.ok(t.site[0]>=70&&t.site[0]<=530&&t.site[1]>=70&&t.site[1]<=278);
+  assert.ok(!/NaN|Infinity/.test(t.d));
+ }
+ assert.notEqual(full.traces[0].d,near.traces[0].d);
+ const pins=[[100,100,10],[60,66,18]];
+ const [x,y]=model.replacementLabel([100,100],-1,pins);
+ assert.ok(Math.hypot(x-60,y-66)>42);
+ const [u,v]=model.replacementLabel([100,100],1,[...pins,[x,y,25]]);
+ assert.ok(Math.hypot(x-u,y-v)>50);
+});
