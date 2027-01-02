@@ -746,7 +746,7 @@
  <div class="guidance-tools">
   <button id="guidanceOverview" class="ghost" type="button" aria-controls="guidanceMap" hidden><span aria-hidden="true">🗺️</span> Trajet entier</button>
   <button id="guidanceRangeOpen" class="ghost" type="button" hidden>⛽ Autonomie</button>
-  <button id="guidanceDestination" aria-haspopup="dialog" aria-controls="routeBookDialog" class="ghost" type="button">🔎 Destination</button>
+  <button id="guidanceDestination" aria-haspopup="dialog" aria-controls="routeBookDialog" class="ghost" type="button">🔎 Arrivée ou halte</button>
   <button id="guidanceBook" aria-haspopup="dialog" aria-controls="routeBookDialog" class="ghost" type="button">📓 Adresses</button>
   <button id="guidanceRoadInfo" class="ghost" type="button">⚠️ Infos route</button>
   <button id="guidanceStop" class="ghost" type="button">■ Terminer</button>
@@ -910,7 +910,7 @@
 </dialog>
 <dialog id="skipDialog" aria-labelledby="skipTitle">
  <div class="dialog-heading"><h2 id="skipTitle" tabindex="-1">Sans cet arrêt</h2><button id="skipClose" class="icon-btn" type="button" aria-label="Fermer sans modifier le guidage">×</button></div>
- <div class="skip-place"><span aria-hidden="true">⛽</span><strong id="skipName"></strong></div>
+ <div class="skip-place"><span id="skipIcon" aria-hidden="true">⛽</span><strong id="skipName"></strong></div>
  <h3>Suite du trajet</h3>
  <ol id="skipRemaining"></ol>
  <p id="skipStatus" class="opening-readout" role="status" tabindex="-1"></p>
@@ -987,6 +987,25 @@
    <button id="routeSaveOpen" class="ghost" type="button" aria-haspopup="dialog" aria-controls="fuelBookDialog">📁 Enregistrer dans le carnet</button>
    <p id="routeSaveStatus" role="status" dir="auto"></p>
   </div>
+  <section id="routeHalt" aria-labelledby="haltTitle" hidden>
+   <h4 id="haltTitle">📍 Ajouter une halte</h4>
+   <p id="haltStatus" role="status" tabindex="-1"></p>
+   <div id="haltChoice">
+    <label for="haltBefore">S’arrêter avant</label>
+    <select id="haltBefore"></select>
+   </div>
+   <button id="haltCalculate" type="button" class="primary">Comparer le détour</button>
+   <div id="haltPlan" hidden>
+    <div class="halt-row"><span>Sans halte</span><strong id="haltBase"></strong></div>
+    <div class="halt-row"><span>Avec halte</span><strong id="haltVia"></strong></div>
+    <p id="haltDelta"></p>
+    <svg id="haltDrawing" viewBox="0 0 600 270" role="img" aria-label="Tracé avec halte en bleu, trajet sans halte en pointillés. L’épingle indique la halte et le drapeau l’arrivée."></svg>
+    <ol id="haltOrder"></ol>
+    <p class="note">Temps de conduite hors arrêt. Frais et péages non chiffrés. Autonomie à réévaluer.</p>
+   </div>
+   <button id="haltConfirm" type="button" class="primary" hidden>Ajouter et reprendre</button>
+   <button id="haltCancel" type="button" class="ghost" hidden>Retour à la fiche</button>
+  </section>
   <div id="routeBookImpact">
    <strong>Changer d’arrivée ?</strong>
    <p id="routeBookOrigin"></p><p id="routeBookLoss"></p>

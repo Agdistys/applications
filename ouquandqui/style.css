@@ -659,6 +659,16 @@ html[data-map-theme=night] .leaflet-container:not(:where(#guidanceMap)),
 #routeBookName{font-size:1.24rem;margin:16px 0 6px;color:var(--gold)}
 #routeBookPoint{color:var(--green);font-variant-numeric:tabular-nums}
 #routeBookPoint[data-known=false]{color:var(--gold)}
+#routeHalt{border-inline-start:3px solid var(--green);background:var(--panel);padding:12px;margin-top:14px;scroll-margin-block-start:6px;overflow-wrap:anywhere}
+#routeHalt h4{font-size:1.04rem;margin:0;color:var(--green)}
+#routeHalt button{width:100%;margin-top:10px}
+#routeHalt .primary{background:var(--gold);color:#09090e}
+#routeHalt select{max-width:100%;text-overflow:ellipsis}
+#routeBookReview[data-comparing] :is(#routeBookEdit,#routeSave,#routePointOpen,#routeBookPoint,#routeNearDetails,#routeBookSource,#routeBookValue,#haltChoice){display:none}
+.halt-row{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 8px;padding-block:4px;font-variant-numeric:tabular-nums}
+#haltDrawing{display:block;width:100%;border-radius:8px;background:#172338}
+#haltOrder{padding-inline-start:1.5em;margin-block:10px}
+#haltDelta,.halt-selected{font-weight:700;color:var(--gold)}
 #routeBookImpact,#routeBookAlert{background:var(--panel);border-inline-start:3px solid var(--gold);padding:12px;margin:14px 0 0}
 #routeBookImpact p:last-child{margin-bottom:0}
 #routeBookReturn,#routeBookConfirm{width:100%;margin-top:12px}
