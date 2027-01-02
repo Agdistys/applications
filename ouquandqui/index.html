@@ -1995,7 +1995,13 @@
     <h4 id="fuelCompareHeading" hidden></h4>
     <dl id="fuelCompareNumbers" class="fuel-compare-pair" aria-labelledby="fuelCompareHeading" hidden></dl>
     <p id="fuelCompareStatus" role="status"></p>
-    <p id="fuelCompareCost"></p>
+    <p><span id="fuelPumpLabel">À la pompe · </span><span id="fuelCompareCost"></span></p>
+    <details id="fuelBudget" hidden>
+     <summary id="fuelBudgetResult"></summary>
+     <p id="fuelBudgetBasis" class="note"></p>
+     <dl id="fuelBudgetValues" class="fuel-compare-pair" aria-label="Plein et carburant du détour"></dl>
+     <p class="note">Détours calculés depuis la même position, par rapport au trajet sans cet arrêt. Carburant estimé au prix de chaque station. Sous-totaux arrondis après addition.</p>
+    </details>
     <p id="fuelCompareNote" class="note"></p>
     <button id="fuelCompareRetry" type="button" class="ghost" hidden>Recalculer avec la station prévue</button>
     <button id="fuelCompareKeep" type="button" class="ghost">Garder la station prévue</button>

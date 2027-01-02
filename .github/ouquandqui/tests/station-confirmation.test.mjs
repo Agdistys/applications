@@ -296,3 +296,80 @@ test('tracés • distinguer deux accès au même point, conserver la station d�
  const [u,v]=model.replacementLabel([100,100],1,[...pins,[x,y,25]]);
  assert.ok(Math.hypot(x-u,y-v)>50);
 });
+
+const budgetClock=Date.parse('2026-09-17T10:00:00Z');
+const budgetBase={distance:100000,duration:4500};
+const budgetOptions={liters:40,cons:6.2,fuel:'E10'};
+function budgetRow(price=1.8){
+ const q={price,updated:'2026-09-17T09:00:00Z',fuel:'E10'};
+ return {...q,quotes:[q],receivedAt:new Date(budgetClock).toISOString()};
+}
+function estimate(station=budgetRow(),meters=6000,seconds=480,settings={},now=budgetClock){
+ const path={distance:budgetBase.distance+meters,duration:budgetBase.duration+seconds};
+ return model.replacementBudget(station,path,budgetBase,{...budgetOptions,...settings},now);
+}
+test('budget en pause • exemple CAL-01 à 03, deux prix de référence et 372 mL de détour',()=>{
+ const a=estimate(),b=estimate(budgetRow(1.78),0,0);
+ assert.equal(a.purchase,7200);assert.ok(Math.abs(a.volume-.372)<1e-12);assert.equal(a.fuel,67);assert.equal(a.subtotal,7267);
+ assert.equal(b.purchase,7120);assert.equal(b.volume,0);assert.equal(b.fuel,0);assert.equal(b.subtotal,7120);
+ assert.equal(model.replacementDifference(a,b).change,-147);
+ assert.equal(model.replacementDifference(a,b).reversed,false);
+});
+test('budget en pause • CAL-07, arrondi du sous-total après addition et égalité au centime',()=>{
+ const a=estimate(budgetRow(1),500,20,{liters:1.005,cons:1});
+ assert.equal(a.purchase,101);assert.equal(a.fuel,1);assert.equal(a.subtotal,101);
+ const b=estimate(budgetRow(1),599,30,{liters:1.005,cons:1});
+ assert.equal(model.replacementDifference(a,b).change,0);
+ assert.equal(model.replacementDifference(a,b).reversed,false);
+});
+test('budget en pause • le prix à la pompe et la dépense avec détour peuvent se départager en sens inverse',()=>{
+ const opts={liters:5,cons:10};
+ const a=estimate(budgetRow(1.8),0,0,opts),b=estimate(budgetRow(1.798),111,11,opts);
+ assert.equal(a.purchase,900);assert.equal(b.purchase,899);
+ assert.equal(model.replacementDifference(a,b).change,1);
+ assert.equal(model.replacementDifference(a,b).reversed,true);
+ assert.equal(model.replacementDifference(b,a).change,-1);
+ assert.equal(model.replacementDifference(b,a).reversed,true);
+});
+test('budget en pause • CAL-04, variante en distance ou en durée, tolérance de 2 m et 2 s',()=>{
+ const a=estimate();
+ for(const [d,t] of [[-2.1,100],[5000,-2.1],[-3000,-300]]){
+  const b=estimate(budgetRow(),d,t);
+  assert(b.delta.variant);assert.equal(b.purchase,7200);
+  assert.equal(b.fuel,null);assert.equal(b.subtotal,null);assert.equal(b.volume,null);
+  assert.equal(model.replacementDifference(a,b),null);
+ }
+ const edge=estimate(budgetRow(),-2,-2);
+ assert.equal(edge.subtotal,7200);assert.equal(edge.delta.variant,false);
+});
+test('budget en pause • prix absent, rupture ou prix périmé, les litres restent calculables',()=>{
+ const s=budgetRow(),a=estimate(s);
+ const outage={...s,quotes:[{...s.quotes[0],outage:true}]};
+ for(const b of [estimate(null),estimate(outage),estimate({...s,price:1}),estimate(s,6000,480,{},budgetClock+167*3600000+1)]){
+  assert.equal(b.purchase,null);assert.equal(b.price,null);assert.equal(b.fuel,null);
+  assert.ok(Math.abs(b.volume-.372)<1e-12);assert.equal(b.subtotal,null);
+  assert.equal(model.replacementDifference(a,b),null);
+ }
+ assert.equal(estimate(s,6000,480,{},budgetClock+167*3600000).subtotal,7267);
+});
+test('budget en pause • aucune estimation implicite quand la référence ou la consommation manque',()=>{
+ for(const patch of [null,{distance:null,duration:32},{distance:1,duration:NaN},{distance:12,duration:-1}]){
+  const x=model.replacementBudget(budgetRow(),budgetBase,patch,budgetOptions,budgetClock);
+  assert.equal(x.delta,null);assert.equal(x.volume,null);assert.equal(x.subtotal,null);assert.equal(x.purchase,7200);
+ }
+ for(const cons of [null,NaN,0,101,Infinity,'6.2']){
+  const b=estimate(budgetRow(),1000,25,{cons});
+  assert.equal(b.delta.meters,1000);assert.equal(b.volume,null);assert.equal(b.subtotal,null);
+ }
+ const one={...budgetBase,ends:[budgetBase]};
+ assert.equal(model.replacementLegs(one,1).length,1);
+ assert.equal(model.replacementLegs(one,2),null);assert.equal(model.replacementTotals(one,1),null);
+ assert.equal(model.replacementLegs({...one,duration:4000},1),null);
+});
+test('budget en pause • erreur géométrique négligeable, vrai détour positif et prix ancien',()=>{
+ const same=estimate(budgetRow(),1e-7,1e-8);
+ assert.equal(same.volume,0);assert.equal(same.delta.seconds,0);
+ const tiny=estimate(budgetRow(),.1,.05,{},budgetClock+48*3600000);
+ assert(tiny.volume>0&&tiny.delta.seconds>0&&tiny.fuel===0);
+ assert(tiny.warning);assert(!same.warning);
+});

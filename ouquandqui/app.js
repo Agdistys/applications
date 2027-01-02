@@ -14327,13 +14327,23 @@ function guidanceFuelNodes(nodes,s){
  if(nodes.length>=12||!Number.isInteger(s.insertion)||s.insertion<1||s.insertion>=nodes.length)throw Error('Impossible d’ajouter une station à cet ordre d’étapes.');
  const copy=structuredClone(nodes);copy.splice(s.insertion,0,{kind:'station',id:'station:'+s.id,stationId:s.id,name:s.address||'Station',point:[s.lat,s.lon]});return copy;
 }
+// CAL-04. Both the search and the replacement use the same no-stop
+// reference and tolerance. Do not silently turn a variant into a free detour.
+function guidanceDetour(via,baseline){
+ if(![via?.distance,via?.duration,baseline?.distance,baseline?.duration].every(n=>Number.isFinite(n)&&n>=0))return null;
+ const meters=via.distance-baseline.distance,seconds=via.duration-baseline.duration;
+ if(meters < -2||seconds < -2)return {meters,seconds,variant:true};
+ // Splitting the same geometry into legs can add a fraction of a
+ // micrometre or microsecond. Keep real positive sub-metre detours.
+ return {meters:meters<1e-6?0:meters,seconds:seconds<1e-6?0:seconds,variant:false};
+}
+function guidanceDetourLiters(meters,cons){
+ return meters/1000*cons/100;
+}
 function guidanceFuelScore(s,via,baseline,options){
- const deltaD=via.distance-baseline.distance,deltaT=via.duration-baseline.duration;
- // CAL-04. A shorter or faster trip is a different proposal, never
- // a zero-cost detour. Keep the signed changes for its own comparison.
- if(![via.distance,via.duration,baseline.distance,baseline.duration].every(n=>Number.isFinite(n)&&n>=0))
-  throw Error('Trajet de référence ou accès non vérifiable.');
- const different=deltaD < -2||deltaT < -2;
+ const delta=guidanceDetour(via,baseline);
+ if(!delta)throw Error('Trajet de référence ou accès non vérifiable.');
+ const {meters:deltaD,seconds:deltaT,variant:different}=delta;
  if(different){
   // Do not mistake an incomplete last leg or inconsistent totals for a gain.
   // Both routes must cover the same remaining stops, plus the pump.
@@ -14358,7 +14368,7 @@ function guidanceFuelScore(s,via,baseline,options){
  if(different){
   return {...row,variant:{meters:deltaD,seconds:deltaT},extraKm:null,extraMin:null,detourFuelCost:null,real:null};
  }
- const extraKm=Math.max(0,deltaD)/1000,extraMin=Math.max(0,deltaT)/60,detourFuelCost=extraKm*options.cons/100*s.price;
+ const extraKm=deltaD/1000,extraMin=deltaT/60,detourFuelCost=guidanceDetourLiters(deltaD,options.cons)*s.price;
  return {...row,extraKm,extraMin,detourFuelCost,real:purchase+detourFuelCost};
 }
 function guidanceFuelNeedsPosition(originAt,selected=false,now=Date.now()){
@@ -14397,14 +14407,19 @@ function guidanceFuelPath(data,station=null){
 }
 // ARR-03. Both trips include one pump, then the same stops. The path
 // without the pump is only a detour baseline, never the existing trip.
-function replacementTotals(route,count){
+function replacementLegs(route,count){
  const legs=route?.legs??route?.ends;
- if(!Number.isInteger(count)||count<2||!Array.isArray(legs)||legs.length!==count)return null;
+ if(!Number.isInteger(count)||count<1||!Array.isArray(legs)||legs.length!==count)return null;
  for(const key of ['distance','duration']){
   if(!Number.isFinite(route[key])||route[key]<0||
      !legs.every(l=>Number.isFinite(l?.[key])&&l[key]>=0)||
      Math.abs(legs.reduce((v,l)=>v+l[key],0)-route[key])>2)return null;
  }
+ return legs;
+}
+function replacementTotals(route,count){
+ const legs=replacementLegs(route,count);
+ if(!legs||count<2)return null;
  const {distance,duration}=legs[0];
  return {distance:route.distance,duration:route.duration,pump:{distance,duration}};
 }
@@ -14468,8 +14483,36 @@ function replacementPurchase(s,options,now){
  const q=s.quotes?.find(row=>row.fuel===options.fuel);
  if(!q||q.outage||q.invalid||q.price!==s.price||q.updated!==s.updated)return null;
  // Subtract the two rounded purchases shown to the driver.
- const cents=Math.round(s.price*liters*100+1e-8);
- return Number.isSafeInteger(cents)?cents:null;
+ return replacementCents(s.price*liters);
+}
+function replacementCents(value){
+ const cents=Math.round(value*100+1e-8);
+ return Number.isSafeInteger(cents)&&cents>=0?cents:null;
+}
+// Routes have already passed the origin, provider, freshness and leg checks.
+// The pump purchase can be compared even if one road calculation failed.
+// The detour in litres remains informative when the price is unavailable.
+function replacementBudget(station,route,baseline,options,now){
+ const purchase=replacementPurchase(station,options,now);
+ const price=purchase===null?null:station.price;
+ const delta=guidanceDetour(route,baseline);
+ const warning=price!==null&&priceFreshness(station.updated,now,station.receivedAt).state==='warning';
+ const result={purchase,price,delta,warning,volume:null,fuel:null,subtotal:null};
+ if(!delta||delta.variant||!Number.isFinite(options.cons)||options.cons<1||options.cons>100)return result;
+ const volume=guidanceDetourLiters(delta.meters,options.cons);
+ if(!Number.isFinite(volume))return result;
+ result.volume=volume;
+ if(price===null)return result;
+ // CAL-07. Never add two rounded components or round the detour volume.
+ result.fuel=replacementCents(volume*price);
+ result.subtotal=replacementCents(options.liters*price+volume*price);
+ return result;
+}
+function replacementDifference(a,b){
+ if(a.subtotal===null||b.subtotal===null)return null;
+ const change=b.subtotal-a.subtotal;
+ const pump=b.purchase-a.purchase;
+ return {change,reversed:change*pump<0};
 }
 function guidanceFuelPathChange(a,b){
  if(!a||!b)return '';
@@ -19382,6 +19425,7 @@ function changeReplacementDrawing(action,phase){
 // confirmation. The active guidance and its GPS watch stay untouched.
 function closeReplacementComparison(f){
  resetReplacementDrawing();
+ clearReplacementBudget();
  const job=f?.comparison;
  if(job){f.comparison=null;job.controller.abort()}
  $('fuelComparePanel').hidden=true;
@@ -19438,6 +19482,60 @@ function renderReplacementPumps(f,old,next,now){
  }
  list.replaceChildren(...cards);
 }
+function clearReplacementBudget(){
+ $('fuelBudget').hidden=true;$('fuelBudget').open=false;
+ $('fuelBudgetValues').replaceChildren();
+ $('fuelBudgetBasis').textContent='';$('fuelBudgetResult').textContent='';
+ $('fuelBudgetResult').removeAttribute('data-reversal');
+}
+function renderReplacementBudget(a,b,options,money){
+ const result=$('fuelBudgetResult'),gap=replacementDifference(a,b);
+ let title;
+ if(gap){
+  title=gap.change===0?'Même sous-total au centime':
+   money(Math.abs(gap.change))+(gap.change<0?' de moins':' de plus');
+ }else if(!a.delta||!b.delta)title='trajet incomplet';
+ else if(a.delta.variant||b.delta.variant)title='itinéraire différent';
+ else if(a.price===null||b.price===null)title='prix à vérifier';
+ else title='estimation indisponible';
+ $('fuelBudget').hidden=false;
+ result.textContent='Plein + détour · '+title;
+ result.toggleAttribute('data-reversal',!!gap?.reversed);
+ const number=n=>n.toLocaleString('fr-FR',{maximumFractionDigits:6});
+ $('fuelBudgetBasis').textContent=number(options.liters)+' L · '+options.fuel+' · '+
+  (Number.isFinite(options.cons)&&options.cons>=1&&options.cons<=100?number(options.cons)+' L/100 km':'Consommation inconnue')+
+  (gap?.reversed?(gap.change>0?' · Le détour coûte plus que l’économie à la pompe.':' · Le détour moins coûteux compense le plein plus cher.'):'');
+ const rows=[];
+ for(const [label,item] of [['A · Prévue',a],['B · Proposée',b]]){
+  const card=document.createElement('div'),heading=document.createElement('dt'),body=document.createElement('dd');
+  heading.textContent=label;
+  card.append(heading,body);rows.push(card);
+  function line(text,kind=''){
+   const el=document.createElement(kind==='total'?'strong':'span');
+   if(kind==='missing')el.className='fuel-budget-unavailable';
+   el.textContent=text;body.append(el);
+  }
+  const {price,purchase,delta,volume,fuel,subtotal,warning}=item;
+  if(price===null)line('Prix non vérifié','missing');
+  else{
+   line(fmt(price,3)+' €/L'+(warning?' · plus de 48 h':''));
+   line('Achat · '+money(purchase));
+  }
+  if(!delta){line('Détour inconnu','missing');continue}
+  if(delta.variant){
+   line('Autre trajet · '+guidanceVariantDelta(delta));
+   line('Détour non isolable','missing');continue;
+  }
+  line(!delta.meters&&!delta.seconds?'Sans détour':
+   'Détour · '+fuelAccessText(delta.meters/1000)+' · '+stationDriveText(delta.seconds));
+  if(volume===null){line('Consommation inconnue','missing');continue}
+  const quantity=volume>0&&volume<.001?'< 0,001 L':volume.toLocaleString('fr-FR',{maximumFractionDigits:3})+' L';
+  if(fuel===null){line(quantity+' de carburant');continue}
+  line(quantity+' · '+(volume>0&&fuel===0?'< 0,01 €':money(fuel)));
+  if(subtotal!==null)line('Sous-total · '+money(subtotal),'total');
+ }
+ $('fuelBudgetValues').replaceChildren(...rows);
+}
 function renderReplacementComparison(g,f,available){
  const box=$('fuelCompare'),toggle=$('fuelCompareToggle');
  const show=!!(available&&f.replacing&&f.selected?.insertion===1&&!f.busy&&!guidanceFuelRenew(g,f));
@@ -19450,12 +19548,15 @@ function renderReplacementComparison(g,f,available){
  toggle.setAttribute('aria-expanded','true');
  toggle.textContent=job.pending?'Annuler la comparaison':'Masquer la comparaison';
  const now=Date.now(),s=f.selected,prior=f.priorQuote;
- const a=replacementPurchase(prior,f.options,now),b=replacementPurchase(s,f.options,now);
  const money=cents=>fmt(cents/100,2)+' €';
  const sign=n=>n<0?'−':n>0?'+':'';
  const numbers=$('fuelCompareNumbers'),status=$('fuelCompareStatus');
  const next=replacementSource(s.path.routeSource,f.baseline.routeSource,now)&&replacementTotals(s.path,f.nodes.length);
  const old=replacementSource(job.source,f.baseline.routeSource,now)?job.totals:null;
+ const baseline=replacementLegs(f.basePath,f.nodes.length-1)?f.basePath:null;
+ const planned=replacementBudget(prior,old,baseline,f.options,now);
+ const proposed=replacementBudget(s,next,baseline,f.options,now);
+ const a=planned.purchase,b=proposed.purchase;
  const routes=!!(old&&next),prices=a!==null&&b!==null;
  $('fuelComparePlace').textContent='Vers '+s.address;
  renderReplacementPumps(f,old,next,now);
@@ -19466,7 +19567,7 @@ function renderReplacementComparison(g,f,available){
  for(const [label,path,amount] of [['Prévue',old,a],['Proposée',next,b]]){
   const row=document.createElement('div'),heading=document.createElement('dt'),value=document.createElement('dd');
   heading.textContent=label;
-  value.textContent=[routes?fuelRemainingText(path,'\n'):'',prices?money(amount):''].filter(Boolean).join('\n');
+  value.textContent=[routes?fuelRemainingText(path,'\n'):'',prices?money(amount)+' le plein':''].filter(Boolean).join('\n');
   row.append(heading,value);rows.push(row);
  }
  numbers.replaceChildren(...rows);numbers.hidden=!routes&&!prices;
@@ -19477,12 +19578,15 @@ function renderReplacementComparison(g,f,available){
  if(status.textContent!==message)status.textContent=message;
  $('fuelCompareRetry').hidden=job.pending||routes||!next;
  const liters=f.options.liters.toLocaleString('fr-FR')+' L · '+f.options.fuel;
+ $('fuelPumpLabel').hidden=!prices;
  $('fuelCompareCost').textContent=prices?
   (a===b?'Même prix':sign(b-a)+money(Math.abs(b-a)))+' pour '+liters+
   ([prior,s].some(row=>stationFreshness(row).state==='warning')?' · prix de plus de 48 h à vérifier':''):
   'Plein non comparable · prix manquant ou à vérifier pour '+liters+'.';
+ if(job.pending)clearReplacementBudget();
+ else renderReplacementBudget(planned,proposed,f.options,money);
  $('fuelCompareNote').textContent=(routes?'Position de '+new Date(f.origin.at).toLocaleTimeString('fr-FR')+' → destination, hors pauses. ':'')+
-  (prices?'Achat seul, hors carburant du trajet. ':'')+'Péages non chiffrés.';
+  'Péages non chiffrés. Stationnement et autres frais exclus.';
 }
 async function compareReplacement(){
  const g=guidance,f=g?.fuel;
@@ -20261,6 +20365,13 @@ function bindGuidanceFuel(){
  $('fuelTraceModes').addEventListener('click',event=>{
   const button=event.target.closest('button[data-trace]');
   if(button&&!button.disabled)changeReplacementDrawing(button.dataset.trace);
+ });
+ $('fuelBudget').addEventListener('toggle',()=>{
+  if(!$('fuelBudget').open)return;
+  const g=guidance,f=g?.fuel;
+  if(f?.comparison&&fuelCheckCurrent(g,f))return;
+  if(f&&guidanceFuelCurrent(g,f))guidanceFuelRender(g,f);
+  else clearReplacementBudget();
  });
  $('fuelCompareToggle').addEventListener('click',()=>{
   const f=guidance?.fuel;

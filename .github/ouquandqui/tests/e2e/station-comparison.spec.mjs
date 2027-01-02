@@ -7,10 +7,10 @@ function station(id,p,price){
  return {id,adresse:'Station '+id,cp:'38000',ville:'Test',geom:[p[1],p[0]],e10_prix:price,
   e10_maj:'2026-09-17T09:00:00Z',horaires_automate_24_24:'Oui'};
 }
-async function comparison(page,{multi=false,point=start,outage=false,closing=false,range=null,strict=false,coincident=false,extra=false,junctions=false}={}){
+async function comparison(page,{multi=false,point=start,outage=false,closing=false,range=null,strict=false,coincident=false,extra=false,junctions=false,bPrice=1.7,liters=40,cons=6.2}={}){
  const h=await fixture(page,{ign:multi});
  const records=[{...station('public',old,1.8),...(outage?{e10_rupture_type:'temporaire'}:{})},
-  station('B',other,1.7),station('alias',old,.8)];
+  station('B',other,bPrice),station('alias',old,.8)];
  if(extra)records.push(station('C',[5.002,45],1.62));
  if(closing)for(const r of records){
   r.horaires_automate_24_24='Non';
@@ -68,7 +68,8 @@ async function comparison(page,{multi=false,point=start,outage=false,closing=fal
  };
  await page.locator('#guidanceFuelSettings').evaluate(e=>e.open=true);
  await page.locator('#guidanceFuelType').selectOption('E10');
- await page.locator('#guidanceFuelLiters').fill('40');
+ await page.locator('#guidanceFuelLiters').fill(String(liters));
+ await page.locator('#guidanceFuelCons').fill(String(cons));
  if(range!==null){
   await page.locator('#guidanceFuelFilters').evaluate(e=>e.open=true);
   await page.locator('#guidanceFuelRange').fill(String(range));
@@ -91,6 +92,14 @@ test('station prévue • deux pleins de 40 L, même départ, garder sans révei
  const values=page.locator('#fuelCompareNumbers dd');
  await expect(values).toHaveText([/72,00 €/,/68,00 €/]);
  await expect(page.locator('#fuelCompareCost')).toHaveText('−4,00 € pour 40 L · E10');
+ await expect(summary(page)).toContainText('3,99 € de moins');
+ await expect(summary(page)).not.toHaveAttribute('data-reversal','');
+ await summary(page).click();
+ await expect(costs(page).first()).toContainText('Sans détour');
+ await expect(costs(page).first()).toContainText('Sous-total · 72,00 €');
+ await expect(costs(page).last()).toContainText('Sous-total · 68,01 €');
+ await budgetShot(page,info,'economie');
+ await summary(page).click();
  await expect(page.locator('#fuelCompareNote')).toContainText('Péages non chiffrés');
  await expect(page.locator('#fuelRouteWithout')).toBeVisible();
  expect(h.calls).toHaveLength(h.n);expect(await page.evaluate(()=>loc.gets)).toBe(1);
@@ -138,12 +147,22 @@ test('station prévue • aucun prix de substitution en rupture, route indisponi
  await expect(traceMode(page,'both')).toBeDisabled();
  await expect(page.locator('#fuelTraceSvg [data-access]')).toHaveText(['B']);
  await expect(page.locator('#fuelTraceNote')).toContainText('A indisponible');
+ await expect(summary(page)).toContainText('trajet incomplet');
+ await summary(page).click();
+ await expect(costs(page).first()).toContainText('Détour inconnu');
+ await expect(costs(page).first()).not.toContainText('€');
+ await expect(costs(page).last()).toContainText('Sous-total');
  await openAccess(page);
  await expect(cues(page).locator('h5')).toHaveText(['B · Proposée']);
  await expect(cues(page)).not.toContainText('Ancienne station');
  h.control.reply=null;await page.locator('#fuelCompareRetry').click();
  await expect(status(page)).toContainText('En changeant');
  await expect(page.locator('#fuelCompareNumbers')).not.toContainText('€');
+ await expect(summary(page)).toContainText('prix à vérifier');
+ await expect(budget(page)).not.toHaveAttribute('open','');
+ await summary(page).click();
+ await expect(costs(page).first()).toContainText('Prix non vérifié');
+ await expect(costs(page).first()).not.toContainText('€');
  await openTraces(page);
  await expect(page.locator('#fuelTraceSvg [data-access]')).toHaveText(['A','B']);
  await openAccess(page);
@@ -299,10 +318,13 @@ test('tracés des stations • accès routier commun, deux sites distincts, posi
  await traceShot(page,info,'proches');
  await page.locator('#fuelTraceZoom').click();
  await traceShot(page,info,'proches-zoom');
+ await summary(page).click();
  await openAccess(page);
  await expect(accessCard(page,'A')).toContainText('83 m à vol d’oiseau');
  await expect(accessCard(page,'B')).toContainText('83 m à vol d’oiseau');
  await page.clock.setFixedTime(new Date('2026-09-17T10:05:01Z'));
+ await expect(budget(page)).toBeHidden();
+ await expect(costs(page)).toHaveCount(0);
  await expect(page.locator('#fuelTrace')).toBeHidden();
  await expect(cues(page)).toBeEmpty();
  await expect(root.locator('path')).toHaveCount(0);
@@ -321,12 +343,16 @@ test('tracés des stations • changer la proposition efface le parcours précé
  await expect(page.locator('#fuelTrace')).toBeHidden();
  await expect(cues(page)).toBeEmpty();
  await expect(description).toBeEmpty();
+ await expect(costs(page)).toHaveCount(0);
  await expect(root.locator('path')).toHaveCount(0);
  await toggle(page);await openTraces(page);
  await expect(description).toContainText('Station C');
  await openAccess(page);
  await expect(phase(page,'before')).toHaveAttribute('aria-pressed','true');
  await expect(accessCard(page,'B')).toContainText('Station C');
+ await summary(page).click();
+ await expect(costs(page).last()).toContainText('1,620 €/L');
+ await expect(costs(page).last()).not.toContainText('1,700 €/L');
  await expect(cues(page)).not.toContainText('Station B');
  await expect(description).not.toContainText('Station B');
  await expect(root.locator('[data-route=B]')).not.toHaveAttribute('d',before);
@@ -392,4 +418,71 @@ test('manœuvres comparées • demi-tour, sortie numérotée, voie et départ s
  await expect(page.locator('#fuelAccessContent')).not.toContainText('Chemin des Prés');
  expect(await quiet()).toEqual(previous);expect(h.calls).toHaveLength(calls);expect(h.reads).toBe(prices);
  expect(await watches(page)).toBe(1);expect(h.errors).toEqual([]);
+});
+
+const budget=p=>p.locator('#fuelBudget');
+const summary=p=>p.locator('#fuelBudgetResult');
+const costs=p=>p.locator('#fuelBudgetValues dd');
+async function budgetShot(p,info,name){
+ await budget(p).evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+ await p.screenshot({path:info.outputPath(name+'.png'),animations:'disabled'});
+}
+test('budget des deux stations • le détour inverse le choix pour cinq litres, sans nouvelle demande',async({page},info)=>{
+ const h=await comparison(page,{bPrice:1.798,liters:5,cons:10});
+ await toggle(page);
+ const count=h.calls.length,reads=h.reads;
+ await expect(page.locator('#fuelCompareCost')).toHaveText('−0,01 € pour 5 L · E10');
+ await expect(summary(page)).toContainText('0,01 € de plus');
+ await expect(summary(page)).toHaveAttribute('data-reversal','');
+ await summary(page).focus();await page.keyboard.press('Enter');
+ await expect(summary(page)).toBeFocused();
+ await expect(page.locator('#fuelBudgetBasis')).toContainText('5 L · E10 · 10 L/100 km');
+ await expect(page.locator('#fuelBudgetBasis')).toContainText('Le détour coûte plus');
+ const a=costs(page).first(),b=costs(page).last();
+ await expect(a).toContainText('1,800 €/L');
+ await expect(a).toContainText('Sous-total · 9,00 €');
+ await expect(b).toContainText('Détour · 111 m · 11 s');
+ await expect(b).toContainText('0,011 L · 0,02 €');
+ await expect(b).toContainText('Sous-total · 9,01 €');
+ await expect(page.locator('#fuelCompareNote')).toContainText('Péages non chiffrés');
+ await budgetShot(page,info,'inversion');
+ await checkOverflow(page);await checkAccessibility(page,info,'budget-stations');
+ await summary(page).press('Space');
+ await expect(b).toBeHidden();
+ await summary(page).click();
+ await page.locator('#guidanceFuelLiters').fill('40');
+ await expect(budget(page)).toBeHidden();
+ await expect(costs(page)).toHaveCount(0);
+ await expect(summary(page)).toBeEmpty();
+ await page.locator('#guidanceFuelClose').click();
+ await expect(page.locator('#guidanceTargetName')).toHaveText('Ancienne station');
+ expect(h.calls).toHaveLength(count);expect(h.reads).toBe(reads);
+ expect(await page.evaluate(()=>loc.gets)).toBe(1);expect(await watches(page)).toBe(1);
+ expect(h.errors).toEqual([]);
+});
+test('budget des deux stations • une variante plus rapide ne devient pas un détour gratuit',async({page},info)=>{
+ const h=await comparison(page,{point:moved});
+ h.control.reply=r=>{
+  const data=reply(r.request().url()),route=data.routes[0];
+  for(const leg of route.legs){
+   for(const step of leg.steps)step.duration/=2;
+   leg.duration/=2;
+  }
+  route.duration/=2;
+  return r.fulfill({json:data});
+ };
+ await toggle(page);
+ await expect(status(page)).toContainText('En changeant');
+ await expect(summary(page)).toContainText('itinéraire différent');
+ await summary(page).click();
+ await expect(costs(page).first()).toContainText('Autre trajet');
+ await expect(costs(page).first()).toContainText('Détour non isolable');
+ await expect(costs(page).first()).not.toContainText(/Sans détour|Sous-total/);
+ await expect(costs(page).last()).toContainText('Sous-total');
+ await expect(page.locator('#fuelCompareCost')).toContainText('−4,00 €');
+ await budgetShot(page,info,'variante');
+ await checkOverflow(page);
+ await toggle(page);await expect(costs(page)).toHaveCount(0);
+ await expect(page.locator('#guidanceFuelApply')).toBeEnabled();
+ expect(h.calls).toHaveLength(h.n+1);expect(await watches(page)).toBe(1);expect(h.errors).toEqual([]);
 });
