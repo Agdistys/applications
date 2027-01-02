@@ -661,6 +661,7 @@
   <button id="stopSheetOpen" class="ghost" type="button" aria-haspopup="dialog" aria-controls="stopSheet" hidden>⛽ Ma station</button>
   <button id="guidanceStationReview" class="ghost" type="button" hidden>Revoir l’arrêt</button>
   <button id="guidanceSkip" class="ghost" type="button" hidden>Sans cet arrêt…</button>
+  <button id="guidanceHalts" class="ghost" type="button" aria-haspopup="dialog" aria-controls="skipDialog" hidden>Retirer une halte…</button>
  </div>
  <div id="guidanceToll" class="guidance-toll" aria-label="Portion payante du trajet" hidden><strong id="guidanceTollTitle"></strong><span id="guidanceTollDistance"></span></div>
  <div class="guidance-map-column">
@@ -910,13 +911,24 @@
 </dialog>
 <dialog id="skipDialog" aria-labelledby="skipTitle">
  <div class="dialog-heading"><h2 id="skipTitle" tabindex="-1">Sans cet arrêt</h2><button id="skipClose" class="icon-btn" type="button" aria-label="Fermer sans modifier le guidage">×</button></div>
- <div class="skip-place"><span id="skipIcon" aria-hidden="true">⛽</span><strong id="skipName"></strong></div>
- <h3>Suite du trajet</h3>
- <ol id="skipRemaining"></ol>
- <p id="skipStatus" class="opening-readout" role="status" tabindex="-1"></p>
- <p class="note">À l’arrêt uniquement. Budget et autonomie à revoir. La préparation initiale reste inchangée.</p>
+ <ol id="skipChoices" aria-label="Étapes restantes dans l’ordre du trajet" hidden></ol>
+ <div id="skipDetail">
+  <div class="skip-place"><span id="skipIcon" aria-hidden="true">⛽</span><strong id="skipName"></strong></div>
+  <h3>Suite du trajet</h3>
+  <ol id="skipRemaining"></ol>
+  <div id="skipComparison" hidden>
+   <div class="halt-row"><span>Avec cette halte</span><strong id="skipWith"></strong></div>
+   <div class="halt-row"><span>Sans cette halte</span><strong id="skipWithout"></strong></div>
+   <strong id="skipDelta"></strong>
+   <svg id="skipDrawing" viewBox="0 0 600 270" role="img" aria-label="En bleu, trajet proposé sans la halte marquée d’une croix. En pointillés, trajet avec cette halte."></svg>
+   <small>En bleu, trajet sans la halte. Durées de conduite seules.</small>
+  </div>
+  <p id="skipStatus" class="opening-readout" role="status" tabindex="-1"></p>
+  <p class="note">À l’arrêt uniquement. Budget et autonomie à revoir. La préparation initiale reste inchangée.</p>
+ </div>
  <button id="skipCalculate" type="button" class="primary">Calculer depuis ma position</button>
  <button id="skipConfirm" type="button" class="primary" hidden>Confirmer et reprendre</button>
+ <button id="skipOther" type="button" class="ghost" hidden>← Revoir les haltes</button>
  <button id="skipCancel" type="button" class="ghost">Garder le trajet en pause</button>
 </dialog>
 <dialog id="routeBookDialog" aria-labelledby="routeBookTitle">

@@ -2431,6 +2431,18 @@ function routeHaltTick(g){
   h.proposal=null;routeHaltStage('idle',haltExpiredText);
  }
 }
+// Same comparison for adding and removing. Both directions must present
+// the complete routes again if either trace or any individual leg changes.
+function compareHaltPaths(without,base,withHalt,via,p){
+ const basePath=guidanceFuelPath(without),path=guidanceFuelPath(withHalt);
+ if(!replacementLegs(basePath,base.length-1)||!replacementLegs(path,via.length-1)||
+    !replacementSource(path.routeSource,basePath.routeSource,Date.now()))
+  throw Error('Trajets incomplets ou non comparables.');
+ const differs=(a,b)=>guidanceFuelPathChange(a,b)||a.ends.some((end,i)=>
+  Math.abs(end.distance-b.ends[i].distance)>2||Math.abs(end.duration-b.ends[i].duration)>2);
+ const review=!p||differs(p.path,path)||differs(p.basePath,basePath)||!replacementSource(p.path.routeSource,path.routeSource,Date.now());
+ return {basePath,path,review};
+}
 async function routeHaltStep(confirming){
  const g=guidance,job=g?.bookPanel,h=job?.halt;
  if(!h||h.controller||!routeBookReady(job)||job.bookDraft||job.pointView||!!h.proposal!==confirming)return;
@@ -2465,13 +2477,8 @@ async function routeHaltStep(confirming){
   const data=await guidanceFetch(g,via,null,controller.signal,fix);
   if(!current())return;
   validate();
-  const basePath=guidanceFuelPath(baseline),path=guidanceFuelPath(data);
-  if(!replacementLegs(basePath,base.length-1)||!replacementLegs(path,via.length-1)||
-     !replacementSource(path.routeSource,basePath.routeSource,Date.now()))
-   throw Error('Trajets incomplets ou non comparables.');
-  const differs=(a,b)=>guidanceFuelPathChange(a,b)||a.ends.some((end,i)=>
-   Math.abs(end.distance-b.ends[i].distance)>2||Math.abs(end.duration-b.ends[i].duration)>2);
-  if(!p||differs(p.path,path)||differs(p.basePath,basePath)||!replacementSource(p.path.routeSource,path.routeSource,Date.now())){
+  const {basePath,path,review}=compareHaltPaths(baseline,base,data,via,p);
+  if(review){
    h.proposal={basePath,path,insertion,fix,received,prepared:Date.now()};
    routeHaltShow(h.proposal,data,!!p);
    return;
@@ -17448,7 +17455,11 @@ function guidanceRender(g){
  // Show a directional symbol only for a currently qualified instruction.
  $('guidanceArrow').toggleAttribute('data-tracking',passing&&exit===null);
  $('guidanceArrow').textContent=passing?(exit===null?'●':''):stationApproach?'⛽':approachingEnd&&s.leg<g.model.ends.length-1?'◆':step?guidanceSymbol(step):g.loading?'…':s?.status==='arrived'?'⚑':s?.status==='stop'?'⏸':g.paused&&g.model?'⏸':'⌖';
- $('guidanceSkip').hidden=!removableStop(g);
+ const later=laterHalt(g);
+ $('guidanceHalts').hidden=!later;
+ $('guidanceSkip').hidden=!removableStop(g)||later&&!skipAvailable(g);
+ const skipLabel=later?'Retirer la station…':'Sans cet arrêt…';
+ if($('guidanceSkip').textContent!==skipLabel)$('guidanceSkip').textContent=skipLabel;
  if(g.model){$('guidanceMultiRange').hidden=true;$('guidanceAccess').hidden=true;renderDepartureChanges(null);liveStationReadout(g)}else guidanceStationReadout(g);
  guidanceArrivalRender(g,next);
  stopSheetControls(g);
@@ -18268,47 +18279,102 @@ async function stopSheetRefresh(){
  guidanceRender(g);stopSheetRender(job);
  $('stopSheetRefresh').focus({preventScroll:true});
 }
-function skipAvailable(g,kind='station'){
+function skipPaused(g){
  const leg=g?.state?.leg;
  return !!g?.model&&g.paused&&!g.loading&&!g.invalid&&g.state?.status==='paused'&&
-  Number.isInteger(leg)&&leg>=0&&leg+2<g.nodes.length&&g.nodes[leg+1]?.kind===kind;
+  Number.isInteger(leg)&&leg>=0&&leg+2<g.nodes.length;
+}
+function skipAvailable(g,kind='station'){
+ return skipPaused(g)&&g.nodes[g.state.leg+1]?.kind===kind;
 }
 function removableStop(g){return skipAvailable(g)||skipAvailable(g,'halt')}
+function laterHalt(g){
+ return skipPaused(g)&&g.nodes.slice(g.state.leg+2,-1).some(n=>n.kind==='halt');
+}
 function skipCurrent(g,job){
- return g.skip===job&&guidanceCurrent(g)&&removableStop(g)&&!document.hidden&&
-  $('skipDialog').open&&g.epoch===job.epoch&&g.model===job.model&&g.nodes[job.leg+1]===job.station&&
-  g.state.leg===job.leg&&g.tollRevision===job.revision;
+ return g.skip===job&&guidanceCurrent(g)&&!document.hidden&&$('skipDialog').open&&
+  g.epoch===job.epoch&&g.model===job.model&&g.tollRevision===job.revision&&
+  (job.choose?laterHalt(g):removableStop(g))&&g.state.leg===job.leg&&
+  guidanceSameData(g.nodes.slice(job.leg+1),job.remaining);
 }
 function skipClose(restore=true){
  const g=guidance,job=g?.skip;
  if(!job)return;
  g.skip=null;job.controller?.abort();
  if($('skipDialog').open)$('skipDialog').close();
- $('skipRemaining').replaceChildren();$('skipName').textContent='';$('skipStatus').textContent='';
- if(restore&&guidanceCurrent(g))approachReturn(g,'approachSkip','guidanceSkip');
+ for(const id of ['skipChoices','skipRemaining','skipName','skipStatus','skipDrawing','skipWith','skipWithout','skipDelta'])$(id).replaceChildren();
+ if(restore&&guidanceCurrent(g))approachReturn(g,'approachSkip',job.choose?'guidanceHalts':'guidanceSkip');
 }
 function skipMessage(message,stage){
  const status=$('skipStatus');
  status.textContent=message;
- status.dataset.state=stage==='error'?'blocked':stage==='ready'?'compatible':'pending';
- $('skipCalculate').hidden=stage==='ready'||stage==='checking';
+ status.dataset.state=stage==='error'||stage==='blocked'?'blocked':stage==='ready'?'compatible':'pending';
+ $('skipCalculate').hidden=!['error','initial'].includes(stage);
  $('skipConfirm').hidden=stage!=='ready';
- if(stage!=='initial')status.focus();
+ $('skipComparison').hidden=stage!=='ready'||!guidance?.skip?.proposal?.path;
+ if(stage!=='initial'&&stage!=='blocked')status.focus();
 }
-function skipOpen(){
+function skipList(job){
+ const previous=job.index;
+ job.controller?.abort();job.controller=job.proposal=job.index=null;
+ $('skipTitle').textContent='Quelle halte retirer ?';
+ $('skipChoices').hidden=false;
+ for(const id of ['skipDetail','skipOther','skipCalculate','skipConfirm'])$(id).hidden=true;
+ const focus=previous===null?null:$('skipChoices').children[previous]?.querySelector('button');
+ (focus||$('skipTitle')).focus();
+}
+function skipSelect(g,job,index){
+ if(!skipCurrent(g,job)||job.index!==null||index>=job.remaining.length-1)return;
+ const stop=job.remaining[index],halt=stop.kind==='halt';
+ if(job.choose&&!halt)return;
+ job.index=index;
+ $('skipTitle').textContent=halt?'Retirer cette halte ?':'Sans cet arrêt';
+ $('skipChoices').hidden=true;$('skipDetail').hidden=false;$('skipOther').hidden=!job.choose;
+ $('skipIcon').textContent=halt?'📍':'⛽';
+ $('skipName').textContent=(job.choose?'Étape '+(index+1)+' · ':'')+(stop.name||(halt?'Halte':'Station'));
+ $('skipRemaining').replaceChildren(...job.labels.flatMap((label,i)=>{
+  if(i===index)return [];
+  const li=document.createElement('li');li.textContent=label;return [li];
+ }));
+ $('skipConfirm').textContent=halt?'Retirer et reprendre':'Confirmer et reprendre';
+ $('skipCalculate').textContent=halt?'Comparer depuis ma position':'Calculer depuis ma position';
+ if(halt&&g.owner.toll)skipMessage('Retrait indisponible sur un trajet avec une portion payante choisie. Halte conservée.','blocked');
+ else skipMessage(halt?'Deux trajets seront recalculés depuis la même position GPS, avec les mêmes options. Le tracé peut varier.':
+  'Le calcul vérifie la position GPS et conserve les étapes indiquées.'+(g.owner.toll?' La portion payante choisie doit être vérifiable.':''),'initial');
+ $('skipTitle').focus();$('skipDialog').scrollTop=0;
+}
+function skipOpen(choose=false){
  const g=guidance;
- if(!removableStop(g)||!guidanceCurrent(g)||document.hidden||g.skip||g.fuel||g.rangeJob||$('guidanceRangeDialog').open)return;
- const leg=g.state.leg,station=g.nodes[leg+1];
- g.skip={leg,station,epoch:g.epoch,model:g.model,revision:g.tollRevision};
- $('skipIcon').textContent=station.kind==='halt'?'📍':'⛽';
- $('skipName').textContent=station.name||(station.kind==='halt'?'Halte':'Station');
- const items=g.nodes.slice(leg+2).map((_,i)=>{
-  const t=guidanceTarget(g.model,leg+1+i),li=document.createElement('li');
-  li.textContent=t.label+' · '+t.name;return li;
+ if(!(choose?laterHalt(g):removableStop(g))||!guidanceCurrent(g)||document.hidden||g.skip||g.fuel||g.rangeJob||$('guidanceRangeDialog').open)return;
+ const leg=g.state.leg,remaining=structuredClone(g.nodes.slice(leg+1));
+ const labels=remaining.map((_,i)=>{
+  const t=guidanceTarget(g.model,leg+i);return t.label+' · '+t.name;
  });
- $('skipRemaining').replaceChildren(...items);
- skipMessage('Le calcul vérifie la position GPS et conserve les étapes indiquées.'+(g.owner.toll?' La portion payante choisie doit être vérifiable.':''),'initial');
- $('skipDialog').showModal();$('skipTitle').focus();
+ const job=g.skip={leg,choose,remaining,labels,index:null,epoch:g.epoch,model:g.model,revision:g.tollRevision};
+ $('skipDialog').showModal();
+ if(!choose){skipSelect(g,job,0);return}
+ // Select by position, never by name, address or coordinates. Meetings,
+ // fuel stops and destination are visible context, never removal targets.
+ $('skipChoices').replaceChildren(...remaining.map((node,i)=>{
+  const li=document.createElement('li');
+  if(node.kind==='halt'&&i<remaining.length-1){
+   const b=document.createElement('button');b.type='button';b.className='ghost';
+   b.textContent='📍 '+labels[i]+' ›';b.setAttribute('aria-label','Étape '+(i+1)+' · '+labels[i]);
+   b.addEventListener('click',()=>skipSelect(g,job,i));li.append(b);
+  }else li.textContent=labels[i];
+  return li;
+ }));
+ skipList(job);
+}
+function skipCompare(job,changed){
+ const {path,basePath}=job.proposal,insertion=job.index+1;
+ $('skipWith').textContent=fuelRemainingText(path);
+ $('skipWithout').textContent=fuelRemainingText(basePath);
+ $('skipDelta').textContent='Écart · '+guidanceVariantDelta({meters:basePath.distance-path.distance,seconds:basePath.duration-path.duration});
+ const d=guidanceFuelSketch(basePath,path,insertion,false);
+ drawPlanSketch($('skipDrawing'),{...d,without:d.withStop,withStop:d.without},insertion,'M-9 -9L9 9M-9 9L9 -9');
+ skipMessage(changed?'Trajet modifié. Revoir la comparaison avant de confirmer.':'Sans cette halte, les autres étapes restent dans le même ordre.','ready');
+ $('skipComparison').scrollIntoView({block:'nearest'});
 }
 function skipExpired(p){
  const now=Date.now(),elapsed=performance.now()-p.received;
@@ -18359,13 +18425,14 @@ function adoptRemainingGuidance(g,data,nodes,progress,fix,reason,routeChange,sta
 }
 async function skipStep(confirming){
  const g=guidance,job=g?.skip;
- if(!job||job.controller||!skipCurrent(g,job)||!!job.proposal!==confirming)return;
+ if(!job||job.index===null||job.controller||!skipCurrent(g,job)||!!job.proposal!==confirming)return;
+ const halt=job.remaining[job.index].kind==='halt';
+ if(halt&&g.owner.toll)return;
  const controller=job.controller=new AbortController(),requested=Date.now();
  const current=()=>skipCurrent(g,job)&&job.controller===controller&&!controller.signal.aborted;
  const expired='Proposition expirée. Recalculer depuis la position actuelle.';
  const p=job.proposal;
- const halt=job.station.kind==='halt';
- skipMessage(confirming?'Vérification de la position…':halt?'Calcul sans cette halte…':'Calcul sans cette station…','checking');
+ skipMessage(confirming?'Vérification de la position…':halt?'Comparaison avec et sans cette halte…':'Calcul sans cette station…','checking');
  let adopted=false;
  try{
   if(p&&skipExpired(p))throw Error(expired);
@@ -18379,8 +18446,32 @@ async function skipStep(confirming){
   }
   validate();
   const progress=skipTollProgress(g,fix);
-  if(!p){
-   const nodes=remainingWithoutStation(g.nodes,job.leg,fix.point,job.station.kind);
+  let target=p;
+  if(halt){
+   const via=[{kind:'start',name:'Position actuelle',point:[fix.point[1],fix.point[0]]},...structuredClone(job.remaining)];
+   const nodes=via.filter((_,i)=>i!==job.index+1);
+   const kept=await guidanceFetch(g,via,null,controller.signal,fix);
+   if(!current())return;
+   validate();
+   const data=await guidanceFetch(g,nodes,null,controller.signal,fix);
+   if(!current())return;
+   validate();
+   const {basePath,path,review}=compareHaltPaths(data,nodes,kept,via,p);
+   // A change of approach can move the road access to a different street.
+   // Preserve the original access of every remaining visit in both routes.
+   for(let i=0;i<basePath.ends.length;i++){
+    const j=i<job.index?i:i+1,original=g.model.ends[job.leg+j].point;
+    const a=path.ends[j].point,b=basePath.ends[i].point;
+    if(guidanceMeters(a,b)>25||guidanceMeters(original,a)>25||guidanceMeters(original,b)>25)
+     throw Error('Accès déplacé pour '+job.labels[j]+'. Retrait impossible.');
+   }
+   if(review){
+    job.proposal={basePath,path,fix,received,prepared:Date.now()};
+    skipCompare(job,!!p);return;
+   }
+   target={data,nodes,progress};
+  }else if(!p){
+   const nodes=remainingWithoutStation(g.nodes,job.leg,fix.point);
    const data=await guidanceFetch(g,nodes,null,controller.signal,fix,progress);
    if(!current())return;
    validate();
@@ -18388,12 +18479,12 @@ async function skipStep(confirming){
    job.proposal={data,nodes,fix,progress,received,prepared:Date.now()};
    const minutes=Math.ceil(route.duration/60);
    const toll=g.owner.toll?(data.tollSections.paid?' · Portion choisie conservée':' · Portion déjà franchie'):'';
-   skipMessage(fmt(route.distance/1000,1)+' km · '+minutes+' min de conduite'+toll+'\nSans passage prévu à cette '+(halt?'halte':'station')+'. Vérification GPS à la confirmation.','ready');
+   skipMessage(fmt(route.distance/1000,1)+' km · '+minutes+' min de conduite'+toll+'\nSans passage prévu à cette station. Vérification GPS à la confirmation.','ready');
    return;
   }
   if(g.owner.toll&&(progress.phase!==p.progress.phase||progress.minimumEdge!==p.progress.minimumEdge))
    throw Error('Progression sur la portion modifiée. Recalculer à l’arrêt.');
-  adoptRemainingGuidance(g,p.data,p.nodes,p.progress,fix,'Arrêt retiré. Autonomie à réévaluer.',halt?'Halte retirée':'Station retirée');
+  adoptRemainingGuidance(g,target.data,target.nodes,target.progress,fix,'Arrêt retiré. Autonomie à réévaluer.',halt?'Halte retirée':'Station retirée');
   adopted=true;
   skipClose(false);
   $('guidanceSummary').textContent=(halt?'Halte':'Station')+' retirée du guidage. Préparation inchangée. Budget et autonomie à revoir.';
@@ -18403,14 +18494,20 @@ async function skipStep(confirming){
   if(adopted)throw e;
   if(current()){
    job.proposal=null;
-   skipMessage(e.message+' Arrêt conservé, guidage en pause.','error');
+   const reason=e.noRoute?'Aucun accès routier trouvé pour ce parcours.':e.message;
+   skipMessage(reason+' Arrêt conservé, guidage en pause.','error');
   }
  }finally{
   if(job.controller===controller)job.controller=null;
  }
 }
 function bindSkip(){
- $('guidanceSkip').addEventListener('click',skipOpen);
+ $('guidanceSkip').addEventListener('click',()=>skipOpen());
+ $('guidanceHalts').addEventListener('click',()=>skipOpen(true));
+ $('skipOther').addEventListener('click',()=>{
+  const g=guidance,job=g?.skip;
+  if(job?.choose&&skipCurrent(g,job))skipList(job);
+ });
  for(const id of ['skipCancel','skipClose'])$(id).addEventListener('click',()=>skipClose());
  $('skipDialog').addEventListener('cancel',e=>{e.preventDefault();skipClose()});
  $('skipDialog').addEventListener('close',()=>{if(!$('skipDialog').open)skipClose()});
