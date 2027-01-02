@@ -13240,7 +13240,10 @@ function fuelAccessCues(data,station){
    if(!Number.isFinite(distance)||distance<0)return null;
    if(distance>1000)continue;
    const step=model.steps[row.index];
-   parts.push({distance,symbol:row.symbol,text:row.text,sign:row.sign,paid:row.paid,uturn:step.modifier==='uturn'});
+   // Only carry the lane label validated at this exact junction, never
+   // live guidance state or an instruction from a neighbouring crossing.
+   parts.push({distance,symbol:row.symbol,text:row.text,sign:row.sign,paid:row.paid,
+    lane:step.lanes?.label||null,uturn:step.modifier==='uturn'});
   }
   const adjacent=incoming?rows.at(-2):rows[0];
   const road=model.steps[adjacent.index].road.trim().slice(0,160);
@@ -13258,7 +13261,7 @@ function fuelAccessCues(data,station){
 // Changes to a sign or instruction can leave the trace and total identical.
 // Ignore small rounding differences and the position of the GPS origin.
 function fuelTurnChanged(a,b){
- return !a||!b||a.text!==b.text||a.symbol!==b.symbol||a.paid!==b.paid||a.uturn!==b.uturn||
+ return !a||!b||a.text!==b.text||a.symbol!==b.symbol||a.paid!==b.paid||a.uturn!==b.uturn||a.lane!==b.lane||
   Math.abs(a.distance-b.distance)>2||JSON.stringify(a.sign)!==JSON.stringify(b.sign);
 }
 function fuelSideChanged(a,b){
@@ -19159,7 +19162,7 @@ function fuelAccessRender(f){
  $('fuelAccess').hidden=false;
  renderFuelAccessCues($('fuelAccessContent'),f.selected.address,f.selected.path.access);
 }
-function renderFuelAccessCues(content,address,cues){
+function renderFuelAccessCues(content,address,cues,phase=null){
  content.replaceChildren();
  function add(parent,tag,text,cls){
   const el=document.createElement(tag);
@@ -19167,18 +19170,22 @@ function renderFuelAccessCues(content,address,cues){
   if(text)el.textContent=text;
   parent.append(el);return el;
  }
+ add(content,'p',address,'fuel-access-name');
  if(!cues){
   add(content,'p','Manœuvres non vérifiables pour cet accès.','note');return;
  }
- add(content,'p',address,'fuel-access-name');
  const grid=add(content,'div','','fuel-access-grid');
- for(const incoming of [true,false]){
+ for(const incoming of phase?[phase==='before']:[true,false]){
   const side=incoming?cues.before:cues.after,box=add(grid,'div');
-  add(box,'h5',incoming?'Vers la station':'Au départ de la station');
+  if(!phase)add(box,'h5',incoming?'Vers la station':'Au départ de la station');
   const endpoint=()=>{
+   const finalTurn=incoming&&side.turns.at(-1);
+   if(phase&&side.road&&finalTurn&&finalTurn.text.endsWith(' · '+side.road)&&
+      (!side.paid||finalTurn.paid))return;
    const title=incoming?'Accès routier':'Départ routier';
    const p=add(box,'p',title+(side.road?' · '+side.road:''),'fuel-access-road');
-   if(side.paid)add(p,'span','🪙 Portion payante','guidance-paid-badge');
+   // The final incoming turn is already labelled when it covers the access.
+   if(side.paid&&!(incoming&&side.turns.at(-1)?.paid))add(p,'span','🪙 Portion payante','guidance-paid-badge');
   };
   if(!incoming)endpoint();
   const omitted=()=>{
@@ -19198,16 +19205,44 @@ function renderFuelAccessCues(content,address,cues){
     add(line,'strong',turn.distance===0?'À l’accès':itineraryDistance(turn.distance)+
      (incoming?' avant l’accès':' après le départ'));
     add(line,'span',turn.text);
+    if(turn.lane)add(line,'span','Au carrefour · '+turn.lane,'fuel-lane-detail');
     if(turn.sign)add(line,'span',guidanceSignParts(turn.sign).map(([,v])=>v).join(' · '),'note');
     if(turn.paid)add(line,'span','🪙 Portion payante','guidance-paid-badge');
    }
   }
   if(incoming)endpoint();else omitted();
  }
- add(content,'p',(cues.offset>25?'Environ '+cues.offset+' m à vol d’oiseau entre la route et le lieu indiqué. ':'')+
-  'Accès aux pompes à vérifier sur place.','note');
+ const offset=cues.offset>25?'Environ '+cues.offset+' m à vol d’oiseau entre la route et le lieu indiqué.':'';
+ if(offset||!phase)add(content,'p',[offset,phase?'':'Accès aux pompes à vérifier sur place.'].filter(Boolean).join(' '),'note');
+}
+// Use the same A/B filter and the same verified paths as the sketch. A
+// phase change does not rebuild the SVG, reset zoom or touch the proposal.
+function clearTraceAccess(){
+ $('fuelAccessHome').hidden=false;
+ $('fuelTraceAccess').open=false;
+ $('fuelTraceCues').replaceChildren();
+}
+function renderTraceAccess(view){
+ $('fuelAccessHome').hidden=true;
+ const content=$('fuelTraceCues');
+ if(!$('fuelTraceAccess').open){content.replaceChildren();return}
+ for(const btn of $('fuelTracePhases').querySelectorAll('button')){
+  btn.setAttribute('aria-pressed',String(btn.dataset.phase===view.phase));
+ }
+ const cards=[];
+ for(const path of view.paths){
+  if(view.mode!=='both'&&view.mode!==path.key)continue;
+  const card=document.createElement('div'),heading=document.createElement('h5'),body=document.createElement('div');
+  card.dataset.stop=path.key;
+  heading.textContent=path.key==='A'?'A · Prévue':'B · Proposée';
+  renderFuelAccessCues(body,path.ends[0].name,path.cues,view.phase);
+  card.append(heading,body);
+  cards.push(card);
+ }
+ content.replaceChildren(...cards);
 }
 function resetReplacementDrawing(){
+ clearTraceAccess();
  $('fuelTrace').open=false;$('fuelTrace').hidden=true;$('fuelTraceText').open=false;
  $('fuelTraceSvg').replaceChildren();$('fuelTraceSvg').removeAttribute('aria-label');
  $('fuelTraceDescription').replaceChildren();$('fuelTraceNote').textContent='';
@@ -19228,12 +19263,13 @@ function replacementTraceData(f,old,next){
  add('B',offered,offered?.access,[f.selected.lon,f.selected.lat]);
  if(!paths.length){resetReplacementDrawing();job.drawing=null;return}
  const both=paths.length===2;
- job.drawing={planned,offered,paths,mode:both?'both':paths[0].key,near:false};
+ job.drawing={planned,offered,paths,mode:both?'both':paths[0].key,near:false,phase:'before'};
  $('fuelTraceTitle').textContent=both?'Comparer les tracés':'Voir le tracé disponible';
  $('fuelTrace').hidden=false;
  if($('fuelTrace').open)drawReplacementTrace(job.drawing);
 }
 function drawReplacementTrace(view){
+ renderTraceAccess(view);
  const {mode,paths,near}=view,all=mode==='both';
  const active=paths.filter(path=>all||path.key===mode);
  if(!active.length)return;
@@ -19322,7 +19358,7 @@ function drawReplacementTrace(view){
   text.append(explanation);
  }
 }
-function changeReplacementDrawing(action){
+function changeReplacementDrawing(action,phase){
  const g=guidance,f=g?.fuel;
  if(!f?.comparison?.drawing||!$('fuelTrace').open)return;
  if(!fuelCheckCurrent(g,f)){
@@ -19331,6 +19367,10 @@ function changeReplacementDrawing(action){
   return;
  }
  const view=f.comparison.drawing;
+ if(action==='access'){
+  if(phase==='before'||phase==='after')view.phase=phase;
+  renderTraceAccess(view);return;
+ }
  if(action==='zoom')view.near=!view.near;
  else if(action){
   if(action==='both'?view.paths.length!==2:!view.paths.some(p=>p.key===action))return;
@@ -20208,7 +20248,15 @@ async function guidanceFuelApply(){
 }
 
 function bindGuidanceFuel(){
- $('fuelTrace').addEventListener('toggle',()=>changeReplacementDrawing());
+ $('fuelTrace').addEventListener('toggle',()=>{
+  if($('fuelTrace').open)changeReplacementDrawing();
+  else clearTraceAccess();
+ });
+ $('fuelTraceAccess').addEventListener('toggle',()=>changeReplacementDrawing('access'));
+ $('fuelTracePhases').addEventListener('click',event=>{
+  const button=event.target.closest('button[data-phase]');
+  if(button)changeReplacementDrawing('access',button.dataset.phase);
+ });
  $('fuelTraceZoom').addEventListener('click',()=>changeReplacementDrawing('zoom'));
  $('fuelTraceModes').addEventListener('click',event=>{
   const button=event.target.closest('button[data-trace]');

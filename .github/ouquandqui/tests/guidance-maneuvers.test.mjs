@@ -996,3 +996,25 @@ for(const provider of ['ign','osrm']){
   s.model=structuredClone(s.model);assert.equal(m.approachSheetSpot(s),null);
  });
 }
+
+test('manœuvres à la pompe • seule la voie du carrefour vérifié accompagne la consigne',()=>{
+ const d=accessFixture();
+ d.model.steps[1].lanes={label:'Voie de droite',from:80,first:1,count:1,total:2};
+ d.model.steps[4].lanes={label:'Voie centrale'};
+ const a=m.fuelAccessCues(d,d.station);
+ assert.equal(a.before.turns[0].lane,'Voie de droite');
+ assert.equal(a.after.turns[0].lane,'Voie centrale');
+ assert.ok(!JSON.stringify(a).includes('"from"'));
+ delete d.model.steps[1].lanes;
+ const b=m.fuelAccessCues(d,d.station);
+ assert.equal(b.before.turns[0].lane,null);
+ assert(m.fuelAccessChanged(a,b));
+ assert.equal(b.after.turns[0].lane,'Voie centrale');
+});
+test('manœuvres à la pompe • une voie d’une étape ultérieure ne modifie pas la lecture',()=>{
+ const d=accessFixture(),original=m.fuelAccessCues(d,d.station);
+ d.model.steps.at(-2).lanes={label:'Voie de gauche'};
+ const after=m.fuelAccessCues(d,d.station);
+ assert(!m.fuelAccessChanged(original,after));
+ assert(!JSON.stringify(after).includes('Voie de gauche'));
+});

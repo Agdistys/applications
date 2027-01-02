@@ -1981,6 +1981,15 @@
      <div class="fuel-trace-legend"><span id="fuelTraceCommon" hidden>Tracé commun</span><span id="fuelTraceSite" hidden>◇ Station déclarée</span></div>
      <p id="fuelTraceNote" class="note" role="status"></p>
      <button id="fuelTraceZoom" type="button" class="ghost" aria-controls="fuelTraceSvg">Zoom sur les accès</button>
+     <details id="fuelTraceAccess">
+      <summary><span aria-hidden="true">🧭</span> Accès et sortie</summary>
+      <div id="fuelTracePhases" role="group" aria-label="Manœuvres autour de la station">
+       <button type="button" class="ghost" aria-pressed="true" aria-controls="fuelTraceCues" data-phase="before">Approche</button>
+       <button type="button" class="ghost" aria-pressed="false" aria-controls="fuelTraceCues" data-phase="after">Départ</button>
+      </div>
+      <div id="fuelTraceCues"></div>
+      <p class="note">Accès aux pompes à vérifier sur place.</p>
+     </details>
      <details id="fuelTraceText"><summary>Lire les parcours</summary><div id="fuelTraceDescription"></div></details>
     </details>
     <h4 id="fuelCompareHeading" hidden></h4>
@@ -2008,10 +2017,12 @@
      <p class="note">Hors plein, pauses et trafic.</p>
     </div>
    </div>
+   <div id="fuelAccessHome">
    <details id="fuelAccess" hidden>
     <summary><span aria-hidden="true">🧭</span> Accès et sortie</summary>
     <div id="fuelAccessContent"></div>
    </details>
+   </div>
    <details id="fuelRouteSteps"><summary>Étapes jusqu’à l’arrivée</summary>
     <p id="fuelRouteNote" class="note"></p>
     <ol id="fuelRouteLegs"></ol>

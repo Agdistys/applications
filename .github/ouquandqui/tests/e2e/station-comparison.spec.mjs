@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {fixture,begin,fix,start,end,watches,reply,road} from '../helpers/navigation.mjs';
+import {fixture,begin,fix,start,end,watches,reply,road,meters} from '../helpers/navigation.mjs';
 import {checkOverflow,checkAccessibility} from '../helpers/inspection.mjs';
 
 const old=[5.003,45],step=[5.004,45.003],other=[5.001,44.9995],moved=[5.0005,45];
@@ -7,7 +7,7 @@ function station(id,p,price){
  return {id,adresse:'Station '+id,cp:'38000',ville:'Test',geom:[p[1],p[0]],e10_prix:price,
   e10_maj:'2026-09-17T09:00:00Z',horaires_automate_24_24:'Oui'};
 }
-async function comparison(page,{multi=false,point=start,outage=false,closing=false,range=null,strict=false,coincident=false,extra=false}={}){
+async function comparison(page,{multi=false,point=start,outage=false,closing=false,range=null,strict=false,coincident=false,extra=false,junctions=false}={}){
  const h=await fixture(page,{ign:multi});
  const records=[{...station('public',old,1.8),...(outage?{e10_rupture_type:'temporaire'}:{})},
   station('B',other,1.7),station('alias',old,.8)];
@@ -32,6 +32,35 @@ async function comparison(page,{multi=false,point=start,outage=false,closing=fal
  },{route:road(nodes,multi?'ign':'osrm'),nodes,point,multi});
  await begin(page);await fix(page);await page.locator('#guidancePause').click();
  await page.locator('#guidanceFuelOpen').click();
+ if(junctions)h.control.reply=r=>{
+  const data=reply(r.request().url()),route=data.routes[0];
+  if(route.legs.length===2){
+   const planned=data.waypoints[1].location[0]===old[0];
+   const [incoming,outgoing]=route.legs;
+   const [depart,turn]=incoming.steps;
+   if(planned){
+    // Pass the entrance, then return to it. A zero-length turn at the
+    // arrival would intentionally be suppressed by the guidance model.
+    const junction=turn.geometry.coordinates[0];
+    junction[0]+=.0007;
+    depart.distance=meters(point,junction);turn.distance=meters(junction,old);
+    incoming.distance=depart.distance+turn.distance;
+    route.distance=incoming.distance+outgoing.distance;
+    for(const segment of [depart,turn,incoming,route])segment.duration=segment.distance/10;
+    turn.name='Chemin des Prés';turn.maneuver.modifier='uturn';
+    outgoing.steps[0].name='Rue du Four';outgoing.steps[1].name='Pont du Lac';
+   }else{
+    Object.assign(turn,{name:'Rue des Pins',ref:'D907',exits:'12a',destinations:'Centre'});
+    Object.assign(turn.maneuver,{type:'off ramp',modifier:'right',bearing_before:90,bearing_after:180});
+    for(const s of [depart,turn])Object.assign(s,{driving_side:'right',mode:'driving'});
+    depart.intersections=[{location:depart.geometry.coordinates[0]}];
+    turn.intersections=[{location:turn.geometry.coordinates[0],in:3,out:2,bearings:[0,90,180,270],
+     entry:[true,true,true,false],lanes:[{valid:false,indications:['straight']},{valid:true,indications:['right']}]}];
+    outgoing.steps[0].name='Route du Sud';outgoing.steps[1].name='Avenue des Fleurs';
+   }
+  }
+  return r.fulfill({json:data});
+ };
  if(coincident)h.control.reply=r=>{
   const data=reply(r.request().url());
   if(data.routes[0].legs.length===2)data.routes=[road([point,[5.002,44.99975],end])];
@@ -85,6 +114,10 @@ test('station prévue • recalcul IGN au départ déplacé, étapes et exclusio
  expect(p.get('constraints')).toContain('autoroute');
  await openTraces(page);
  await expect(page.locator('#fuelTraceDescription')).toContainText('Point public 2');
+ await openAccess(page);
+ await phase(page,'after').click();
+ await expect(cues(page).locator('h5')).toHaveText(['A · Prévue','B · Proposée']);
+ await expect(cues(page)).not.toContainText(/Point public 2|Point public 3|Voie de droite/);
  await expect(page.locator('#fuelCompareCost')).toContainText('non comparable');
  await toggle(page);await toggle(page);await expect(status(page)).toContainText('En changeant');
  expect(h.calls).toHaveLength(h.n+1);
@@ -105,11 +138,16 @@ test('station prévue • aucun prix de substitution en rupture, route indisponi
  await expect(traceMode(page,'both')).toBeDisabled();
  await expect(page.locator('#fuelTraceSvg [data-access]')).toHaveText(['B']);
  await expect(page.locator('#fuelTraceNote')).toContainText('A indisponible');
+ await openAccess(page);
+ await expect(cues(page).locator('h5')).toHaveText(['B · Proposée']);
+ await expect(cues(page)).not.toContainText('Ancienne station');
  h.control.reply=null;await page.locator('#fuelCompareRetry').click();
  await expect(status(page)).toContainText('En changeant');
  await expect(page.locator('#fuelCompareNumbers')).not.toContainText('€');
  await openTraces(page);
  await expect(page.locator('#fuelTraceSvg [data-access]')).toHaveText(['A','B']);
+ await openAccess(page);
+ await expect(cues(page).locator('h5')).toHaveText(['A · Prévue','B · Proposée']);
  await expect(page.locator('#fuelComparePumps dd').first()).toContainText('Horaires à vérifier');
  await expect(page.locator('#fuelComparePumps dd').first()).not.toContainText('Automate');
  await page.evaluate(point=>loc.point=point,old);
@@ -186,12 +224,15 @@ test('accès aux deux pompes • demi-tour sur le seul trajet prévu, autonomie 
  await expect(pumps).toHaveText([/Autonomie insuffisante/,/Autonomie insuffisante/]);
  await expect(page.locator('#guidanceFuelApply')).toBeDisabled();
  await openTraces(page);await traceMode(page,'A').click();
+ await openAccess(page);await phase(page,'after').click();
+ await expect(cues(page).locator('h5')).toHaveText(['A · Prévue']);
  await expect(page.locator('#guidanceFuelRangeConsent')).not.toBeChecked();
  await expect(page.locator('#guidanceFuelApply')).toBeDisabled();
  await page.locator('#guidanceFuelRange').fill('10');
  await expect(page.locator('#fuelComparePanel')).toBeHidden();
  await expect(pumps).toHaveCount(0);
  await expect(page.locator('#fuelTraceSvg path')).toHaveCount(0);
+ await expect(cues(page)).toBeEmpty();
  expect(h.calls).toHaveLength(h.n+1);expect(await watches(page)).toBe(1);expect(h.errors).toEqual([]);
 });
 
@@ -258,8 +299,12 @@ test('tracés des stations • accès routier commun, deux sites distincts, posi
  await traceShot(page,info,'proches');
  await page.locator('#fuelTraceZoom').click();
  await traceShot(page,info,'proches-zoom');
+ await openAccess(page);
+ await expect(accessCard(page,'A')).toContainText('83 m à vol d’oiseau');
+ await expect(accessCard(page,'B')).toContainText('83 m à vol d’oiseau');
  await page.clock.setFixedTime(new Date('2026-09-17T10:05:01Z'));
  await expect(page.locator('#fuelTrace')).toBeHidden();
+ await expect(cues(page)).toBeEmpty();
  await expect(root.locator('path')).toHaveCount(0);
  await expect(page.locator('#guidanceFuelApply')).toBeHidden();
  expect(h.calls).toHaveLength(calls);expect(await watches(page)).toBe(1);expect(h.errors).toEqual([]);
@@ -269,13 +314,82 @@ test('tracés des stations • changer la proposition efface le parcours précé
  await toggle(page);await openTraces(page);
  const root=page.locator('#fuelTraceSvg'),description=page.locator('#fuelTraceDescription');
  const before=await root.locator('[data-route=B]').getAttribute('d');
+ await openAccess(page);
+ await phase(page,'after').click();
+ await expect(accessCard(page,'B')).toContainText('Station B');
  await page.locator('[data-guidance-station=C]').click();
  await expect(page.locator('#fuelTrace')).toBeHidden();
+ await expect(cues(page)).toBeEmpty();
  await expect(description).toBeEmpty();
  await expect(root.locator('path')).toHaveCount(0);
  await toggle(page);await openTraces(page);
  await expect(description).toContainText('Station C');
+ await openAccess(page);
+ await expect(phase(page,'before')).toHaveAttribute('aria-pressed','true');
+ await expect(accessCard(page,'B')).toContainText('Station C');
+ await expect(cues(page)).not.toContainText('Station B');
  await expect(description).not.toContainText('Station B');
  await expect(root.locator('[data-route=B]')).not.toHaveAttribute('d',before);
  expect(h.calls).toHaveLength(h.n);expect(await watches(page)).toBe(1);expect(h.errors).toEqual([]);
+});
+
+const cues=p=>p.locator('#fuelTraceCues');
+const accessCard=(p,key)=>cues(p).locator('[data-stop='+key+']');
+const phase=(p,key)=>p.locator('#fuelTracePhases [data-phase='+key+']');
+async function openAccess(p){
+ await p.locator('#fuelTraceAccess>summary').click();
+ await expect(cues(p).locator('[data-stop]')).not.toHaveCount(0);
+}
+async function accessShot(page,info,name){
+ await page.locator('#fuelTraceAccess').evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));
+ await page.screenshot({path:info.outputPath(name+'.png'),animations:'disabled'});
+}
+test('manœuvres comparées • demi-tour, sortie numérotée, voie et départ sans perdre le zoom',async({page},info)=>{
+ const h=await comparison(page,{point:moved,junctions:true});
+ await toggle(page);await expect(status(page)).toContainText('En changeant');
+ const calls=h.calls.length,prices=h.reads;
+ const quiet=()=>page.evaluate(()=>[gpsTest.spoken.length,gpsTest.wakes.length,loc.gets,JSON.stringify({...localStorage}),navTest.route()]);
+ const previous=await quiet();
+ await openTraces(page);
+ await page.locator('#fuelTraceZoom').click();
+ const map=page.locator('#fuelTraceSvg'),zoomed=await map.innerHTML();
+ await openAccess(page);
+ await expect(page.locator('#fuelAccess')).toBeHidden();
+ const a=accessCard(page,'A'),b=accessCard(page,'B');
+ await expect(a).toContainText('Ancienne station');
+ await expect(a).toContainText('Faire demi-tour');
+ await expect(a).not.toContainText(/Sortie 12|Voie de droite|Rue des Pins/);
+ await expect(b).toContainText('Station B');
+ await expect(b).toContainText('Sortie 12a · D 907 · Vers Centre');
+ await expect(b.locator('.fuel-lane-detail')).toContainText('Voie de droite');
+ await expect(b).not.toContainText('demi-tour');
+ expect((await b.textContent()).split('Rue des Pins')).toHaveLength(2);
+ await expect(cues(page)).not.toContainText(/Rue du Four|Route du Sud/);
+ await accessShot(page,info,'approche');
+ await checkOverflow(page);await checkAccessibility(page,info,'entrees');
+ const after=phase(page,'after');
+ await after.focus();await page.keyboard.press('Space');
+ await expect(after).toBeFocused();await expect(after).toHaveAttribute('aria-pressed','true');
+ await expect(a).toContainText('Rue du Four');await expect(a).toContainText('Pont du Lac');
+ await expect(b).toContainText('Route du Sud');await expect(b).toContainText('Avenue des Fleurs');
+ await expect(cues(page)).not.toContainText(/Sortie 12|Voie de droite|demi-tour/);
+ expect(await map.innerHTML()).toBe(zoomed);
+ await accessShot(page,info,'depart');
+ for(const key of ['A','B']){
+  await traceMode(page,key).click();
+  await expect(cues(page).locator('[data-stop]')).toHaveCount(1);
+  await expect(accessCard(page,key)).toContainText('Départ routier');
+  await expect(map.locator('[data-access]')).toHaveText([key]);
+  await expect(page.locator('#fuelTraceZoom')).toHaveText('Vue d’ensemble');
+ }
+ await traceMode(page,'both').click();await phase(page,'before').click();
+ await expect(a).toContainText('Faire demi-tour');
+ expect(await map.innerHTML()).toBe(zoomed);
+ await page.locator('#fuelTrace>summary').click();
+ await expect(cues(page)).toBeEmpty();
+ await page.locator('#fuelAccess>summary').click();
+ await expect(page.locator('#fuelAccessContent')).toContainText('Rue des Pins');
+ await expect(page.locator('#fuelAccessContent')).not.toContainText('Chemin des Prés');
+ expect(await quiet()).toEqual(previous);expect(h.calls).toHaveLength(calls);expect(h.reads).toBe(prices);
+ expect(await watches(page)).toBe(1);expect(h.errors).toEqual([]);
 });

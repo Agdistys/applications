@@ -1239,16 +1239,24 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #fuelTrace{margin:10px 0;border-block:1px solid var(--line);padding:4px 0}
 #fuelTrace summary{padding:10px 0;min-height:44px;cursor:pointer}
 #fuelTrace>summary{color:var(--gold);font-weight:700}
-#fuelTraceModes{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
-#fuelTraceModes button{width:auto;flex:1 1 5rem;min-width:0;padding:7px 4px;margin:0;font-size:.92em}
+#fuelTraceModes,#fuelTracePhases{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
+#fuelTraceModes button,#fuelTracePhases button{width:auto;flex:1 1 5rem;min-width:0;padding:7px 4px;margin:0;font-size:.92em}
 @media(max-width:480px){#fuelTraceModes button[data-trace=both]{flex-basis:100%}}
-#fuelTraceModes button[aria-pressed=true]{border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue);color:var(--blue);font-weight:700}
+#fuelTraceModes button[aria-pressed=true],#fuelTracePhases button[aria-pressed=true]{border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue);color:var(--blue);font-weight:700}
 #fuelTraceModes button[data-trace=A]::before,#fuelTraceModes button[data-trace=B]::before,#fuelTraceCommon::before{content:"";display:inline-block;width:1em;border-top:3px dashed #ffd078;vertical-align:middle;margin-right:.35em}
 #fuelTraceModes button[data-trace=B]::before{border-top:4px solid #79c6ff}
 #fuelTraceSvg{display:block;width:100%;height:auto;max-width:560px;margin-inline:auto;background:#101c2c;border-radius:10px;overflow:hidden}
 .fuel-trace-legend{display:flex;gap:6px 12px;flex-wrap:wrap;font-size:.88em;color:var(--muted)}
 #fuelTraceCommon::before{border-top:5px solid #85efd1}
-#fuelTraceText{margin-top:4px}
+#fuelTraceText,#fuelTraceAccess{margin-top:4px}
+#fuelTraceAccess summary{font-weight:700}
+#fuelTraceCues{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:14px;line-height:1.4;overflow-wrap:anywhere}
+#fuelTraceCues>div{min-width:0}
+#fuelTraceCues h5{font-size:1rem;margin:4px 0}
+#fuelTraceCues p{margin:5px 0}
+#fuelTraceCues [data-stop=A] .fuel-access-grid>div{border-left:3px dashed var(--gold)}
+#fuelTraceCues .fuel-access-name{font-size:.92em;font-weight:500}
+.fuel-lane-detail{display:block;font-weight:600;color:var(--blue)}
 #fuelTraceDescription{font-size:.94em;line-height:1.55}
 .fuel-route-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:8px}
 .fuel-route-head h4{margin:0}
