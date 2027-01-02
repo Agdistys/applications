@@ -1,9 +1,9 @@
 import {test,expect} from '@playwright/test';
-import {fixture,begin,fix,start,end,road,reply,watches} from '../helpers/navigation.mjs';
+import {reply,watches} from '../helpers/navigation.mjs';
 import {checkOverflow,checkAccessibility} from '../helpers/inspection.mjs';
 import {enlargeText,readingOverflow,target44,reachable} from '../helpers/reading-layout.mjs';
+import {select,setup,paused} from '../helpers/station-preview.mjs';
 
-const select=(page,id='B')=>page.locator('[data-guidance-station='+id+']').click();
 const apply=page=>page.locator('#guidanceFuelApply').click();
 const svg=page=>page.locator('#fuelRouteDrawing');
 const zoom=page=>page.locator('#fuelRouteZoom');
@@ -11,39 +11,6 @@ const path=page=>svg(page).locator('path').nth(1).getAttribute('d');
 const view=page=>page.locator('#fuelRouteView');
 const status=page=>page.locator('#fuelReviewStatus');
 const stamp=(page,t)=>page.clock.setFixedTime(new Date(Date.parse('2026-09-17T10:00:00Z')+t*1000));
-function station(id,lon,lat,price){
- return {id,adresse:'Aire '+id,cp:'38000',ville:'Test',geom:[lat,lon],e10_prix:price,
-  e10_maj:'2026-09-17T09:00:00Z',horaires_automate_24_24:'Oui'};
-}
-async function setup(page,{leaflet=false,multi=false}={}){
- const h=await fixture(page,{leaflet,ign:multi});
- const rows=[station('B',5.002,44.999,1.65),station('C',5.003,45,1.51)];
- h.fuelCalls=0;
- await page.route('https://data.economie.gouv.fr/**',r=>{h.fuelCalls++;return r.fulfill({json:{total_count:rows.length,results:rows}})});
- const nodes=[start,[5.001,45],[5.004,45.003],end];
- await page.evaluate(({multi,nodes,route})=>{
-  if(multi)navTest.multi(route,nodes);
-  gpsTest.gets=0;
-  navigator.geolocation.getCurrentPosition=ok=>{
-   const [longitude,latitude]=nodes[0];gpsTest.gets++;
-   ok({coords:{longitude,latitude,accuracy:5,speed:0},timestamp:Date.now()});
-  };
- },{multi,nodes,route:road(nodes,'ign')});
- await begin(page);await fix(page,start);
- if(multi)await page.locator('#guidancePause').click();
- await page.locator('#guidanceFuelOpen').click();
- await page.locator('#guidanceFuelSearch').click();
- await expect(page.locator('[data-guidance-station=B]')).toBeEnabled();
- h.reads=async()=>[h.fuelCalls,h.calls.length,await page.evaluate(()=>gpsTest.gets)];
- h.count=await h.reads();
- await select(page);
- return h;
-}
-async function paused(page,h){
- expect(await watches(page)).toBe(1);
- expect(await page.evaluate(()=>({storage:JSON.stringify({...localStorage}),route:navTest.route()}))).toEqual(h.before);
- expect(h.errors).toEqual([]);
-}
 async function shot(page,info,name){
  await view(page).evaluate(e=>e.scrollIntoView({block:'center',behavior:'instant'}));
  await info.attach(name,{body:await page.screenshot(),contentType:'image/png'});

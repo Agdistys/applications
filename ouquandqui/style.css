@@ -1249,6 +1249,14 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #fuelDecisionAlerts:empty{display:none}
 #fuelDecisionReview:not([hidden])~#fuelConfirmControls #guidanceFuelRangeWarning,#fuelAddSummary:not([hidden])+#fuelConfirmControls #guidanceFuelRangeWarning{border-left:3px solid var(--gold);padding:10px 12px;color:var(--gold);background:var(--panel);margin-block:12px}
 #guidanceFuelRangeWarning input{flex-shrink:0}
+#fuelDuoPanel,#fuelDuoPick{margin:8px 0 14px;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#fuelDuoTitle{margin:0;font-size:1rem}
+#fuelDuoDiff,#fuelDuoFirst{font-weight:750;color:var(--blue)}
+#fuelDuoPanel p,#fuelDuoHint{margin:6px 0 10px}
+#fuelDuoPanel dt{color:inherit;font-weight:700}
+#fuelDuoPanel dd{font-size:.94em;font-weight:400}
+#fuelDuoPanel [aria-pressed=true]{border-color:currentColor;color:var(--blue);box-shadow:inset 0 0 0 1px}
+#fuelDuoStart,#fuelDuoEnd{margin-top:8px;width:100%;min-height:44px;white-space:normal;overflow-wrap:anywhere}
 #fuelAddSummary{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #fuelAddSummary p{margin:4px 0}
 #fuelAddAddress{display:block;font-size:1rem;margin-bottom:8px}

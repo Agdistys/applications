@@ -50,8 +50,9 @@ async function fitted(p){
   const host=document.querySelector('#guidanceMap'),rect=sel=>host.querySelector(sel).getBoundingClientRect();
   const a=host.getBoundingClientRect(),b=rect('.leaflet-overlay-pane path'),credits=rect('.leaflet-control-attribution');
   const controls=rect('.leaflet-control-zoom'),bar=document.querySelector('#guidanceOverviewBar').getBoundingClientRect();
-  return b.width>0&&b.height>0&&b.top>=a.top&&b.left>controls.right&&b.bottom<credits.top&&b.right<a.right&&bar.top>=a.bottom-1;
- })).toBe(true);
+  const inside=b.width>0&&b.height>0&&b.top>=a.top&&b.left>controls.right&&b.bottom<credits.top&&b.right<a.right&&bar.top>=a.bottom-1;
+  return inside?{inside}:{inside,map:a.toJSON(),path:b.toJSON(),zoom:controls.toJSON(),credits:credits.toJSON(),bar:bar.toJSON()};
+ })).toEqual({inside:true});
 }
 async function centered(p){
  await expect(back(p)).toBeHidden();await expect(ui(p,'Follow')).toBeHidden();await expect(pin(p)).toBeVisible();
