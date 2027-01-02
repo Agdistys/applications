@@ -2108,26 +2108,30 @@ function bindRouteNear(){
   if(job?.near&&!job.chosen&&routeBookReady(job))routeNearLeave(job,true);
  });
 }
-function routeSearchCancel(job,clear=true){
+function routeSearchCancel(job,clear=true,prefix='routeSearch'){
  const request=job.request;
  job.request=null;request?.abort();
- $('routeSearchGo').disabled=false;$('routeSearchCancel').hidden=true;
- if(clear){$('routeSearchResults').replaceChildren();$('routeSearchStatus').textContent=''}
+ $(prefix+'Go').disabled=false;$(prefix+'Cancel').hidden=true;
+ if(clear){$(prefix+'Results').replaceChildren();$(prefix+'Status').textContent=''}
 }
 async function routeSearchSubmit(event){
  event.preventDefault();
  const job=guidance?.bookPanel;
- if(!job?.search||job.near||job.chosen||job.request||!routeBookReady(job))return;
- const field=$('routeBookSearch'),status=$('routeSearchStatus'),raw=field.value;
+ const locating=event.currentTarget===$('haltFindForm');
+ const owner=locating?job?.locate:job,prefix=locating?'haltFind':'routeSearch';
+ if(!owner||owner.request||!routeBookReady(job)||job.near)return;
+ if(locating?owner.pick||!job.chosen:!job.search||job.chosen)return;
+ const field=$(locating?'haltFindInput':'routeBookSearch'),status=$(prefix+'Status'),raw=field.value;
  const query=raw.trim().replace(/\s+/g,' ');
- routeSearchCancel(job);
+ routeSearchCancel(owner,true,prefix);
  if(!query||temporaryAddress(query)||query.length>250){
   status.textContent='Saisir une ville, une adresse ou un lieu fixe en France (250 caractères maximum).';
   field.focus();return;
  }
- const request=job.request=new AbortController();
- const current=()=>job.request===request&&!job.chosen&&routeBookReady(job)&&field.value===raw;
- $('routeSearchGo').disabled=true;$('routeSearchCancel').hidden=false;
+ const request=owner.request=new AbortController();
+ const current=()=>owner.request===request&&field.value===raw&&routeBookReady(job)&&
+  (locating?job.locate===owner&&!owner.pick:!job.chosen);
+ $(prefix+'Go').disabled=true;$(prefix+'Cancel').hidden=false;
  status.textContent='Recherche en France…';status.focus();
  try{
   const places=await geocodeCandidates(query,'end',current,request.signal);
@@ -2135,12 +2139,12 @@ async function routeSearchSubmit(event){
   const rows=routeSearchRows(places,new Date().toISOString());
   if(!rows.length)throw Error('Aucun lieu exploitable. Préciser la commune ou le code postal.');
   status.textContent=rows.length===1?'1 proposition · Vérifier le lieu':rows.length+' propositions · Choisir le lieu';
-  for(const row of rows)routeBookButton(job,row,$('routeSearchResults'));
+  for(const row of rows)routeBookButton(job,row,$(prefix+'Results'),locating?haltLocatePick:routeBookChoose);
  }catch(err){
   if(current())status.textContent=err.code==='NO_PLACE'?'Aucun résultat. Préciser la commune ou le code postal.':
    err.serviceWait||err.message?.includes('délai dépassé')?err.message:'Recherche indisponible. Réessayer ou choisir une adresse locale.';
  }finally{
-  if(job.request===request)routeSearchCancel(job,field.value!==raw);
+  if(owner.request===request)routeSearchCancel(owner,field.value!==raw,prefix);
  }
 }
 function routeSaveRender(job,saved=false){
@@ -2158,7 +2162,7 @@ function routeSaveRender(job,saved=false){
 }
 function routeSaveOpen(){
  const job=guidance?.bookPanel;
- if(!routeBookReady(job)||job.pointView||!job.chosen?.canSave||job.bookDraft||$('fuelBookDialog').open||
+ if(!routeBookReady(job)||job.pointView||job.halt?.controller||job.halt?.proposal||!job.chosen?.canSave||job.bookDraft||$('fuelBookDialog').open||
     $('routeSave').hidden||$('routeSaveOpen').hidden)return;
  const item=job.chosen.a;
  const prior=guidancePlaceMatches(job.profile,item.place)[0];
@@ -2217,8 +2221,8 @@ function routePointFrame(view,whole){
 function routePointOpen(){
  const g=guidance,job=g?.bookPanel;
  if(!routeBookReady(job)||!job.chosen||job.pointView||job.bookDraft||$('routePointOpen').hidden)return;
- const a=job.chosen.a,point=a.place||a.localStation;
- if(!point)return;
+ const a=job.locate?.pick||job.chosen.a,point=a.place||a.localStation;
+ if(!point||job.halt?.controller||job.halt?.proposal)return;
  const dialog=$('routePointDialog'),host=$('routePointMap');
  const view=job.pointView={choice:job.chosen,center:[point.lat,point.lon]};
  $('routePointName').textContent=$('routeBookName').textContent;
@@ -2285,11 +2289,75 @@ function bindRoutePoint(){
   });
  }
 }
-// A nearby place becomes a waypoint only inside the live, paused journey.
+// A text-only address can be located for this stop. Keep the saved entry,
+// folder, original search results and destination action separate from the draft.
+function haltLocateCancel(job){
+ if(job?.locate)routeSearchCancel(job.locate,true,'haltFind');
+}
+function haltLocateClear(job){
+ haltLocateCancel(job);
+ if(job)job.locate=null;
+ $('haltFind').hidden=true;$('haltFindInput').value='';
+}
+function haltLocateForm(job){
+ const draft=job.locate;
+ routeHaltReset(job);
+ draft.pick=null;
+ $('routeBookImpact').hidden=$('routeBookConfirm').hidden=$('routeBookConfirm').disabled=true;
+ $('routeBookEdit').textContent='← Retour à la fiche';
+ $('routeBookName').textContent=job.chosen.a.name;
+ for(const id of ['Value','Point','Source'])$('routeBook'+id).textContent='';
+ $('routePointOpen').hidden=true;
+ $('haltFind').hidden=false;
+ if(draft.button?.isConnected)draft.button.focus();
+ else $('haltFindInput').focus();
+}
+function haltLocateOpen(){
+ const job=guidance?.bookPanel;
+ if(!routeBookReady(job)||!job.chosen||job.locate||job.halt||$('haltLocateOpen').hidden||!guidance.model)return;
+ const a=job.chosen.a;
+ if(a.place||a.localStation||temporaryAddress(a.value))return;
+ job.locate={originalEdit:$('routeBookEdit').textContent};
+ $('haltFindInput').value=a.value;
+ haltLocateForm(job);
+}
+function haltLocateBack(job){
+ if(job.locate.pick){haltLocateForm(job);return}
+ $('routeBookEdit').textContent=job.locate.originalEdit;
+ haltLocateClear(job);
+ $('routeBookValue').textContent=job.chosen.a.value;
+ routeBookPointRender(job.chosen.a);
+ $('routeBookImpact').hidden=$('routeBookConfirm').hidden=$('routeBookConfirm').disabled=false;
+ routeHaltOffer(job);
+ $('haltLocateOpen').focus();
+}
+function haltLocatePick(job,row,button){
+ const draft=job.locate;
+ if(!draft||draft.pick||draft.request||!routeBookReady(job)||!$('haltFindResults').contains(button))return;
+ draft.pick=row.item;draft.button=button;
+ $('haltFind').hidden=true;
+ $('routeBookEdit').textContent='← Autres propositions';
+ $('routeBookName').textContent=row.item.place.label;
+ $('routeBookValue').textContent='Pour cette halte uniquement. Carnet inchangé.';
+ routeBookPointRender(row.item);
+ routeHaltOffer(job);
+ $('routeBookDialog').scrollTop=0;$('routeBookName').focus({preventScroll:true});
+}
+function bindHaltLocate(){
+ $('haltLocateOpen').addEventListener('click',haltLocateOpen);
+ $('haltFindForm').addEventListener('submit',routeSearchSubmit);
+ $('haltFindInput').addEventListener('input',()=>haltLocateCancel(guidance?.bookPanel));
+ $('haltFindCancel').addEventListener('click',()=>{
+  const job=guidance?.bookPanel;if(!job?.locate?.request||!routeBookReady(job))return;
+  haltLocateCancel(job);$('haltFindStatus').textContent='Recherche annulée.';$('haltFindInput').focus();
+ });
+}
+// A place becomes a waypoint only inside the live, paused journey.
 // Neither the prepared route nor the local address book is rewritten here.
 function routeHaltReset(job){
  if(job?.halt){job.halt.controller?.abort();job.halt=null}
- $('routeHalt').hidden=true;$('haltBefore').replaceChildren();
+ $('routeHalt').hidden=$('haltLocateOpen').hidden=$('haltStationHint').hidden=true;
+ $('haltBefore').replaceChildren();
  $('routeBookImpact').hidden=$('routeBookConfirm').hidden=false;
  $('routeBookReview').removeAttribute('data-comparing');
  $('haltPlan').hidden=true;$('haltOrder').replaceChildren();$('haltDrawing').replaceChildren();
@@ -2298,18 +2366,20 @@ function routeHaltReset(job){
 function routeHaltOffer(job){
  const g=guidance;
  if(!g.model)return;
- const leg=job.leg,place=job.chosen.a.place;
+ const leg=job.leg,a=job.locate?.pick||job.chosen.a,place=a.place||a.localStation;
  const reason=g.owner.toll?'La portion payante choisie ne peut pas être garantie avec une halte.':
   g.state?.status!=='paused'||!Number.isInteger(leg)||leg<0||leg+1>=g.nodes.length?'Reprendre le guidage avant de proposer une halte.':
   g.nodes.length-leg>=12?'Le trajet comporte déjà le nombre maximal d’étapes.':
-  g.nodes.slice(leg+1).some(n=>guidanceMeters([place.lon,place.lat],[n.point[1],n.point[0]])<5)?'Ce lieu figure déjà sur la suite du trajet.':'';
+  place&&g.nodes.slice(leg+1).some(n=>guidanceMeters([place.lon,place.lat],[n.point[1],n.point[0]])<5)?'Ce lieu figure déjà sur la suite du trajet.':'';
  $('routeHalt').hidden=false;
- $('haltStatus').textContent=reason||'Arrivée et étapes conservées. Calcul GPS à l’arrêt.';
- $('haltCalculate').hidden=!!reason;
+ $('haltStatus').textContent=reason||(place?'Arrivée et étapes conservées. Calcul GPS à l’arrêt.':'Choisir un point pour cet arrêt.');
+ $('haltLocateOpen').hidden=!!reason||!!place;
+ $('haltStationHint').hidden=!!reason||!(job.chosen.a.stationId||a.localStation||place?.source==='dgccrf');
+ $('haltCalculate').hidden=!!reason||!place;
  $('haltCancel').hidden=$('haltConfirm').hidden=true;
- $('haltChoice').hidden=!!reason||leg+2===g.nodes.length;
- if(reason)return;
- job.halt={place,name:job.chosen.a.name,remaining:g.nodes.slice(leg+1)};
+ $('haltChoice').hidden=!!reason||!place||leg+2===g.nodes.length;
+ if(reason||!place)return;
+ job.halt={place,name:a.name,remaining:g.nodes.slice(leg+1)};
  const select=$('haltBefore');
  select.disabled=false;
  for(let i=0;i<job.halt.remaining.length;i++){
@@ -2320,7 +2390,7 @@ function routeHaltOffer(job){
 function routeHaltStage(stage,text){
  const ready=stage==='ready',busy=stage==='busy',active=ready||busy;
  $('routeBookReview').toggleAttribute('data-comparing',active);
- $('routeBookImpact').hidden=$('routeBookConfirm').hidden=$('routeBookConfirm').disabled=active;
+ $('routeBookImpact').hidden=$('routeBookConfirm').hidden=$('routeBookConfirm').disabled=active||!!guidance?.bookPanel?.locate;
  $('haltBefore').disabled=active;
  $('haltCalculate').hidden=active;$('haltCancel').hidden=!active;$('haltConfirm').hidden=!ready;
  $('haltPlan').hidden=!ready;
@@ -2423,7 +2493,7 @@ async function routeHaltStep(confirming){
  }
 }
 function routeBookClearReview(){
- routeHaltReset(guidance?.bookPanel);
+ haltLocateClear(guidance?.bookPanel);routeHaltReset(guidance?.bookPanel);
  $('routePointOpen').hidden=true;
  $('routeSave').hidden=true;$('routeSaveStatus').textContent='';
  $('routeBookReview').hidden=true;$('routeBookConfirm').disabled=true;
@@ -2436,7 +2506,7 @@ function routeBookClose(restore=true){
  routePointClose(g.bookPanel,false);
  if(g.bookPanel.bookDraft)guidanceBookClose(false);
  const opener=g.bookPanel.search?'guidanceDestination':'guidanceBook';
- routeHaltReset(g.bookPanel);routeNearLeave(g.bookPanel);routeSearchCancel(g.bookPanel);g.bookPanel=null;
+ haltLocateClear(g.bookPanel);routeHaltReset(g.bookPanel);routeNearLeave(g.bookPanel);routeSearchCancel(g.bookPanel);g.bookPanel=null;
  if($('routeBookDialog').open)$('routeBookDialog').close();
  routeBookClearReview();
  $('routeBookList').replaceChildren();$('routeBookFolder').replaceChildren();
@@ -2464,7 +2534,7 @@ function routeBookReady(job){
  $('routeBookReturn').focus();
  return false;
 }
-function routeBookButton(job,row,list){
+function routeBookButton(job,row,list,choose=routeBookChoose){
  const button=document.createElement('button'),name=document.createElement('strong');
  const value=document.createElement('span'),tag=document.createElement('small');
  button.type='button';button.className='ghost address-book-choice';button.disabled=row.blocked;
@@ -2473,7 +2543,7 @@ function routeBookButton(job,row,list){
  button.append(name);
  if(!row.online&&name.textContent!==value.textContent)button.append(value);
  button.append(tag);
- button.addEventListener('click',()=>routeBookChoose(job,row,button));
+ button.addEventListener('click',()=>choose(job,row,button));
  list.append(button);
 }
 function routeBookList(){
@@ -2488,9 +2558,16 @@ function routeBookList(){
   !job.profile.addresses.length&&!job.profile.stations.length?'Aucune adresse ni station favorite dans ce navigateur.':'Aucun lieu trouvé dans ce dossier ou cette recherche.';
  $('routeBookCount').textContent=count+(job.notice?' '+job.notice:'');
 }
+function routeBookPointRender(a){
+ const point=a.place||a.localStation;
+ $('routePointOpen').hidden=!point;
+ $('routeBookPoint').dataset.known=String(!!point);
+ $('routeBookPoint').textContent=point?'📍 '+point.lat.toFixed(5)+' · '+point.lon.toFixed(5):'Adresse à localiser au prochain calcul.';
+ $('routeBookSource').textContent=a.place?placeDescription(a.place):a.localStation?'DGCCRF · Station favorite':'Carnet local · Texte seul';
+}
 function routeBookChoose(job,row,button){
  if(!routeBookReady(job)||job.chosen||row.blocked||!button.isConnected||!!row.near!==!!job.near)return;
- const a=row.item,point=a.place||a.localStation;
+ const a=row.item;
  const origin=$('start').value.trim(),gps=temporaryAddress(origin);
  if(job.request)routeSearchCancel(job);
  job.chosen={a,button,online:row.online,canSave:row.online||row.recent};
@@ -2500,10 +2577,7 @@ function routeBookChoose(job,row,button){
  const namedStreet=address&&(address===row.near.name||address.startsWith(row.near.name+',')||address.startsWith(row.near.name+' '));
  $('routeBookName').textContent=namedStreet?address:row.online?a.place.label:a.name;
  $('routeBookValue').textContent=row.online?'':a.value;
- $('routePointOpen').hidden=!point;
- $('routeBookPoint').dataset.known=String(!!point);
- $('routeBookPoint').textContent=point?'📍 '+point.lat.toFixed(5)+' · '+point.lon.toFixed(5):'Adresse à localiser au prochain calcul.';
- $('routeBookSource').textContent=a.place?placeDescription(a.place):a.localStation?'DGCCRF · Station favorite':'Carnet local · Texte seul';
+ routeBookPointRender(a);
  if(row.online){
   const source=$('routeBookSource');
   source.replaceChildren(row.near?$('routeNearSource').querySelector('a').cloneNode(true):'IGN · France');
@@ -2519,8 +2593,8 @@ function routeBookChoose(job,row,button){
    line.textContent=key+' · '+(label||'non renseigné');facts.append(line);
   }
   $('routeNearDetails').hidden=false;
-  routeHaltOffer(job);
  }
+ routeHaltOffer(job);
  $('routeBookOrigin').textContent=gps?'Départ GPS à actualiser avant de repartir.':
   origin?'Départ conservé · '+origin:'Départ à renseigner.';
  const g=guidance;
@@ -2536,6 +2610,7 @@ function routeBookChoose(job,row,button){
 function routeBookBack(){
  const job=guidance?.bookPanel;
  if(!routeBookReady(job)||!job.chosen||job.bookDraft||job.pointView)return;
+ if(job.locate){haltLocateBack(job);return}
  const {button,a}=job.chosen;job.chosen=null;
  routeBookClearReview();$('routeBookBrowse').hidden=false;
  if(job.refreshList){
@@ -2585,7 +2660,7 @@ function routeBookOpen(search=false){
 }
 function routeBookConfirm(){
  const job=guidance?.bookPanel;
- if(!routeBookReady(job)||!job.chosen||job.bookDraft||job.pointView||$('routeBookConfirm').disabled)return;
+ if(!routeBookReady(job)||!job.chosen||job.bookDraft||job.pointView||job.locate||$('routeBookConfirm').disabled)return;
  const choice=guidanceLocalChoice(job.chosen.a,new Date().toISOString());
  if(temporaryAddress(choice.value))return;
  const gps=temporaryAddress($('start').value);
@@ -2600,7 +2675,7 @@ function routeBookConfirm(){
 }
 function bindRouteBook(){
  bindRoutePoint();
- bindRouteNear();
+ bindRouteNear();bindHaltLocate();
  $('routeSaveOpen').addEventListener('click',routeSaveOpen);
  $('guidanceBook').addEventListener('click',()=>routeBookOpen());
  $('guidanceDestination').addEventListener('click',()=>routeBookOpen(true));

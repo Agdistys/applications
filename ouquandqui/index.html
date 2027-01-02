@@ -987,9 +987,22 @@
    <button id="routeSaveOpen" class="ghost" type="button" aria-haspopup="dialog" aria-controls="fuelBookDialog">📁 Enregistrer dans le carnet</button>
    <p id="routeSaveStatus" role="status" dir="auto"></p>
   </div>
+  <div id="haltFind" hidden>
+   <form id="haltFindForm">
+    <label for="haltFindInput">Adresse de la halte</label>
+    <input id="haltFindInput" type="search" maxlength="250" autocomplete="off" aria-describedby="haltFindHint" enterkeyhint="search">
+    <p class="note" id="haltFindHint">« Chercher » envoie uniquement cette saisie à l’IGN. Le carnet reste inchangé.</p>
+    <button id="haltFindGo" class="primary" type="submit">Chercher en France</button>
+   </form>
+   <p role="status" id="haltFindStatus" tabindex="-1"></p>
+   <button id="haltFindCancel" class="ghost" type="button" hidden>Annuler la recherche</button>
+   <div id="haltFindResults" class="route-place-list"></div>
+  </div>
   <section id="routeHalt" aria-labelledby="haltTitle" hidden>
    <h4 id="haltTitle">📍 Ajouter une halte</h4>
    <p id="haltStatus" role="status" tabindex="-1"></p>
+   <p class="note" id="haltStationHint" hidden>Passage sans plein. Pour comparer le carburant, ouvrir « ⛽ Station » dans le guidage.</p>
+   <button id="haltLocateOpen" class="ghost" type="button" aria-controls="haltFind" hidden>Localiser pour une halte</button>
    <div id="haltChoice">
     <label for="haltBefore">S’arrêter avant</label>
     <select id="haltBefore"></select>
