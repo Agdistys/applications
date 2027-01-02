@@ -138,8 +138,10 @@ test('halte adresse • réponse tardive, correction de saisie et abandon sans r
 test('halte adresse • refus si le profil ou les récents changent pendant la comparaison',async({page})=>{
  const h=await start(page);
  await local(page).first().click();await compare(page);
- await page.evaluate(k=>localStorage.removeItem(k),key);
- await add(page).click();await expect(page.locator('#routeBookAlert')).toContainText('historique');
+ // A periodic freshness check can hide the button before a separate pointer click.
+ // Exercise the guard inside confirmation itself, in a single event loop turn.
+ await add(page).evaluate((button,k)=>{localStorage.removeItem(k);button.click()},key);
+ await expect(page.locator('#routeBookAlert')).toContainText('historique');
  await expect(add(page)).toBeHidden();expect(await watches(page)).toBe(1);
  expect(h.calls.length).toBe(h.callsBefore+2);
  await back(page);await show(page);await local(page).filter({hasText:'Ma répétition'}).click();
@@ -180,4 +182,17 @@ test('halte adresse • avant le départ la préparation reste sans halte GPS',a
  await edit(page).click();await local(page).first().click();await expect(calc(page)).toBeHidden();
  await expect(confirm(page)).toHaveText('Préparer cette arrivée');
  await back(page);expect(h.requests).toEqual([]);await unchanged(page,h,true);
+});
+
+test('halte adresse • historique modifié avant le clic, retrait automatique de la proposition',async({page})=>{
+ const h=await start(page);
+ await local(page).first().click();await compare(page);
+ await page.evaluate(k=>localStorage.removeItem(k),key);
+ await expect(page.locator('#routeBookAlert')).toContainText('historique');
+ await expect(add(page)).toBeHidden();await expect(confirm(page)).toBeHidden();
+ await back(page);await expect(page.locator('#guidanceStart')).toBeVisible();
+ expect(await watches(page)).toBe(1);expect(h.calls.length).toBe(h.callsBefore+2);
+ expect(await page.evaluate(()=>gpsTest.gets)).toBe(1);
+ expect((await snapshot(page)).route).toBe(h.beforeSearch.route);
+ expect(h.errors).toEqual([]);
 });
