@@ -373,3 +373,29 @@ test('budget en pause • erreur géométrique négligeable, vrai détour positi
  assert(tiny.volume>0&&tiny.delta.seconds>0&&tiny.fuel===0);
  assert(tiny.warning);assert(!same.warning);
 });
+test('duo • accès cumulé jusqu’à la pompe exacte après un premier arrêt',()=>{
+ const stop=(stationId,distance,duration)=>({kind:'station',stationId,name:stationId,distance,duration,point:[5,45]});
+ const ends=[stop('premier',150,15),stop('proposé',200,20),{kind:'end',distance:100,duration:12}];
+ const access=model.stationTracePump({ends},1,'proposé');
+ assert.equal(access.name,'proposé');
+ assert.equal(access.distance,350);assert.equal(access.duration,35);
+ assert.equal(model.stationTracePump({ends},0,'proposé'),null);
+ assert.equal(model.stationTracePump({ends},2),null);
+ assert.equal(model.stationTracePump({ends},-1),null);
+ assert.equal(model.stationTracePump({ends},.5),null);
+ for(const duration of [null,NaN,-1,Infinity]){
+  assert.equal(model.stationTracePump({ends:[{...ends[0],duration},...ends.slice(1)]},1,'proposé'),null);
+ }
+});
+test('duo • cadrage fondé sur la pompe de chaque tracé malgré des rangs distincts',()=>{
+ const pump={point:[5.5,45]},prior={point:[5.1,45]},end={point:[6,45]};
+ const line=Int32Array.from([5000000,45000000,5100000,45000000,5500000,45000000,6000000,45000000]);
+ const paths=[{key:'A',line,ends:[pump,end],pumpIndex:0},{key:'B',line,ends:[prior,pump,end],pumpIndex:1}];
+ for(const near of [true,false]){
+  const view=model.replacementDrawing(paths,null,near),[a,b]=view.traces;
+  assert.equal(view.together,true);assert.equal(view.zoomed,near);
+  assert.deepEqual([...a.stops[a.pumpIndex]],[300,174]);
+  assert.deepEqual([...b.stops[b.pumpIndex]],[300,174]);
+  assert.ok(b.stops[0][0]<300);
+ }
+});

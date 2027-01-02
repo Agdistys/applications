@@ -14398,7 +14398,7 @@ function guidanceFuelPath(data,station=null){
  }
  if(size<4)throw Error('Tracé restant incomplet.');
  const ends=model.ends.map((e,i)=>({
-  point:e.point.slice(),name:e.node.name,kind:e.node.kind,
+  point:e.point.slice(),name:e.node.name,kind:e.node.kind,stationId:e.node.stationId,
   distance:route.legs[i].distance,duration:route.legs[i].duration
  }));
  const path={line:line.subarray(0,size),ends,distance:route.distance,duration:route.duration,routeSource:data.routeSource};
@@ -14609,10 +14609,21 @@ function replacementLabel(point,side,marks){
  }
  return best;
 }
+// An inserted stop can come after any of the remaining waypoints. Keep
+// their order, and measure the prefix through this exact station.
+function stationTracePump(path,index,stationId){
+ const ends=path?.ends;
+ if(!Number.isInteger(index)||index<0||!ends?.[index+1]||ends[index]?.kind!=='station'||
+    (stationId!==undefined&&ends[index].stationId!==stationId))return null;
+ const pump=ends[index],legs=ends.slice(0,index+1);
+ if(!legs.every(e=>[e.distance,e.duration].every(n=>Number.isFinite(n)&&n>=0)))return null;
+ return {name:pump.name,point:pump.point,distance:legs.reduce((n,e)=>n+e.distance,0),
+  duration:legs.reduce((n,e)=>n+e.duration,0)};
+}
 function replacementDrawing(paths,shared,near){
  const xs=[],ys=[];
  for(const path of paths){
-  const access=path.ends[0].point;
+  const access=path.ends[path.pumpIndex??0].point;
   xs.push(access[0]*1e6);ys.push(access[1]*1e6);
   if(path.site){xs.push(path.site[0]*1e6);ys.push(path.site[1]*1e6)}
  }
@@ -14632,11 +14643,11 @@ function replacementDrawing(paths,shared,near){
  const project=(x,y)=>[Math.round(300+(x-cx)*scale*cos),Math.round(174+(cy-y)*scale)];
  const point=([x,y])=>project(x*1e6,y*1e6);
  const traces=paths.map(path=>({
-  key:path.key,d:projectFuelLine(path.line,project,348),
+  key:path.key,pumpIndex:path.pumpIndex??0,d:projectFuelLine(path.line,project,348),
   start:project(path.line[0],path.line[1]),stops:path.ends.map(e=>point(e.point)),
   site:path.site?point(path.site):null
  }));
- const pins=traces.map(t=>t.stops[0]);
+ const pins=traces.map(t=>t.stops[t.pumpIndex]);
  const together=pins.length===2&&Math.hypot(pins[0][0]-pins[1][0],pins[0][1]-pins[1][1])<62;
  let common='';
  if(traces.length===2&&shared){
@@ -17857,7 +17868,8 @@ function guidanceOpen(){
      const now=Date.now();
      if(f.duo?.b){
       const pair=fuelDuoRows(f,now);
-      if(!pair||f.duo.minute!==fuelAddMinute(pair.a,now)+'/'+fuelAddMinute(pair.b,now))renderFuelDuo(g,f,false);
+      if(!pair)guidanceFuelRender(g,f);
+      else if(f.duo.minute!==fuelAddMinute(pair.a,now)+'/'+fuelAddMinute(pair.b,now))renderFuelDuo(g,f,false);
      }
      if(f.addMinute!==fuelAddMinute(f.selected,now)){
       const view=fuelMarginView(f.selected,f);
@@ -19279,7 +19291,7 @@ function clearTraceAccess(){
  $('fuelTraceCues').replaceChildren();
 }
 function renderTraceAccess(view){
- $('fuelAccessHome').hidden=true;
+ $('fuelAccessHome').hidden=!view.duo;
  const content=$('fuelTraceCues');
  if(!$('fuelTraceAccess').open){content.replaceChildren();return}
  for(const btn of $('fuelTracePhases').querySelectorAll('button')){
@@ -19290,18 +19302,51 @@ function renderTraceAccess(view){
   if(view.mode!=='both'&&view.mode!==path.key)continue;
   const card=document.createElement('div'),heading=document.createElement('h5'),body=document.createElement('div');
   card.dataset.stop=path.key;
-  heading.textContent=path.key==='A'?'A · Prévue':'B · Proposée';
-  renderFuelAccessCues(body,path.ends[0].name,path.cues,view.phase);
+  heading.textContent=view.duo?'Station '+path.key:path.key==='A'?'A · Prévue':'B · Proposée';
+  renderFuelAccessCues(body,path.pump.name,path.cues,view.phase);
   card.append(heading,body);
   cards.push(card);
  }
  content.replaceChildren(...cards);
+}
+// Share a single set of map controls. Never carry the previous pair's
+// zoom, access instructions or legend into the next comparison.
+function positionStationTrace(duo){
+ const trace=$('fuelTrace'),anchor=$(duo?'fuelDuoPair':'fuelComparePumps');
+ if(trace.previousElementSibling===anchor)return;
+ anchor.after(trace);
+ for(const btn of $('fuelTraceModes').querySelectorAll('button[data-trace]')){
+  const key=btn.dataset.trace;
+  if(key!=='both')btn.textContent=duo?key+' seule':key==='A'?'A · Prévue':'B · Proposée';
+ }
 }
 function resetReplacementDrawing(){
  clearTraceAccess();
  $('fuelTrace').open=false;$('fuelTrace').hidden=true;$('fuelTraceText').open=false;
  $('fuelTraceSvg').replaceChildren();$('fuelTraceSvg').removeAttribute('aria-label');
  $('fuelTraceDescription').replaceChildren();$('fuelTraceNote').textContent='';
+ $('fuelTraceInspect').hidden=$('fuelDuoTraceBack').hidden=true;
+ positionStationTrace(false);
+}
+function stationTracePath(key,path,index,cues,site,stationId){
+ const pump=stationTracePump(path,index,stationId);
+ return pump?{...path,key,pump,pumpIndex:index,cues,site:guidanceMeters(pump.point,site)>25?site:null}:null;
+}
+function resetDuoTrace(d){
+ if(!d?.drawing)return;
+ d.drawing=null;
+ resetReplacementDrawing();
+}
+function renderDuoTrace(d,a,b){
+ if(d.drawing?.planned===a.path&&d.drawing.offered===b.path)return;
+ resetDuoTrace(d);
+ const trace=(key,s)=>stationTracePath(key,s.path,s.insertion-1,s.path.access,[s.lon,s.lat],s.id);
+ const paths=[trace('A',a),trace('B',b)];
+ if(paths.some(p=>!p))return;
+ d.drawing={duo:true,planned:a.path,offered:b.path,paths,mode:'both',near:false,phase:'before'};
+ positionStationTrace(true);
+ $('fuelTraceTitle').textContent='Comparer les tracés';
+ $('fuelTrace').hidden=false;
 }
 function replacementTraceData(f,old,next){
  const job=f.comparison,planned=old?.path,offered=next?f.selected.path:null;
@@ -19311,9 +19356,8 @@ function replacementTraceData(f,old,next){
  if(job.drawing&&job.drawing.planned===planned&&job.drawing.offered===offered)return;
  const paths=[];
  function add(key,path,cues,site){
-  if(!path||path.ends[0]?.kind!=='station')return;
-  const point=path.ends[0].point;
-  paths.push({...path,key,cues,site:guidanceMeters(point,site)>25?site:null});
+  const trace=stationTracePath(key,path,0,cues,site);
+  if(trace)paths.push(trace);
  }
  add('A',planned,old?.cues,[f.replacing.point[1],f.replacing.point[0]]);
  add('B',offered,offered?.access,[f.selected.lon,f.selected.lat]);
@@ -19360,17 +19404,20 @@ function drawReplacementTrace(view){
   if(visible(trace.start)&&free(trace.start)){marks.push(trace.start);dot(trace.start,12,'#1461d6','white',5)}
  }
  for(const trace of drawing.traces){
-  for(const p of trace.stops.slice(1,-1))if(visible(p)&&free(p)){marks.push(p);dot(p,8,'white',ink,3)}
+  for(const [index,p] of trace.stops.slice(0,-1).entries()){
+   if(index!==trace.pumpIndex&&visible(p)&&free(p)){marks.push(p);dot(p,8,'white',ink,3)}
+  }
  }
  const obstacles=marks.map(([x,y])=>[x,y,18]);
  for(const t of drawing.traces){
-  obstacles.push([...t.stops[0],10]);
+  obstacles.push([...t.stops[t.pumpIndex],10]);
   if(t.site)obstacles.push([...t.site,14]);
  }
  for(const [i,t] of drawing.traces.entries()){
-  const [x,y]=t.stops[0],color=colors[t.key];
-  const side=drawing.together?(i===0?-1:1)*(drawing.traces[0].stops[0][0]<=drawing.traces[1].stops[0][0]?1:-1):0;
-  const [u,v]=replacementLabel(t.stops[0],side,obstacles);
+  const point=t.stops[t.pumpIndex],[x,y]=point,color=colors[t.key];
+  const [a,b]=drawing.traces;
+  const side=drawing.together?(i===0?-1:1)*(a.stops[a.pumpIndex][0]<=b.stops[b.pumpIndex][0]?1:-1):0;
+  const [u,v]=replacementLabel(point,side,obstacles);
   obstacles.push([u,v,25]);
   if(t.site){
    const [sx,sy]=t.site;
@@ -19389,7 +19436,10 @@ function drawReplacementTrace(view){
  const zoom=$('fuelTraceZoom');
  zoom.hidden=!drawing.canZoom;
  zoom.textContent=drawing.zoomed?'Vue d’ensemble':all?'Zoom sur les accès':'Zoom sur l’accès';
- const label=all?'A et B':mode==='A'?'A · station prévue':'B · station proposée';
+ const label=all?'A et B':view.duo?'station '+mode:mode==='A'?'A · station prévue':'B · station proposée';
+ $('fuelTraceInspect').hidden=!view.duo||all;
+ $('fuelTraceInspect').textContent=view.duo&&!all?'Examiner la station '+mode:'';
+ $('fuelDuoTraceBack').hidden=!view.duo;
  root.setAttribute('aria-label',(drawing.zoomed?'Zoom sur les accès':'Trajet depuis la position relevée')+' · '+label);
  $('fuelTraceCommon').hidden=!drawing.common;
  $('fuelTraceSite').hidden=!active.some(t=>t.site);
@@ -19400,11 +19450,14 @@ function drawReplacementTrace(view){
  const text=$('fuelTraceDescription');
  text.replaceChildren();
  for(const p of active){
-  const row=document.createElement('p'),start=p.key==='A'?'A · prévue':'B · proposée';
+  const row=document.createElement('p'),start=view.duo?p.key:p.key==='A'?'A · prévue':'B · proposée';
   const road=p.cues?.before.road,exit=p.cues?.after.road;
-  row.textContent=start+' · '+p.ends[0].name+' · '+fuelRemainingText(p.ends[0])+'. '+
+  const stops=ends=>ends.map(e=>e.name||(e.kind==='end'?'Destination':'Étape')).join(' → ');
+  const before=stops(p.ends.slice(0,p.pumpIndex));
+  row.textContent=start+' · '+(before?before+' → ':'')+p.pump.name+' · '+fuelRemainingText(p.pump)+
+   (before?' depuis le départ du calcul, hors pauses':'')+'. '+
    (road?'Accès par '+road+'. ':'')+(exit?'Sortie par '+exit+'. ':'')+
-   'Puis '+p.ends.slice(1).map(e=>e.name||(e.kind==='end'?'Destination':'Étape')).join(' → ')+'.';
+   'Puis '+stops(p.ends.slice(p.pumpIndex+1))+'.';
   text.append(row);
  }
  if(all){
@@ -19416,13 +19469,22 @@ function drawReplacementTrace(view){
 }
 function changeReplacementDrawing(action,phase){
  const g=guidance,f=g?.fuel;
- if(!f?.comparison?.drawing||!$('fuelTrace').open)return;
- if(!fuelCheckCurrent(g,f)){
+ const view=f?.duo?.drawing||f?.comparison?.drawing;
+ if(!view||!$('fuelTrace').open)return;
+ if(!fuelCheckCurrent(g,f)||view.duo&&!fuelDuoRows(f,Date.now())){
   if(guidanceFuelCurrent(g,f))guidanceFuelRender(g,f);
+  else if(view.duo)clearFuelDuo(f);
   else closeReplacementComparison(f);
   return;
  }
- const view=f.comparison.drawing;
+ if(view.duo&&action==='inspect'){
+  if(view.mode!=='both')fuelDuoAction(view.mode);
+  return;
+ }
+ if(view.duo&&action==='back'){
+  $('fuelTrace').querySelector('summary').focus({preventScroll:true});
+  $('fuelTrace').scrollIntoView({block:'start'});return;
+ }
  if(action==='access'){
   if(phase==='before'||phase==='after')view.phase=phase;
   renderTraceAccess(view);return;
@@ -19439,7 +19501,7 @@ function changeReplacementDrawing(action,phase){
 function closeReplacementComparison(f){
  $('fuelDecisionReview').hidden=true;$('fuelDecisionResume').hidden=true;
  for(const id of ['fuelDecisionAddress','fuelDecisionChange','fuelDecisionCost','fuelDecisionAlerts'])$(id).textContent='';
- resetReplacementDrawing();
+ if(!f?.duo?.drawing)resetReplacementDrawing();
  clearReplacementBudget();
  const job=f?.comparison;
  if(job){f.comparison=null;job.controller.abort()}
@@ -19820,6 +19882,7 @@ function fuelDuoRows(f,now){
  return {a,b};
 }
 function clearFuelDuo(f){
+ resetDuoTrace(f.duo);
  f.duo=null;
  $('fuelDuoPanel').hidden=$('fuelDuoPick').hidden=$('fuelDuoStart').hidden=true;
  for(const id of ['First','Hint','Diff','Basis','NameA','NameB','DataA','DataB'])$('fuelDuo'+id).textContent='';
@@ -19856,6 +19919,11 @@ function fuelDuoAction(action){
  if(!fuelDuoRows(f,Date.now())){guidanceFuelRender(g,f);return}
  const slot=action==='B'?d.b:d.a;
  if(slot&&slot.id!==f.selected?.id)guidanceFuelSelect(slot.id,slot.fromMap);
+ if(slot&&d.drawing&&f.duo===d&&$('fuelTrace').open&&f.selected?.id===slot.id){
+  if(d.drawing.mode!=='both'&&d.drawing.mode!==action)changeReplacementDrawing(action);
+  $('fuelAddAddress').focus({preventScroll:true});
+  $('fuelAddSummary').scrollIntoView({block:'start'});
+ }
 }
 function renderFuelDuo(g,f,stale){
  const now=Date.now(),s=f.selected;
@@ -19875,6 +19943,7 @@ function renderFuelDuo(g,f,stale){
  $('fuelDuoPanel').hidden=!s;
  const {a,b}=rows;
  if(!s){
+  resetDuoTrace(f.duo);
   $('fuelDuoFirst').textContent='A · '+a.address;
   $('fuelDuoHint').textContent=(b?'Changer B':'Choisir B')+(f.map?' sur la carte ou':'')+' dans la liste. Aucun arrêt ajouté.';
   return;
@@ -19899,6 +19968,12 @@ function renderFuelDuo(g,f,stale){
   $('fuelDuo'+key).setAttribute('aria-pressed',String(row.id===s.id));
   return budget;
  }
+ // Isolating a path only changes the drawing. Keep the actual pending
+ // station explicit even if the driver scrolls past the map.
+ const letter=a.id===s.id?'A':'B';
+ $('fuelAddAddress').textContent=letter+' · '+s.address;
+ $('guidanceFuelApply').textContent='Ajouter la station '+letter+' puis reprendre le guidage';
+ renderDuoTrace(f.duo,a,b);
  const gap=replacementDifference(show('A',a),show('B',b));
  const seconds=b.path.duration-a.path.duration,km=b.distanceFromStart-a.distanceFromStart;
  const delta=(v,unit,same)=>Math.abs(v)<1e-6?same:(v<0?'−':'+')+unit(Math.abs(v));
@@ -20602,8 +20677,10 @@ async function guidanceFuelApply(){
 function bindGuidanceFuel(){
  $('fuelTrace').addEventListener('toggle',()=>{
   if($('fuelTrace').open)changeReplacementDrawing();
-  else clearTraceAccess();
+  else{clearTraceAccess();$('fuelDuoTraceBack').hidden=true}
  });
+ $('fuelTraceInspect').addEventListener('click',()=>changeReplacementDrawing('inspect'));
+ $('fuelDuoTraceBack').addEventListener('click',()=>changeReplacementDrawing('back'));
  $('fuelTraceAccess').addEventListener('toggle',()=>changeReplacementDrawing('access'));
  $('fuelTracePhases').addEventListener('click',event=>{
   const button=event.target.closest('button[data-phase]');

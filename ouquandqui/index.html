@@ -1976,7 +1976,7 @@
    <h4 id="fuelDuoTitle">B par rapport à A</h4>
    <p id="fuelDuoDiff"></p>
    <p id="fuelDuoBasis" class="note"></p>
-   <dl class="fuel-compare-pair">
+   <dl id="fuelDuoPair" class="fuel-compare-pair">
     <div><dt id="fuelDuoNameA"></dt><dd id="fuelDuoDataA"></dd></div>
     <div><dt id="fuelDuoNameB"></dt><dd id="fuelDuoDataB"></dd></div>
    </dl>
@@ -1987,7 +1987,8 @@
    <button id="fuelDuoEnd" type="button" class="ghost">Fermer le comparatif</button>
   </section>
   <div id="fuelAddSummary" hidden>
-   <strong id="fuelAddAddress"></strong>
+   <button id="fuelDuoTraceBack" type="button" class="ghost" hidden aria-controls="fuelTrace">↑ Revoir les tracés</button>
+   <strong id="fuelAddAddress" tabindex="-1"></strong>
    <p id="fuelAddPump"></p>
    <p id="fuelAddWhen"></p>
    <p id="fuelAddAmount"></p>
@@ -2018,6 +2019,7 @@
      <div class="fuel-trace-legend"><span id="fuelTraceCommon" hidden>Tracé commun</span><span id="fuelTraceSite" hidden>◇ Station déclarée</span></div>
      <p id="fuelTraceNote" class="note" role="status"></p>
      <button id="fuelTraceZoom" type="button" class="ghost" aria-controls="fuelTraceSvg">Zoom sur les accès</button>
+     <button id="fuelTraceInspect" type="button" class="ghost" hidden aria-controls="fuelAddSummary"></button>
      <details id="fuelTraceAccess">
       <summary><span aria-hidden="true">🧭</span> Accès et sortie</summary>
       <div id="fuelTracePhases" role="group" aria-label="Manœuvres autour de la station">

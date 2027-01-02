@@ -1293,6 +1293,11 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #fuelTraceSvg{display:block;width:100%;height:auto;max-width:560px;margin-inline:auto;background:#101c2c;border-radius:10px;overflow:hidden}
 .fuel-trace-legend{display:flex;gap:6px 12px;flex-wrap:wrap;font-size:.88em;color:var(--muted)}
 #fuelTraceCommon::before{border-top:5px solid #85efd1}
+#fuelTraceInspect,#fuelDuoTraceBack{margin-block:8px;min-height:44px;white-space:normal;overflow-wrap:anywhere}
+#fuelDuoPanel #fuelTraceModes button,#fuelDuoPanel #fuelTracePhases button{min-height:44px;overflow-wrap:anywhere}
+#fuelDuoPanel #fuelTraceNote{margin-block:8px}
+#fuelDuoPanel:has(#fuelTrace[open] [data-trace=both][aria-pressed=false])>.fuel-decision-actions{display:none}
+#fuelAddAddress:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 #fuelTraceText,#fuelTraceAccess{margin-top:4px}
 #fuelTraceAccess summary{font-weight:700}
 #fuelTraceCues{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr));gap:14px;line-height:1.4;overflow-wrap:anywhere}
