@@ -77,6 +77,7 @@ test('aperçu • remplacement IGN, ordre des étapes, texte agrandi et navigati
  const h=await setup(page,{multi:true});
  await expect(page.locator('#guidanceFuelMap')).toBeHidden();
  await expect(page.locator('#guidanceFuelChoiceTitle')).toContainText('Point public 1');
+ await expect(page.locator('#fuelAddSummary')).toBeHidden();
  await page.locator('#fuelRouteSteps summary').press('Enter');
  const legs=page.locator('#fuelRouteLegs li');
  await expect(legs).toHaveCount(3);
@@ -108,6 +109,9 @@ test('aperçu • changement du tracé sans changement de prix ni de durée, sec
  };
  await apply(page);await expect(status(page)).toContainText('Tracé modifié');
  await expect(page.locator('#fuelRouteRevised')).toBeFocused();
+ await page.keyboard.press('Tab');await expect(page.locator('#fuelAddRouteBack')).toBeFocused();
+ await page.keyboard.press('Enter');await expect(page.locator('#guidanceFuelChoiceTitle')).toBeFocused();
+ await expect(page.locator('#guidanceFuelApply')).toContainText('Confirmer le nouvel arrêt');
  expect(await path(page)).not.toEqual(original);
  await shot(page,info,'revision');await paused(page,h);
  await apply(page);await expect(page.locator('#guidanceFuelDialog')).toBeHidden();
@@ -132,6 +136,9 @@ test('aperçu • allongement après la station sur les deux routes, ancien et n
 test('aperçu • position expirée et retour, aucun tracé périmé après actualisation',async({page})=>{
  const h=await setup(page);
  await zoom(page).click();await stamp(page,301);
+ await expect(page.locator('#fuelAddSummary')).toBeHidden();
+ await expect(page.locator('#fuelAddAmount')).toBeEmpty();
+ await expect(page.locator('#fuelAddRouteBack')).toBeHidden();
  await expect(view(page)).toBeHidden();await expect(svg(page)).toBeEmpty();
  await expect(page.locator('#guidanceFuelApply')).toBeHidden();
  expect(await h.reads()).toEqual(h.count);await paused(page,h);
@@ -185,4 +192,63 @@ test('aperçu • quitter la vérification ignore la réponse tardive et efface 
  await expect(page.locator('#guidanceFuelChoice')).toBeHidden();
  await expect(page.locator('#fuelRouteLegs')).toBeEmpty();
  await paused(page,h);
+});
+
+test('ajout direct • liste, fiche et tracé au clavier, retour et abandon sans recalcul',async({page},info)=>{
+ const h=await setup(page);
+ const el=id=>page.locator('#'+id);
+ if(page.viewportSize().width===360){
+  await page.evaluate(()=>document.documentElement.style.fontSize='150%');
+  await el('guidanceFuelBack').click();await select(page);
+ }
+ await expect(el('guidanceFuelChoiceTitle')).toBeFocused();
+ await expect(el('fuelAddAddress')).toContainText('Aire B');
+ await expect(el('fuelAddPump')).toContainText('Pompe à');
+ await expect(el('fuelAddWhen')).toContainText('12:00');
+ await expect(el('fuelAddAmount')).toContainText('Plein + détour · 66,02 € · 40 L E10 à 1,650 €/L');
+ await expect(el('fuelAddDetour')).toContainText('Détour');
+ await expect(el('fuelAddAlerts')).toContainText('Autonomie inconnue');
+ await expect(el('guidanceFuelApply')).toHaveCount(1);
+ expect(await el('guidanceFuelApply').evaluate(e=>e.getBoundingClientRect().bottom<document.getElementById('guidanceFuelChoiceBody').getBoundingClientRect().top)).toBe(true);
+ await page.screenshot({path:info.outputPath('ajout.png'),animations:'disabled'});
+ await target44(el('fuelAddDetails'));await target44(el('fuelAddRoute'));await readingOverflow(page);
+ await page.keyboard.press('Tab');await expect(el('fuelAddDetails')).toBeFocused();
+ await page.keyboard.press('Enter');await expect(el('fuelAddDetailBack')).toBeFocused();
+ const details=el('guidanceFuelChoiceBody').locator('details');
+ await expect(details).toHaveAttribute('open','');
+ await el('fuelAddDetailBack').click();
+ await expect(el('guidanceFuelChoiceTitle')).toBeFocused();
+ await el('fuelAddRoute').click();await expect(el('fuelAddRouteBack')).toBeFocused();
+ await zoom(page).click();const zoomed=await path(page);
+ await el('fuelRouteSteps').locator('summary').click();
+ await el('fuelAddRouteBack').press('Enter');
+ await expect(el('guidanceFuelChoiceTitle')).toBeFocused();
+ await expect(details).toHaveAttribute('open','');await expect(el('fuelRouteSteps')).toHaveAttribute('open','');
+ expect(await path(page)).toEqual(zoomed);
+ await checkAccessibility(page,info,'ajout-direct');await readingOverflow(page);
+ await el('guidanceFuelBack').click();
+ await expect(page.locator('[data-guidance-station=B]')).toBeFocused();
+ await expect(el('fuelAddSummary')).toBeHidden();await expect(el('fuelAddAddress')).toBeEmpty();
+ await select(page,'C');await expect(el('fuelAddAddress')).toContainText('Aire C');
+ await expect(el('fuelAddDetour')).toHaveText('Sans détour');
+ await el('guidanceFuelClose').click();
+ expect(await h.reads()).toEqual(h.count);await paused(page,h);
+});
+test('ajout direct • même station sur la carte, retour au repère puis confirmation unique',async({page},info)=>{
+ const h=await setup(page,{leaflet:true});
+ const summary=page.locator('#fuelAddSummary'),text=await summary.innerText();
+ const back=page.locator('#guidanceFuelBack'),pin=page.locator('[data-fuel-pin=B]');
+ await back.click();
+ const grouped=await page.locator('#guidanceFuelMap .fuel-pin-group:not(.fuel-pin-hidden)').count();
+ const point=grouped?page.locator('[data-fuel-point=B]'):pin;
+ if(grouped)await page.locator('#guidanceFuelMap .fuel-pin-group:not(.fuel-pin-hidden)').first().press('Enter');
+ await point.press('Enter');await expect(summary).toHaveText(text,{useInnerText:true});
+ await page.screenshot({path:info.outputPath('repere.png'),animations:'disabled'});
+ await back.click();await expect(point).toBeFocused();
+ await point.press('Space');await expect(summary).toHaveText(text,{useInnerText:true});
+ expect(await h.reads()).toEqual(h.count);await paused(page,h);
+ await apply(page);await expect(page.locator('#guidanceFuelDialog')).toBeHidden();
+ await expect(page.locator('#guidanceTargetName')).toContainText('Aire B');
+ expect(await watches(page)).toBe(2);expect(await page.evaluate(()=>gpsTest.gets)).toBe(2);
+ expect(h.errors).toEqual([]);
 });

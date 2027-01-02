@@ -61,6 +61,8 @@ test('T19 • temps gagné et distance ajoutée, achat seul et comparaison expli
  await expect(p.locator('#fuelRouteWith')).not.toBeEmpty();
  await expect(p.locator('#fuelRouteWithout')).not.toBeEmpty();
  await shot(p,info,p.locator('#fuelRouteView'),'traces');
+ await expect(p.locator('#fuelAddAmount')).toContainText('Achat seul · 60,80 €');
+ await expect(p.locator('#fuelAddDetour')).toContainText('Autre trajet · +20 m · −15 s');
  await expect(consent(p)).not.toBeChecked();await expect(apply(p)).toBeDisabled();
  await consent(p).check();await expect(apply(p)).toBeEnabled();
  await back(p).click();await card(p,'A').click();await expect(apply(p)).toBeDisabled();

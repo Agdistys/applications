@@ -158,7 +158,11 @@ for(const filter of ['strict','all']){
   await expect(review).toContainText('Dans les horaires habituels');
   await review.locator('summary').click();
   await expect(review).toContainText('Arrivée vers 12:00 le 17/09 (Paris)');
-  await time(page,60);await apply(page);
+  await time(page,60);
+  await expect(page.locator('#fuelAddWhen')).toContainText('12:01');
+  await expect(page.locator('#fuelAddAlerts')).toContainText('Hors horaires déclarés');
+  expect(await reads(page)).toBe(1);expect(h.calls).toHaveLength(h.count);
+  await apply(page);
   if(filter==='strict'){
    await expect(page.locator('#fuelReviewRefresh')).toBeVisible();
    await expect(page.locator('#guidanceFuelApply')).toBeHidden();

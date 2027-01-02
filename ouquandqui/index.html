@@ -1963,6 +1963,19 @@
  <p id="guidanceFuelRecovery" class="note" hidden></p>
  <div id="fuelNext"><button id="guidanceFuelMore" class="ghost" type="button" hidden>Comparer les stations suivantes</button></div>
  <section id="guidanceFuelChoice" hidden aria-labelledby="guidanceFuelChoiceTitle"><h3 id="guidanceFuelChoiceTitle" tabindex="-1">Arrêt proposé</h3>
+  <div id="fuelAddSummary" hidden>
+   <strong id="fuelAddAddress"></strong>
+   <p id="fuelAddPump"></p>
+   <p id="fuelAddWhen"></p>
+   <p id="fuelAddAmount"></p>
+   <p id="fuelAddDetour"></p>
+   <p class="note">Hors pauses, péages et autres frais.</p>
+   <p id="fuelAddAlerts" role="status"></p>
+   <div class="fuel-decision-actions">
+    <button id="fuelAddDetails" type="button" class="ghost" aria-controls="guidanceFuelChoiceBody">Fiche et services</button>
+    <button id="fuelAddRoute" type="button" class="ghost" aria-controls="fuelRouteView">Voir le tracé</button>
+   </div>
+  </div>
   <div id="fuelCompare" hidden>
    <button id="fuelCompareToggle" type="button" class="ghost" aria-expanded="false" aria-controls="fuelComparePanel">Comparer avec la station prévue</button>
    <div id="fuelComparePanel" hidden>
@@ -2011,12 +2024,14 @@
    </div>
   </div>
   <button id="fuelDecisionResume" type="button" class="ghost" hidden>Revenir au choix de B</button>
+  <button id="fuelAddDetailBack" class="ghost" type="button" hidden>↑ Retour au choix</button>
   <div id="guidanceFuelChoiceBody"></div>
   <section id="fuelRouteView" aria-labelledby="fuelRouteHeading" hidden>
    <div class="fuel-route-head"><h4 id="fuelRouteHeading">Conduite restante</h4>
     <button id="fuelRouteZoom" type="button" class="ghost" aria-controls="fuelRouteDrawing">Voir l’accès</button>
    </div>
    <p id="fuelRouteRevised" role="status" tabindex="-1" hidden></p>
+   <button id="fuelAddRouteBack" class="ghost" type="button" hidden>↑ Retour au choix</button>
    <div class="fuel-route-body">
     <svg id="fuelRouteDrawing" viewBox="0 0 600 270" role="img" aria-label="Schéma du trajet restant, de la position relevée au drapeau d’arrivée. La pompe indique l’accès routier à la station."></svg>
     <div>
@@ -2058,13 +2073,16 @@
     <button id="fuelDecisionMore" class="ghost" type="button">Détail de B</button>
    </div>
   </section>
+  <div id="fuelConfirmControls">
   <label id="fuelVariantWarning" class="check-label" hidden><input id="fuelVariantConsent" type="checkbox"> <span>J’accepte ce changement de trajet. Le prix indiqué couvre seulement l’achat de carburant.</span></label>
   <label id="fuelApproachWarning" class="check-label" hidden><input id="fuelApproachConsent" type="checkbox"> <span id="fuelApproachConfirm"></span></label>
   <label id="guidanceFuelRangeWarning" class="check-label" hidden><input id="guidanceFuelRangeConsent" type="checkbox"> <span id="fuelRangeConfirm"></span></label>
   <p id="fuelReviewStatus" role="status" tabindex="-1" hidden></p>
   <button id="fuelReviewCancel" class="ghost" type="button" hidden>Interrompre la vérification</button>
   <button id="fuelReviewRefresh" class="primary" type="button" hidden>Actualiser ma position et les stations</button>
-  <button id="guidanceFuelApply" class="primary" type="button">Ajouter cette station puis reprendre le guidage</button><button id="guidanceFuelBack" class="ghost" type="button">Revenir aux stations</button></section>
+  <button id="guidanceFuelApply" class="primary" type="button">Ajouter cette station puis reprendre le guidage</button><button id="guidanceFuelBack" class="ghost" type="button">Revenir aux stations</button>
+  </div>
+ </section>
  <p class="note">Le choix modifie uniquement cette session de guidage. La préparation et ses budgets datés restent conservés. Les prix et les services proviennent des <a href="https://data.economie.gouv.fr/explore/dataset/prix-des-carburants-en-france-flux-instantane-v2/" target="_blank" rel="noopener noreferrer">données officielles des carburants</a>. Disponibilité et accès physique à confirmer.</p>
 </dialog>
 

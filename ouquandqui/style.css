@@ -931,7 +931,7 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #fuelApproachWarning:focus-within{outline:2px solid var(--gold);outline-offset:2px}
 #fuelReviewStatus{padding:10px 12px;border-left:3px solid var(--gold);line-height:1.45;overflow-wrap:anywhere;background:var(--panel);color:var(--text);scroll-margin-block:5rem}
 #fuelReviewStatus:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
-#guidanceFuelChoice>button{width:100%;margin-top:10px;overflow-wrap:anywhere;white-space:normal}
+#guidanceFuelChoice>button,#fuelConfirmControls>button{width:100%;margin-top:10px;overflow-wrap:anywhere;white-space:normal}
 
 /* Station consultée pendant une pause */
 .fuel-book-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-block:12px}
@@ -1247,8 +1247,22 @@ html[data-map-theme=night] #mapEmpty{color:#dae5f4}
 #fuelDecisionChange,#fuelDecisionCost,#fuelDecisionAlerts{font-weight:700}
 #fuelDecisionAlerts{color:var(--gold);white-space:pre-line}
 #fuelDecisionAlerts:empty{display:none}
-#fuelDecisionReview:not([hidden])~#guidanceFuelRangeWarning{border-left:3px solid var(--gold);padding:10px 12px;color:var(--gold);background:var(--panel);margin-block:12px}
+#fuelDecisionReview:not([hidden])~#fuelConfirmControls #guidanceFuelRangeWarning,#fuelAddSummary:not([hidden])+#fuelConfirmControls #guidanceFuelRangeWarning{border-left:3px solid var(--gold);padding:10px 12px;color:var(--gold);background:var(--panel);margin-block:12px}
 #guidanceFuelRangeWarning input{flex-shrink:0}
+#fuelAddSummary{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#fuelAddSummary p{margin:4px 0}
+#fuelAddAddress{display:block;font-size:1rem;margin-bottom:8px}
+#fuelAddPump,#fuelAddAmount{font-weight:750;color:var(--blue)}
+#fuelAddAlerts{color:var(--gold);white-space:pre-line;font-weight:650}
+#fuelAddAlerts:empty{display:none}
+#fuelAddSummary .fuel-decision-actions{margin-top:12px}
+#fuelAddSummary+#fuelConfirmControls{margin-bottom:12px}
+#fuelAddSummary:not([hidden])~#guidanceFuelChoiceBody .guidance-station-price-note{overflow-wrap:anywhere}
+#guidanceFuelChoiceTitle{margin-block:0 12px}
+#fuelAddRouteBack{margin-block:4px 12px}
+#fuelAddDetailBack,#fuelAddRouteBack{scroll-margin-block:12px}
+#fuelAddDetailBack:not(:has(+#guidanceFuelChoiceBody details[open])){display:none}
+#fuelAddSummary:not([hidden])~#guidanceFuelChoiceBody details[open]>summary{margin-bottom:10px}
 #fuelBudget{margin:8px 0;border-block:1px solid var(--line);padding:4px 0}
 #fuelBudget summary{cursor:pointer;min-height:44px;padding:10px 0;line-height:1.45;font-weight:700;color:var(--blue)}
 #fuelBudget summary:focus-visible{outline:2px solid var(--gold);outline-offset:2px}

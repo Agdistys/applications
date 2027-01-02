@@ -17853,6 +17853,14 @@ function guidanceOpen(){
    if(f.priceKey!==key)guidanceFuelRender(g,f);
    else{
     tickReplacementHours(g,f);
+    if(!f.replacing&&f.selected&&!$('fuelAddSummary').hidden){
+     const now=Date.now();
+     if(f.addMinute!==fuelAddMinute(f.selected,now)){
+      const view=fuelMarginView(f.selected,f);
+      renderFuelAddArrival(f,view,now);
+      guidanceFuelContent('guidanceFuelChoiceBody',guidanceFuelDescribe(f.selected,f,view,true));
+     }
+    }
     if(!$('fuelResume').hidden)fuelResumeWait(g);
     if(!$('fuelCollect').hidden)fuelCollectionWait();
    }
@@ -18579,7 +18587,7 @@ function guidanceFuelClose(restore=true){
  guidanceRangeResetOffer();
  guidanceBookClose(false);
  $('fuelFindText').value='';$('fuelFindService').value='';$('fuelFindStatus').textContent='';
- const g=guidance,f=g?.fuel;if(!f)return;closeReplacementComparison(f);f.invalid=true;f.controller?.abort();disposeGuidanceFuelMap(f);fuelRouteClear();g.fuel=null;if($('guidanceFuelDialog').open)$('guidanceFuelDialog').close();$('guidanceFuelCards').replaceChildren();$('guidanceFuelChoiceBody').replaceChildren();if(restore&&guidanceCurrent(g)){guidanceRender(g);approachReturn(g,'approachReplace','guidanceFuelOpen')}
+ const g=guidance,f=g?.fuel;if(!f)return;closeReplacementComparison(f);clearFuelAdd();f.invalid=true;f.controller?.abort();disposeGuidanceFuelMap(f);fuelRouteClear();g.fuel=null;if($('guidanceFuelDialog').open)$('guidanceFuelDialog').close();$('guidanceFuelCards').replaceChildren();$('guidanceFuelChoiceBody').replaceChildren();if(restore&&guidanceCurrent(g)){guidanceRender(g);approachReturn(g,'approachReplace','guidanceFuelOpen')}
 }
 function fuelMapGroups(f){
  if(!f.map||!f.pins)return;
@@ -18767,10 +18775,10 @@ function fuelMarginView(s,f,stale=false){
   ' Valeurs arrondies. Une faible marge peut disparaître avec les imprécisions du GPS ou une consommation différente. Accès non garanti.';
  return {state,inside,text,detail};
 }
-function guidanceFuelDescribe(s,f,view=fuelMarginView(s,f)){
+function guidanceFuelDescribe(s,f,view=fuelMarginView(s,f),fold=false){
  const money=n=>fmt(n,2)+' €',next=f.nodes[s.insertion];
  const opening=f.replacing&&s===f.selected&&view.state!=='stale'?
-  replacementOpening(s,s.path?.ends?.[0],f.options,Date.now()):guidanceFuelArrival(s,f.origin.at);
+  replacementOpening(s,s.path?.ends?.[0],f.options,Date.now()):guidanceFuelArrival(s,fold?Date.now():f.origin.at);
  const amount=s.variant?money(s.purchase):money(s.real);
  const detail=s.variant?'Achat seul. Le trajet change, le coût du détour ne peut pas être isolé.':
   amount+' pour l’achat ('+money(s.purchase)+') et le carburant du détour ('+money(s.detourFuelCost)+').';
@@ -18779,13 +18787,14 @@ function guidanceFuelDescribe(s,f,view=fuelMarginView(s,f)){
  const localArrival=Number.isFinite(opening.arrival)?parisLocal(opening.arrival):null;
  const eta=localArrival?'Arrivée vers '+localArrival.slice(11,16)+' le '+localArrival.slice(8,10)+'/'+localArrival.slice(5,7)+' (Paris). ':'';
  const openingNote=s.pausesUnknown?'Arrivée et compatibilité des horaires inconnues : pauses aux étapes précédentes non renseignées.':opening.reason,openingShort=s.pausesUnknown?'Pauses précédentes inconnues':opening.state==='compatible'?opening.reason:opening.state==='outside'?'Hors horaires déclarés':'Horaires à confirmer';
- return (s.variant?'<p class="fuel-variant">↗ Autre trajet · Hors classement</p>':'')+fuelMemoryTag(f,s)+'<div class="guidance-station-title"><strong><span aria-hidden="true">⛽ </span>Station '+s.number+'</strong><p>'+escapeHtml(s.address)+'</p></div>'+
+ const card=(s.variant?'<p class="fuel-variant">↗ Autre trajet · Hors classement</p>':'')+fuelMemoryTag(f,s)+'<div class="guidance-station-title"><strong><span aria-hidden="true">⛽ </span>Station '+s.number+'</strong><p>'+escapeHtml(s.address)+'</p></div>'+
  (s.approach?'<p class="fuel-approach">↶ '+guidanceApproachLabel(s.approach)+'</p>':'')+
  '<div class="guidance-station-prices"><div><strong>'+fmt(s.price,3)+' <small>€/L</small></strong><span>'+escapeHtml(f.options.fuel)+'</span></div><div><strong>'+amount+'</strong><span>'+(s.variant?'Achat seul':'Achat + détour')+'</span></div></div><p class="guidance-station-price-note">'+escapeHtml(stationPriceText(s))+' · hors péages et autres frais</p>'+
  (f.options.mode!=='soon'&&Number.isFinite(s.progress)?'<p class="guidance-station-price-note">Repère sur le trajet ≈ '+fuelAccessText(s.progress)+'</p>':'')+
  '<dl class="guidance-station-metrics"><div><dt><span aria-hidden="true">📍 </span>Jusqu’à la station</dt><dd>'+fuelAccessText(s.distanceFromStart)+' · '+stationDriveText(s.accessSeconds)+'</dd></div><div>'+comparison+'</div></dl>'+
- '<ul class="guidance-station-alerts"><li data-margin="'+view.state+'">'+escapeHtml(view.text)+'</li><li>'+escapeHtml(openingShort)+'</li></ul>'+
- '<details class="guidance-station-info" data-guidance-info="'+escapeHtml(s.id)+'"><summary><span aria-hidden="true">ⓘ </span>Horaires, services et prix</summary><p class="fuel-range-detail">'+escapeHtml(view.detail)+'</p>'+(f.options.mode!=='soon'?'<p>Le repère situe la station sur le trajet. Pour retenir une station, le repère et la distance par la route jusqu’à la pompe doivent tous deux être dans la zone demandée. La seconde distance sert au calcul de la portée.</p>':'')+'<p>Depuis la position relevée le '+new Date(f.origin.at).toLocaleString('fr-FR')+'. Insertion avant '+escapeHtml(next?.name||'l’étape suivante')+'. Temps de conduite estimé, hors pauses et trafic.</p><p>'+detail+' Péages, stationnement et autres frais non compris.</p><p>'+escapeHtml(eta+openingNote)+'</p>'+
+ '<ul class="guidance-station-alerts"><li data-margin="'+view.state+'">'+escapeHtml(view.text)+'</li><li>'+escapeHtml(openingShort)+'</li></ul>';
+ return (fold?'':card)+'<details class="guidance-station-info" data-guidance-info="'+escapeHtml(s.id)+'"><summary><span aria-hidden="true">ⓘ </span>Horaires, services et prix</summary>'+
+ (fold?card:'')+'<p class="fuel-range-detail">'+escapeHtml(view.detail)+'</p>'+(f.options.mode!=='soon'?'<p>Le repère situe la station sur le trajet. Pour retenir une station, le repère et la distance par la route jusqu’à la pompe doivent tous deux être dans la zone demandée. La seconde distance sert au calcul de la portée.</p>':'')+'<p>Depuis la position relevée le '+new Date(f.origin.at).toLocaleString('fr-FR')+'. Insertion avant '+escapeHtml(next?.name||'l’étape suivante')+'. Temps de conduite estimé, hors pauses et trafic.</p><p>'+detail+' Péages, stationnement et autres frais non compris.</p><p>'+escapeHtml(eta+openingNote)+'</p>'+
  stationCounterInfo(s)+'<p><strong>Services déclarés</strong></p><p>'+escapeHtml(s.services?.length?s.services.join(' · '):'Services non renseignés')+'</p>'+
  stationFuelList(s,view.state==='stale')+'</details>';
 }
@@ -19567,6 +19576,15 @@ function moveReplacementDecision(action){
  target.focus({preventScroll:true});
  target.scrollIntoView({block:'start',behavior:'instant'});
 }
+function fuelDecisionWarnings(s,margin,alerts){
+ // Required agreements just below already spell out the corresponding risk.
+ if(margin.state!=='margin'&&$('guidanceFuelRangeWarning').hidden)alerts.push(margin.text);
+ const access=replacementAccessWarnings(s.approach,s.path.access);
+ for(const warning of access){
+  if(!$('fuelApproachWarning').hidden&&warning===guidanceApproachLabel(s.approach))continue;
+  alerts.push(warning);
+ }
+}
 function renderReplacementDecision(f,next,planned,proposed,message,now){
  const job=f.comparison;
  $('fuelCompareReview').disabled=job.pending;
@@ -19583,13 +19601,7 @@ function renderReplacementDecision(f,next,planned,proposed,message,now){
   if(opening.state!=='compatible')alerts.push(opening.state==='outside'?'Hors horaires déclarés':'Horaires à vérifier');
  }else alerts.push('Trajet de B à vérifier');
  const margin=fuelMarginView(s,f);
- // Required agreements just below already spell out the corresponding risk.
- if(margin.state!=='margin'&&$('guidanceFuelRangeWarning').hidden)alerts.push(margin.text);
- const access=replacementAccessWarnings(s.approach,s.path.access);
- for(const warning of access){
-  if(!$('fuelApproachWarning').hidden&&warning===guidanceApproachLabel(s.approach))continue;
-  alerts.push(warning);
- }
+ fuelDecisionWarnings(s,margin,alerts);
  const text=alerts.join('\n');
  if($('fuelDecisionAlerts').textContent!==text)$('fuelDecisionAlerts').textContent=text;
 }
@@ -19723,6 +19735,68 @@ function fuelRouteRender(f,filtered){
  }));
  fuelRouteDraw(f);$('fuelRouteView').hidden=false;
 }
+// A single set of agreements and a single ARR-04 check for both flows.
+// Move the controls only when switching operations, never on a checkbox edit.
+function renderFuelAdd(f,stale,view){
+ const summary=$('fuelAddSummary'),controls=$('fuelConfirmControls'),s=f.selected;
+ if(s){
+  const anchor=f.replacing?$('fuelDecisionReview'):summary;
+  if(controls.previousElementSibling!==anchor)anchor.after(controls);
+ }
+ if(!s||f.replacing||stale){
+  if(!summary.hidden)clearFuelAdd();
+  return;
+ }
+ summary.hidden=$('fuelAddDetailBack').hidden=false;
+ $('fuelAddRouteBack').hidden=$('fuelAddRoute').hidden=$('fuelRouteView').hidden;
+ const opt=f.options,amount=s.variant?s.purchase:s.real;
+ $('fuelAddAddress').textContent=s.address;
+ $('fuelAddPump').textContent='Pompe à '+fuelAccessText(s.distanceFromStart)+' · '+stationDriveText(s.accessSeconds);
+ $('fuelAddAmount').textContent=(s.variant?'Achat seul':'Plein + détour')+' · '+
+  (Number.isFinite(amount)?fmt(amount,2)+' €':'prix à vérifier')+
+  ' · '+opt.liters.toLocaleString('fr-FR')+' L '+opt.fuel+' à '+fmt(s.price,3)+' €/L';
+ $('fuelAddDetour').textContent=s.variant?'Autre trajet · '+guidanceVariantDelta(s.variant):
+  !s.extraKm&&!s.extraMin?'Sans détour':'Détour · '+fuelAccessText(s.extraKm)+' · '+stationDriveText(s.extraMin*60);
+ $('fuelAddDetails').disabled=$('fuelAddRoute').disabled=f.busy;
+ renderFuelAddArrival(f,view,Date.now());
+}
+function clearFuelAdd(){
+ $('fuelAddSummary').hidden=$('fuelAddDetailBack').hidden=$('fuelAddRouteBack').hidden=true;
+ for(const key of ['Address','Pump','When','Amount','Detour','Alerts'])$('fuelAdd'+key).textContent='';
+}
+function fuelAddMinute(s,now){
+ return Math.floor(now/60000)+'/'+Math.floor((now+s.accessSeconds*1000)/60000);
+}
+function renderFuelAddArrival(f,view,now){
+ const s=f.selected,opening=guidanceFuelArrival(s,now),alerts=[];
+ const eta=Number.isFinite(opening.arrival)?'Vers '+departureTimeText(opening.arrival,now)+' (Paris)':'';
+ $('fuelAddWhen').textContent=s.pausesUnknown?'Étape avant la pompe · pauses inconnues':eta;
+ if(opening.state!=='compatible')alerts.push(opening.state==='outside'?'Hors horaires déclarés':'Horaires à vérifier');
+ if(stationFreshness(s).state==='warning')alerts.push('Prix de plus de 48 h à vérifier');
+ fuelDecisionWarnings(s,view,alerts);
+ const text=alerts.join('\n');
+ if($('fuelAddAlerts').textContent!==text)$('fuelAddAlerts').textContent=text;
+ f.addMinute=fuelAddMinute(s,now);
+}
+function moveFuelAdd(id){
+ const g=guidance,f=g?.fuel;
+ if(!f?.selected||f.replacing||f.busy||!guidanceFuelCurrent(g,f))return;
+ if(f.priceKey!==guidanceFuelViewKey(g,f)||f.key!==guidanceFuelOptionsKey())guidanceFuelRender(g,f);
+ if($('fuelAddSummary').hidden){
+  if(!$('fuelReviewStatus').hidden)$('fuelReviewStatus').focus();
+  return;
+ }
+ if(!id){guidanceFuelShowChoice();return}
+ if(id==='fuelAddDetailBack'){
+  const info=$('guidanceFuelChoiceBody').querySelector('details');
+  if(!info)return;
+  info.open=true;
+ }
+ const target=$(id);
+ if(target.hidden)return;
+ target.focus({preventScroll:true});
+ (id==='fuelAddRouteBack'?$('fuelRouteView'):target).scrollIntoView({block:'start',behavior:'instant'});
+}
 function guidanceFuelShowChoice(){
  $('guidanceFuelChoiceTitle').focus();$('guidanceFuelChoice').scrollIntoView({block:'start'});
 }
@@ -19772,13 +19846,14 @@ function guidanceFuelRender(g,f){
  $('guidanceFuelChoice').hidden=!f.selected;
  guidanceReviewRender(f,filtered);fuelRouteRender(f,filtered);
  renderReplacementComparison(g,f,!stale);
+ renderFuelAdd(f,stale,view);
  f.hoursKey=replacementClockKey(f,Date.now());
  if(f.selected){
   const revoked=f.review?.state==='refresh'&&f.rows.some(s=>s.id===f.selected.id&&s.accessRevoked);
   $('guidanceFuelChoiceTitle').textContent=revoked?(f.review?.changedRoute?'Trajet à revérifier':'Station hors zone'):
    f.selected.variant?'Autre trajet avec cet arrêt':f.choiceTitle;
   if(revoked)$('guidanceFuelChoiceBody').textContent=f.selected.address;
-  else guidanceFuelContent('guidanceFuelChoiceBody',guidanceFuelDescribe(f.selected,f,view));
+  else guidanceFuelContent('guidanceFuelChoiceBody',guidanceFuelDescribe(f.selected,f,view,!f.replacing&&!stale));
  }
  if(filtered.expired&&(!f.problem||f.blocked))$('guidanceFuelStatus').textContent='Position relevée il y a plus de cinq minutes ou horloge incohérente. Actualiser la recherche depuis la position actuelle.';
  guidanceFuelMap(g,f,filtered.rows);
@@ -20438,9 +20513,12 @@ function bindGuidanceFuel(){
  $('fuelCompareRetry').addEventListener('click',()=>{$('fuelCompareToggle').focus();compareReplacement()});
  $('fuelCompareKeep').addEventListener('click',()=>guidanceFuelClose());
  $('fuelCompareReview').addEventListener('click',()=>moveReplacementDecision('review'));
- // The programmatically focused heading sits inside the dialog. Let Tab
- // follow its neighbours instead of wrapping to the top of the modal.
- $('fuelDecisionTitle').addEventListener('keydown',event=>{
+ $('fuelAddDetails').addEventListener('click',()=>moveFuelAdd('fuelAddDetailBack'));
+ $('fuelAddRoute').addEventListener('click',()=>moveFuelAdd('fuelAddRouteBack'));
+ for(const id of ['fuelAddDetailBack','fuelAddRouteBack'])$(id).addEventListener('click',()=>moveFuelAdd());
+ // Let Tab from a focused heading or status follow its neighbours
+ // instead of wrapping to the top of the modal.
+ for(const id of ['fuelDecisionTitle','guidanceFuelChoiceTitle','fuelRouteRevised','fuelReviewStatus'])$(id).addEventListener('keydown',event=>{
   if(event.key==='Tab')event.stopPropagation();
  });
  $('fuelDecisionReturn').addEventListener('click',()=>moveReplacementDecision('return'));
