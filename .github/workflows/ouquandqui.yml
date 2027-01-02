@@ -1,0 +1,50 @@
+name: OùQuandQui · inspection et version d’essai
+on:
+  pull_request:
+    paths:
+      - 'ouquandqui/**'
+      - '.github/ouquandqui/**'
+      - '.github/workflows/ouquandqui.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ouquandqui-inspection-${{ github.event.number }}
+  cancel-in-progress: true
+jobs:
+  inspection:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container:
+      image: mcr.microsoft.com/playwright:v1.64.1-noble
+      options: --init --shm-size=1g
+    defaults:
+      run:
+        working-directory: .github/ouquandqui
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            ouquandqui
+            .github/ouquandqui
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - run: npm run test:browser
+      - name: Conserver le rapport de navigation
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: inspection-ouquandqui-${{ github.event.pull_request.head.sha }}
+          path: .github/ouquandqui/quality/browser-results.json
+          retention-days: 14
+      - name: Fournir les fichiers de la version testée
+        uses: actions/upload-artifact@v4
+        with:
+          name: ouquandqui-${{ github.event.pull_request.head.sha }}
+          path: ouquandqui/
+          if-no-files-found: error
+          retention-days: 14
